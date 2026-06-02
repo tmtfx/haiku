@@ -18,6 +18,7 @@ SYSTEM_BIN += [ FFilterByBuildFeatures
 	clipboard
 	CortexAddOnHost
 	dpms
+	fatfixname
 	FirstBootPrompt
 	fsck.hpkgs
 	<bin>i2c@x86,x86_64
