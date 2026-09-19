@@ -1218,7 +1218,6 @@ TReplicantTray::LocationForReplicant(int32 index, float replicantWidth)
 			}
 
 			BRect replicantRect = rowRect;
-			bool emptyRow = true;
 			for (int32 i = 0; i < index; i++) {
 				BView* view = NULL;
 				fShelf->ReplicantAt(i, &view);
