@@ -565,6 +565,34 @@ frame_buffer_console_init_post_vm(kernel_args* args)
 		}
 	}
 
+	if (args->legacy_vga_rom_count > 0 && args->legacy_vga_roms != NULL) {
+		size_t listSize = args->legacy_vga_rom_count
+			* sizeof(legacy_vga_rom_info);
+		legacy_vga_rom_info* list = (legacy_vga_rom_info*)malloc(listSize);
+		if (list != NULL) {
+			for (uint32 i = 0; i < args->legacy_vga_rom_count; i++) {
+				const legacy_vga_rom& src = args->legacy_vga_roms[i];
+				legacy_vga_rom_info& dst = list[i];
+				dst.pci_segment = src.pci_segment;
+				dst.pci_bus = src.pci_bus;
+				dst.pci_device = src.pci_device;
+				dst.pci_function = src.pci_function;
+				dst.size = 0;
+				dst.data = NULL;
+
+				if (src.size > 0 && src.data != NULL) {
+					dst.data = (uint8*)malloc(src.size);
+					if (dst.data != NULL) {
+						memcpy(dst.data, src.data, src.size);
+						dst.size = src.size;
+					}
+				}
+			}
+
+			add_boot_item(LEGACY_VGA_ROM_LIST_BOOT_INFO, list, listSize);
+		}
+	}
+
 	return B_OK;
 }
 

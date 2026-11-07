@@ -41,4 +41,23 @@ typedef struct boot_edid_info {
 } boot_edid_info;
 
 
+#define LEGACY_VGA_ROM_LIST_BOOT_INFO	"legacy_vga_rom_list/v1"
+#define MAX_LEGACY_VGA_ROMS			8
+
+// Kernel-heap-resident copy of one entry from kernel_args' legacy_vga_rom
+// list -- the raw expansion ROM of a GPU with no usable EFI/GOP path,
+// for the kernel's emulated VBIOS POST (see vga_rom_post, future work)
+// to execute. Mirrors kernel_args' struct legacy_vga_rom field for
+// field, `data` a plain pointer for the same reason as boot_edid_info
+// above.
+typedef struct legacy_vga_rom_info {
+	uint16	pci_segment;
+	uint8	pci_bus;
+	uint8	pci_device;
+	uint8	pci_function;
+	uint32	size;
+	uint8*	data;
+} legacy_vga_rom_info;
+
+
 #endif	/* _BOOT_EDID_H */
