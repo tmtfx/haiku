@@ -103,10 +103,18 @@ _start(kernel_args *bootKernelArgs, int currentCPU)
 		sKernelArgs.ucode_data_size = 0;
 		sKernelArgs.boot_edid_count = 0;
 		sKernelArgs.boot_edids = NULL;
+		sKernelArgs.legacy_vga_rom_count = 0;
+		sKernelArgs.legacy_vga_roms = NULL;
 	} else if (bootKernelArgs->version == CURRENT_KERNEL_ARGS_VERSION
 		&& bootKernelArgs->kernel_args_size == kernel_args_size_v2) {
 		sKernelArgs.boot_edid_count = 0;
 		sKernelArgs.boot_edids = NULL;
+		sKernelArgs.legacy_vga_rom_count = 0;
+		sKernelArgs.legacy_vga_roms = NULL;
+	} else if (bootKernelArgs->version == CURRENT_KERNEL_ARGS_VERSION
+		&& bootKernelArgs->kernel_args_size == kernel_args_size_v3) {
+		sKernelArgs.legacy_vga_rom_count = 0;
+		sKernelArgs.legacy_vga_roms = NULL;
 	} else if (bootKernelArgs->kernel_args_size != sizeof(kernel_args)
 		|| bootKernelArgs->version != CURRENT_KERNEL_ARGS_VERSION) {
 		// This is something we cannot handle right now - release kernels

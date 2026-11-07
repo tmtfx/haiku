@@ -274,6 +274,11 @@ convert_kernel_args()
 	for (uint32 i = 0; i < gKernelArgs.boot_edid_count; i++)
 		fix_address(gKernelArgs.boot_edids[i].data);
 	fix_address(gKernelArgs.boot_edids);
+
+	for (uint32 i = 0; i < gKernelArgs.legacy_vga_rom_count; i++)
+		fix_address(gKernelArgs.legacy_vga_roms[i].data);
+	fix_address(gKernelArgs.legacy_vga_roms);
+
 	fix_address(gKernelArgs.arch_args.apic);
 	fix_address(gKernelArgs.arch_args.hpet);
 

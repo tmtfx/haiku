@@ -105,6 +105,10 @@ convert_kernel_args()
 		fix_address(gKernelArgs.boot_edids[i].data);
 	fix_address(gKernelArgs.boot_edids);
 
+	for (uint32 i = 0; i < gKernelArgs.legacy_vga_rom_count; i++)
+		fix_address(gKernelArgs.legacy_vga_roms[i].data);
+	fix_address(gKernelArgs.legacy_vga_roms);
+
 	arch_convert_kernel_args();
 
 	if (gKernelArgs.kernel_image->elf_class == ELFCLASS64) {

@@ -24,6 +24,7 @@
 #define CURRENT_KERNEL_ARGS_VERSION	1
 #define MAX_KERNEL_ARGS_RANGE		20
 #define MAX_BOOT_EDIDS				16
+#define MAX_LEGACY_VGA_ROMS			8
 
 // names of efi boot_volume fields
 #define BOOT_EFI_SMBIOS_V2_ROOT		"_boot_efi smbiosv2root"
@@ -73,6 +74,26 @@ struct boot_edid {
 		// 3 = emulated VBIOS (future work).
 	uint16	size;
 		// Valid bytes in data: 128 * (1 + extension block count).
+	FixedWidthPointer<uint8> data;
+} _PACKED;
+
+
+// Raw copy of a PCI display-class device's legacy x86 expansion ROM
+// (PCI_CODE_TYPE_PCAT_IMAGE, "55 AA" signature), collected at boot time
+// for GPUs with no usable EFI/GOP image -- the EFI/GOP path cannot get
+// an EDID for these at all, since no child output handle is ever
+// created. Consumed by the kernel's emulated VBIOS POST (x86emu), which
+// runs the image's init routine in a fake environment to recover its
+// EDID the same way real BIOS firmware would during a legacy boot. See
+// src/system/boot/platform/efi/pci_video.cpp.
+struct legacy_vga_rom {
+	uint16	pci_segment;
+	uint8	pci_bus;
+	uint8	pci_device;
+	uint8	pci_function;
+	uint32	size;
+		// Bytes in data: the whole expansion ROM image as read by the
+		// firmware (PciIo->RomImage/RomSize), header included.
 	FixedWidthPointer<uint8> data;
 } _PACKED;
 
@@ -150,6 +171,11 @@ typedef struct kernel_args {
 	uint32		boot_edid_count;
 	FixedWidthPointer<struct boot_edid> boot_edids;
 
+	// Legacy expansion ROMs collected from GPUs with no usable EFI/GOP
+	// image, for the kernel's emulated VBIOS POST to consume.
+	uint32		legacy_vga_rom_count;
+	FixedWidthPointer<struct legacy_vga_rom> legacy_vga_roms;
+
 } _PACKED kernel_args;
 
 
@@ -158,7 +184,12 @@ typedef struct kernel_args {
 // tier silently changes what the older sentinels mean. See
 // kernel_args_size_v2's comment for why this matters.
 
-const size_t kernel_args_size_v2 = sizeof(kernel_args)
+const size_t kernel_args_size_v3 = sizeof(kernel_args)
+	- sizeof(FixedWidthPointer<struct legacy_vga_rom>) - sizeof(uint32);
+	// Size of kernel_args before legacy_vga_rom_count/legacy_vga_roms were
+	// added.
+
+const size_t kernel_args_size_v2 = kernel_args_size_v3
 	- sizeof(FixedWidthPointer<struct boot_edid>) - sizeof(uint32);
 	// Size of kernel_args before boot_edid_count/boot_edids were added.
 	// A boot loader built before this change produces exactly this many
@@ -171,7 +202,10 @@ const size_t kernel_args_size_v1 = kernel_args_size_v2
 static_assert(kernel_args_size_v1 < kernel_args_size_v2,
 	"kernel_args size sentinels out of order -- a new tier must be chained "
 	"off the previous sentinel, not re-derived from sizeof(kernel_args)");
-static_assert(kernel_args_size_v2 < sizeof(kernel_args),
+static_assert(kernel_args_size_v2 < kernel_args_size_v3,
+	"kernel_args size sentinels out of order -- a new tier must be chained "
+	"off the previous sentinel, not re-derived from sizeof(kernel_args)");
+static_assert(kernel_args_size_v3 < sizeof(kernel_args),
 	"kernel_args size sentinels out of order -- a new tier must be chained "
 	"off the previous sentinel, not re-derived from sizeof(kernel_args)");
 
