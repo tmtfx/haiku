@@ -21,7 +21,7 @@
 // pointer here, since this copy only ever exists post-boot-handoff --
 // no 32-bit-loader/64-bit-kernel compatibility concern applies, unlike
 // the FixedWidthPointer used in kernel_args itself.
-struct boot_edid_info {
+typedef struct boot_edid_info {
 	uint16	pci_segment;
 	uint8	pci_bus;
 	uint8	pci_device;
@@ -38,7 +38,7 @@ struct boot_edid_info {
 	uint16	size;
 		// Valid bytes in data: 128 * (1 + extension block count).
 	uint8*	data;
-};
+} boot_edid_info;
 
 
 #endif	/* _BOOT_EDID_H */
