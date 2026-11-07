@@ -89,6 +89,7 @@ AddFilesToPackage add-ons kernel generic :
 	scsi_periph
 	smbios@x86,x86_64
 	<module>tty
+	vga_rom_post@x86,x86_64
 	;
 AddFilesToPackage add-ons kernel partitioning_systems :
 	amiga_rdb@m68k

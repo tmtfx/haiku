@@ -9,6 +9,7 @@
 #include <SupportDefs.h>
 #include <boot_edid.h>
 #include <boot_item.h>
+#include <vga_rom_post.h>
 
 #include <frame_buffer_console.h>
 #include <stdlib.h>
@@ -330,6 +331,28 @@ void sm750_init_chip(DeviceInfo *di) {
         memcpy(&si->vesa_edid_raw, &local_edid, sizeof(edid1_raw));
         foundEdid = true;
     }
+
+    // Last resort: this card's own legacy VBIOS, run through an x86
+    // emulator (disabled by default, see vga_rom_post.settings). Only
+    // reachable if every path above found nothing -- expected on this
+    // chip, since it has no EFI/GOP image and GetEdidFromBIOS() above
+    // only works when this card owns the legacy VGA resources, which a
+    // secondary SM750 does not.
+    if (!foundEdid) {
+        vga_rom_post_module_info* vgaRomPost;
+        if (get_module(B_VGA_ROM_POST_MODULE_NAME,
+                (module_info**)&vgaRomPost) == B_OK) {
+            edid1_raw emulatedEdid;
+            if (vgaRomPost->get_edid(di->pci.bus, di->pci.device,
+                    di->pci.function, &emulatedEdid) == B_OK) {
+                memcpy(&si->vesa_edid_raw, &emulatedEdid, sizeof(edid1_raw));
+                foundEdid = true;
+                dprintf("SM750: using EDID from emulated VBIOS POST\n");
+            }
+            put_module(B_VGA_ROM_POST_MODULE_NAME);
+        }
+    }
+
     si->card_info.has_edid_vesa = foundEdid;
     
     if (si->settings.force_CRT) {
