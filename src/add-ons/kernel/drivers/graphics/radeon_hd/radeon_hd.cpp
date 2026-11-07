@@ -24,6 +24,7 @@
 
 #include <ACPI.h>
 #include <util/AreaKeeper.h>
+#include <boot_edid.h>
 #include <boot_item.h>
 #include <driver_settings.h>
 #include <edid_override.h>
@@ -934,6 +935,51 @@ radeon_hd_init(radeon_info &info)
 		TRACE("card(%" B_PRId32 "): %s didn't find VESA EDID modes.\n",
 			info.id, __func__);
 		info.shared_info->has_edid = false;
+	}
+
+	// *** Pull this card's own entries from the multi-GPU boot EDID list,
+	// collected by the EFI loader for secondary GPUs (and, for the
+	// primary adapter, redundant with edid_info above -- harmless, the
+	// accelerant only consults this as a last-resort fallback).
+	info.shared_info->pciBus = info.pci->bus;
+	info.shared_info->pciDevice = info.pci->device;
+	info.shared_info->pciFunction = info.pci->function;
+	info.shared_info->bootEdidCount = 0;
+
+	size_t bootEdidListSize = 0;
+	boot_edid_info* bootEdidList = (boot_edid_info*)get_boot_item(
+		BOOT_EDID_LIST_BOOT_INFO, &bootEdidListSize);
+	if (bootEdidList != NULL) {
+		uint32 bootEdidCount = bootEdidListSize / sizeof(boot_edid_info);
+		for (uint32 i = 0; i < bootEdidCount
+				&& info.shared_info->bootEdidCount < MAX_BOOT_EDID_PER_CARD;
+				i++) {
+			const boot_edid_info& entry = bootEdidList[i];
+			if (entry.pci_bus != info.pci->bus
+				|| entry.pci_device != info.pci->device
+				|| entry.pci_function != info.pci->function) {
+				// Not this card. Not comparing pci_segment: single-segment
+				// x86 is the only tested topology so far.
+				continue;
+			}
+
+			uint8 slot = info.shared_info->bootEdidCount++;
+			info.shared_info->bootEdidOutputIndex[slot] = entry.output_index;
+			info.shared_info->bootEdidSource[slot] = entry.source;
+
+			uint16 copySize = entry.size;
+			if (copySize > MAX_BOOT_EDID_RAW_SIZE)
+				copySize = MAX_BOOT_EDID_RAW_SIZE;
+			info.shared_info->bootEdidSize[slot] = copySize;
+			if (copySize > 0 && entry.data != NULL) {
+				memcpy(info.shared_info->bootEdidRaw[slot], entry.data,
+					copySize);
+			}
+		}
+
+		TRACE("card(%" B_PRId32 "): %s found %u boot-time EDID(s) for "
+			"this card (of %" B_PRIu32 " total)\n", info.id, __func__,
+			info.shared_info->bootEdidCount, bootEdidCount);
 	}
 
 	TRACE("card(%" B_PRId32 "): %s completed successfully!\n",

@@ -51,6 +51,16 @@
 #define EDID_BOOT_INFO "vesa_edid/v1"
 #define MODES_BOOT_INFO "vesa_modes/v1"
 
+// Up to this many of this card's own entries from the multi-GPU boot EDID
+// list (BOOT_EDID_LIST_BOOT_INFO, headers/private/graphics/common/
+// boot_edid.h) are copied into radeon_shared_info at driver init, keyed
+// by this card's own PCI location. 4 comfortably covers any DCE-era
+// Radeon's physical connector count. 256 raw bytes per entry is the base
+// 128-byte EDID plus one CEA-861 extension block -- larger EDIDs are
+// truncated to the base block, which is all this fallback needs.
+#define MAX_BOOT_EDID_PER_CARD	4
+#define MAX_BOOT_EDID_RAW_SIZE	256
+
 #define RHD_POWER_ON       0
 #define RHD_POWER_RESET    1   /* off temporarily */
 #define RHD_POWER_SHUTDOWN 2   /* long term shutdown */
@@ -247,6 +257,24 @@ struct radeon_shared_info {
 		// edid_info was loaded from radeon_hd.settings "edid": it replaces
 		// the EDID read through DDC for the first attached display
 	edid1_info		edid_info;
+
+	// This card's own PCI location, used to match entries from the
+	// multi-GPU boot EDID list below.
+	uint8			pciBus;
+	uint8			pciDevice;
+	uint8			pciFunction;
+
+	// This card's own entries from the boot-time EDID list (see
+	// MAX_BOOT_EDID_PER_CARD above), as a fallback for connectors whose
+	// own DDC2 read fails. Inline/fixed-size, not a pointer: this struct
+	// is shared with the accelerant via a cloned memory area, so a
+	// pointer to a separately allocated block would not be valid in the
+	// accelerant's address space.
+	uint8			bootEdidCount;
+	uint8			bootEdidOutputIndex[MAX_BOOT_EDID_PER_CARD];
+	uint8			bootEdidSource[MAX_BOOT_EDID_PER_CARD];
+	uint16			bootEdidSize[MAX_BOOT_EDID_PER_CARD];
+	uint8			bootEdidRaw[MAX_BOOT_EDID_PER_CARD][MAX_BOOT_EDID_RAW_SIZE];
 
 	struct lock		accelerant_lock;
 	struct lock		engine_lock;
