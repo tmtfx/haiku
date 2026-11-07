@@ -6,7 +6,10 @@
 
 #include "pci_video.h"
 
+#include <string.h>
+
 #include <boot/platform.h>
+#include <boot/stage2.h>
 
 #include "efi_platform.h"
 #include <efi/protocol/edid.h>
@@ -20,16 +23,27 @@
 static const uint8 kPciClassDisplay = 0x03;
 static const uint32 kPciConfigOffsetClassBase = 0x0b;
 
+// boot_edid::source values, see headers/private/kernel/boot/kernel_args.h
+static const uint8 kBootEdidSourceGopDiscovered = 0;
+static const uint8 kBootEdidSourceGopActive = 1;
+
 static efi_guid sPciIoGuid = EFI_PCI_IO_PROTOCOL_GUID;
 static efi_guid sEdidDiscoveredGuid = EFI_EDID_DISCOVERED_PROTOCOL_GUID;
 static efi_guid sEdidActiveGuid = EFI_EDID_ACTIVE_PROTOCOL_GUID;
 
+// Collected here first (fixed cap, matches MAX_BOOT_EDIDS) and only copied
+// into a single kernel_args_malloc'd array once the whole PCI scan is
+// done, so we don't need to know the final count up front.
+static boot_edid sCollectedEdids[MAX_BOOT_EDIDS];
+static uint32 sCollectedEdidCount = 0;
+
 
 // Connects the GOP driver(s) for one display-class PCI handle (a no-op if
-// already connected) and logs the raw EDID of every child output handle
-// it creates. Collection only -- nothing is written to kernel_args yet.
+// already connected) and collects the raw EDID of every child output
+// handle it creates into sCollectedEdids[].
 static void
-efi_collect_display_edids(efi_handle gpuHandle)
+efi_collect_display_edids(efi_handle gpuHandle, uint16 segment, uint8 bus,
+	uint8 device, uint8 function)
 {
 	efi_status status = kBootServices->ConnectController(gpuHandle, NULL,
 		NULL, true);
@@ -59,27 +73,56 @@ efi_collect_display_edids(efi_handle gpuHandle)
 		efi_handle child = entries[i].controller_handle;
 
 		efi_edid_protocol* edid = NULL;
-		const char* source = NULL;
+		const char* sourceName = NULL;
+		uint8 source = 0;
 		status = kBootServices->HandleProtocol(child, &sEdidDiscoveredGuid,
 			(void**)&edid);
 		if (status == EFI_SUCCESS && edid != NULL) {
-			source = "discovered";
+			sourceName = "discovered";
+			source = kBootEdidSourceGopDiscovered;
 		} else {
 			status = kBootServices->HandleProtocol(child, &sEdidActiveGuid,
 				(void**)&edid);
-			if (status == EFI_SUCCESS && edid != NULL)
-				source = "active";
+			if (status == EFI_SUCCESS && edid != NULL) {
+				sourceName = "active";
+				source = kBootEdidSourceGopActive;
+			} else {
+				edid = NULL;
+			}
 		}
 
-		if (source == NULL || edid == NULL || edid->SizeOfEdid == 0) {
+		if (edid == NULL || edid->SizeOfEdid == 0) {
 			dprintf("efi:   output %u: no EDID\n", outputIndex);
 			outputIndex++;
 			continue;
 		}
 
 		dprintf("efi:   output %u: source=%s size=%u manufacturer=%02x%02x\n",
-			outputIndex, source, edid->SizeOfEdid, edid->Edid[8],
+			outputIndex, sourceName, edid->SizeOfEdid, edid->Edid[8],
 			edid->Edid[9]);
+
+		if (sCollectedEdidCount >= MAX_BOOT_EDIDS) {
+			dprintf("efi:   boot EDID list full (%u), dropping this one\n",
+				MAX_BOOT_EDIDS);
+			outputIndex++;
+			continue;
+		}
+
+		uint8* raw = (uint8*)kernel_args_malloc(edid->SizeOfEdid);
+		if (raw != NULL) {
+			memcpy(raw, edid->Edid, edid->SizeOfEdid);
+
+			boot_edid& entry = sCollectedEdids[sCollectedEdidCount++];
+			entry.pci_segment = segment;
+			entry.pci_bus = bus;
+			entry.pci_device = device;
+			entry.pci_function = function;
+			entry.output_index = (uint8)outputIndex;
+			entry.source = source;
+			entry.size = (uint16)edid->SizeOfEdid;
+			entry.data = raw;
+		}
+
 		outputIndex++;
 	}
 
@@ -90,6 +133,10 @@ efi_collect_display_edids(efi_handle gpuHandle)
 extern "C" void
 efi_enumerate_display_devices(void)
 {
+	gKernelArgs.boot_edid_count = 0;
+	gKernelArgs.boot_edids = NULL;
+	sCollectedEdidCount = 0;
+
 	size_t handleCount = 0;
 	efi_handle* handles = NULL;
 
@@ -123,8 +170,25 @@ efi_enumerate_display_devices(void)
 		dprintf("efi: PCI display device %04lx:%02lx:%02lx.%lx\n", segment,
 			bus, device, function);
 
-		efi_collect_display_edids(handles[i]);
+		efi_collect_display_edids(handles[i], (uint16)segment, (uint8)bus,
+			(uint8)device, (uint8)function);
 	}
 
 	kBootServices->FreePool(handles);
+
+	if (sCollectedEdidCount > 0) {
+		boot_edid* list = (boot_edid*)kernel_args_malloc(
+			sCollectedEdidCount * sizeof(boot_edid));
+		if (list != NULL) {
+			// Not memcpy(): boot_edid::data is a FixedWidthPointer, a
+			// non-trivial type, so copy-assign each entry instead.
+			for (uint32 i = 0; i < sCollectedEdidCount; i++)
+				list[i] = sCollectedEdids[i];
+			gKernelArgs.boot_edids = list;
+			gKernelArgs.boot_edid_count = sCollectedEdidCount;
+		}
+	}
+
+	dprintf("efi: collected %u boot-time EDID(s) from secondary "
+		"enumeration\n", sCollectedEdidCount);
 }

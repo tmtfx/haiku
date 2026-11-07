@@ -97,6 +97,14 @@ convert_kernel_args()
 	fix_address(gKernelArgs.debug_output);
 	fix_address(gKernelArgs.boot_splash);
 
+	// Fix up each entry's raw-data pointer using the still-bootloader-side
+	// boot_edids pointer, *before* fixing that pointer itself -- reversing
+	// the order would index through an address that's only valid in the
+	// kernel's future address space.
+	for (uint32 i = 0; i < gKernelArgs.boot_edid_count; i++)
+		fix_address(gKernelArgs.boot_edids[i].data);
+	fix_address(gKernelArgs.boot_edids);
+
 	arch_convert_kernel_args();
 
 	if (gKernelArgs.kernel_image->elf_class == ELFCLASS64) {

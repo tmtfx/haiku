@@ -266,6 +266,14 @@ convert_kernel_args()
 	fix_address(gKernelArgs.previous_debug_output);
 	fix_address(gKernelArgs.boot_splash);
 	fix_address(gKernelArgs.ucode_data);
+
+	// Fix up each entry's raw-data pointer using the still-bootloader-side
+	// boot_edids pointer, *before* fixing that pointer itself -- reversing
+	// the order would index through an address that's only valid after the
+	// 32-to-64-bit long mode fixup has already been applied to it.
+	for (uint32 i = 0; i < gKernelArgs.boot_edid_count; i++)
+		fix_address(gKernelArgs.boot_edids[i].data);
+	fix_address(gKernelArgs.boot_edids);
 	fix_address(gKernelArgs.arch_args.apic);
 	fix_address(gKernelArgs.arch_args.hpet);
 

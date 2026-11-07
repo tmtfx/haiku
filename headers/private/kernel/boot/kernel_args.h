@@ -23,6 +23,7 @@
 
 #define CURRENT_KERNEL_ARGS_VERSION	1
 #define MAX_KERNEL_ARGS_RANGE		20
+#define MAX_BOOT_EDIDS				16
 
 // names of efi boot_volume fields
 #define BOOT_EFI_SMBIOS_V2_ROOT		"_boot_efi smbiosv2root"
@@ -53,6 +54,28 @@ enum {
 
 	BOOT_METHOD_DEFAULT		= BOOT_METHOD_HARD_DISK
 };
+
+// One raw EDID block collected at boot time from a GPU's own firmware
+// (EFI GOP child output, or -- in later work -- VBE/emulated VBIOS),
+// keyed by PCI location. Kept raw (undecoded) so extension blocks aren't
+// lost; see src/system/boot/platform/efi/pci_video.cpp.
+struct boot_edid {
+	uint16	pci_segment;
+	uint8	pci_bus;
+	uint8	pci_device;
+	uint8	pci_function;
+	uint8	output_index;
+		// Position among the GPU's child output handles. Not guaranteed to
+		// correspond to any particular driver's own connector numbering.
+	uint8	source;
+		// 0 = GOP EFI_EDID_DISCOVERED_PROTOCOL, 1 = GOP
+		// EFI_EDID_ACTIVE_PROTOCOL, 2 = VBE (primary adapter only),
+		// 3 = emulated VBIOS (future work).
+	uint16	size;
+		// Valid bytes in data: 128 * (1 + extension block count).
+	FixedWidthPointer<uint8> data;
+} _PACKED;
+
 
 typedef struct kernel_args {
 	uint32		kernel_args_size;
@@ -121,11 +144,36 @@ typedef struct kernel_args {
 	FixedWidthPointer<void> ucode_data;
 	uint32	ucode_data_size;
 
+	// boot-time EDID list collected from all GPUs' own firmware, not just
+	// the primary adapter (gKernelArgs.edid_info, above, stays as-is for
+	// back compat with vesa/framebuffer/intel_extreme/etc).
+	uint32		boot_edid_count;
+	FixedWidthPointer<struct boot_edid> boot_edids;
+
 } _PACKED kernel_args;
 
 
-const size_t kernel_args_size_v1 = sizeof(kernel_args)
+// NOTE: each sentinel below must be defined relative to the one before it
+// (not re-derived from sizeof(kernel_args) directly), or appending a new
+// tier silently changes what the older sentinels mean. See
+// kernel_args_size_v2's comment for why this matters.
+
+const size_t kernel_args_size_v2 = sizeof(kernel_args)
+	- sizeof(FixedWidthPointer<struct boot_edid>) - sizeof(uint32);
+	// Size of kernel_args before boot_edid_count/boot_edids were added.
+	// A boot loader built before this change produces exactly this many
+	// bytes; main.cpp zero-fills the two new fields for it.
+
+const size_t kernel_args_size_v1 = kernel_args_size_v2
 	- sizeof(FixedWidthPointer<void>) - sizeof(uint32);
+	// Size of kernel_args before ucode_data/ucode_data_size were added.
+
+static_assert(kernel_args_size_v1 < kernel_args_size_v2,
+	"kernel_args size sentinels out of order -- a new tier must be chained "
+	"off the previous sentinel, not re-derived from sizeof(kernel_args)");
+static_assert(kernel_args_size_v2 < sizeof(kernel_args),
+	"kernel_args size sentinels out of order -- a new tier must be chained "
+	"off the previous sentinel, not re-derived from sizeof(kernel_args)");
 
 
 #endif	/* KERNEL_BOOT_KERNEL_ARGS_H */
