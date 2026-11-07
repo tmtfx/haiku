@@ -9,6 +9,7 @@
 #include <boot/platform.h>
 
 #include "efi_platform.h"
+#include <efi/protocol/edid.h>
 #include <efi/protocol/pci-io.h>
 
 
@@ -20,6 +21,70 @@ static const uint8 kPciClassDisplay = 0x03;
 static const uint32 kPciConfigOffsetClassBase = 0x0b;
 
 static efi_guid sPciIoGuid = EFI_PCI_IO_PROTOCOL_GUID;
+static efi_guid sEdidDiscoveredGuid = EFI_EDID_DISCOVERED_PROTOCOL_GUID;
+static efi_guid sEdidActiveGuid = EFI_EDID_ACTIVE_PROTOCOL_GUID;
+
+
+// Connects the GOP driver(s) for one display-class PCI handle (a no-op if
+// already connected) and logs the raw EDID of every child output handle
+// it creates. Collection only -- nothing is written to kernel_args yet.
+static void
+efi_collect_display_edids(efi_handle gpuHandle)
+{
+	efi_status status = kBootServices->ConnectController(gpuHandle, NULL,
+		NULL, true);
+	dprintf("efi:   ConnectController status %#lx\n", status);
+
+	efi_open_protocol_information_entry* entries = NULL;
+	size_t entryCount = 0;
+	status = kBootServices->OpenProtocolInformation(gpuHandle, &sPciIoGuid,
+		&entries, &entryCount);
+	if (status != EFI_SUCCESS || entries == NULL) {
+		dprintf("efi:   no open-protocol information (status %#lx)\n",
+			status);
+		return;
+	}
+
+	uint32 outputIndex = 0;
+	for (size_t i = 0; i < entryCount; i++) {
+		if ((entries[i].attributes & EFI_OPEN_PROTOCOL_BY_CHILD_CONTROLLER)
+				== 0) {
+			// Not a child controller relationship -- e.g. the GOP driver
+			// itself opening PCI I/O BY_DRIVER. The child device handle we
+			// want is controller_handle, never agent_handle (the driver's
+			// own image handle).
+			continue;
+		}
+
+		efi_handle child = entries[i].controller_handle;
+
+		efi_edid_protocol* edid = NULL;
+		const char* source = NULL;
+		status = kBootServices->HandleProtocol(child, &sEdidDiscoveredGuid,
+			(void**)&edid);
+		if (status == EFI_SUCCESS && edid != NULL) {
+			source = "discovered";
+		} else {
+			status = kBootServices->HandleProtocol(child, &sEdidActiveGuid,
+				(void**)&edid);
+			if (status == EFI_SUCCESS && edid != NULL)
+				source = "active";
+		}
+
+		if (source == NULL || edid == NULL || edid->SizeOfEdid == 0) {
+			dprintf("efi:   output %u: no EDID\n", outputIndex);
+			outputIndex++;
+			continue;
+		}
+
+		dprintf("efi:   output %u: source=%s size=%u manufacturer=%02x%02x\n",
+			outputIndex, source, edid->SizeOfEdid, edid->Edid[8],
+			edid->Edid[9]);
+		outputIndex++;
+	}
+
+	kBootServices->FreePool(entries);
+}
 
 
 extern "C" void
@@ -57,6 +122,8 @@ efi_enumerate_display_devices(void)
 
 		dprintf("efi: PCI display device %04lx:%02lx:%02lx.%lx\n", segment,
 			bus, device, function);
+
+		efi_collect_display_edids(handles[i]);
 	}
 
 	kBootServices->FreePool(handles);
