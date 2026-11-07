@@ -23,6 +23,7 @@
 #ifndef _BOOT_MODE
 #include <vesa_info.h>
 #include <edid.h>
+#include <boot_edid.h>
 #include <safemode.h>
 #else
 #define mutex_lock(...)
@@ -527,6 +528,40 @@ frame_buffer_console_init_post_vm(kernel_args* args)
 		if (info != NULL) {
 			memcpy(info, args->edid_info, sizeof(edid1_info));
 			add_boot_item(VESA_EDID_BOOT_INFO, info, sizeof(edid1_info));
+		}
+	}
+
+	if (args->boot_edid_count > 0 && args->boot_edids != NULL) {
+		// add_boot_item() stores the (pointer, size) pair verbatim -- it
+		// does not copy -- so, same as the edid1_info block above, deep
+		// copy both the list and each entry's raw EDID bytes into kernel
+		// heap before publishing. args->boot_edids itself still points
+		// into boot-loader-owned memory at this point.
+		size_t listSize = args->boot_edid_count * sizeof(boot_edid_info);
+		boot_edid_info* list = (boot_edid_info*)malloc(listSize);
+		if (list != NULL) {
+			for (uint32 i = 0; i < args->boot_edid_count; i++) {
+				const boot_edid& src = args->boot_edids[i];
+				boot_edid_info& dst = list[i];
+				dst.pci_segment = src.pci_segment;
+				dst.pci_bus = src.pci_bus;
+				dst.pci_device = src.pci_device;
+				dst.pci_function = src.pci_function;
+				dst.output_index = src.output_index;
+				dst.source = src.source;
+				dst.size = 0;
+				dst.data = NULL;
+
+				if (src.size > 0 && src.data != NULL) {
+					dst.data = (uint8*)malloc(src.size);
+					if (dst.data != NULL) {
+						memcpy(dst.data, src.data, src.size);
+						dst.size = src.size;
+					}
+				}
+			}
+
+			add_boot_item(BOOT_EDID_LIST_BOOT_INFO, list, listSize);
 		}
 	}
 
