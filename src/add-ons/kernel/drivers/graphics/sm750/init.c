@@ -323,21 +323,19 @@ void sm750_init_chip(DeviceInfo *di) {
         }
     }
 
-    if (!foundEdid && boot_edid != NULL) {
-        memcpy(&si->vesa_edid_raw, boot_edid, sizeof(edid1_raw));
-        foundEdid = true;
-    }
+    // Direct real-mode BIOS call. Only actually correct if this card
+    // currently owns the real INT 10h vector / legacy VGA resources --
+    // not the common case for a secondary card, but cheap to try and
+    // occasionally true (e.g. if firmware POSTs every VGA-class device
+    // in turn during boot and this one ends up owning the vector last).
     if (!foundEdid && GetEdidFromBIOS(&local_edid) == B_OK) {
         memcpy(&si->vesa_edid_raw, &local_edid, sizeof(edid1_raw));
         foundEdid = true;
+        dprintf("SM750: using EDID from a direct BIOS interrupt call\n");
     }
 
-    // Last resort: this card's own legacy VBIOS, run through an x86
-    // emulator (disabled by default, see vga_rom_post.settings). Only
-    // reachable if every path above found nothing -- expected on this
-    // chip, since it has no EFI/GOP image and GetEdidFromBIOS() above
-    // only works when this card owns the legacy VGA resources, which a
-    // secondary SM750 does not.
+    // This card's own legacy VBIOS, run through an x86 emulator
+    // (disabled by default, see vga_rom_post.settings).
     if (!foundEdid) {
         vga_rom_post_module_info* vgaRomPost;
         if (get_module(B_VGA_ROM_POST_MODULE_NAME,
@@ -351,6 +349,23 @@ void sm750_init_chip(DeviceInfo *di) {
             }
             put_module(B_VGA_ROM_POST_MODULE_NAME);
         }
+    }
+
+    // Absolute last resort: the single, primary-adapter-only boot EDID.
+    // Deliberately last, not first: VESA_EDID_BOOT_INFO is almost always
+    // non-NULL whenever a primary adapter exists, so trying it before
+    // the sources above would silently mask them with the *wrong*
+    // card's EDID every time on a system with a healthy primary --
+    // confirmed on real hardware: with this branch checked first (as it
+    // originally was), it fired silently every boot and GetEdidFromBIOS()
+    // / vga_rom_post were never reached at all despite being written
+    // specifically for this card.
+    if (!foundEdid && boot_edid != NULL) {
+        memcpy(&si->vesa_edid_raw, boot_edid, sizeof(edid1_raw));
+        foundEdid = true;
+        dprintf("SM750: no EDID source specific to this card worked; "
+            "falling back to the primary adapter's boot EDID (likely "
+            "wrong for this card if it is a secondary GPU)\n");
     }
 
     si->card_info.has_edid_vesa = foundEdid;
