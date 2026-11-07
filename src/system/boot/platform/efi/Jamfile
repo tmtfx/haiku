@@ -30,6 +30,7 @@ local platform_src =
 	console.cpp
 	cpu.cpp
 	video.cpp
+	pci_video.cpp
 	debug.cpp
 	mmu.cpp
 	network.cpp

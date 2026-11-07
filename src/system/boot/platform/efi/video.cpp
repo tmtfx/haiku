@@ -19,6 +19,7 @@
 #include <util/list.h>
 
 #include "efi_platform.h"
+#include "pci_video.h"
 #include <efi/protocol/edid.h>
 #include <efi/protocol/graphics-output.h>
 
@@ -265,6 +266,11 @@ platform_init_video(void)
 			gKernelArgs.edid_info = edid_info;
 		}
 	}
+
+	// Multi-GPU boot EDID: enumerate secondary display adapters too. This
+	// is additive diagnostic groundwork and must never affect the primary
+	// adapter's boot above.
+	efi_enumerate_display_devices();
 
 	return B_OK;
 }
