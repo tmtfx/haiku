@@ -309,7 +309,6 @@ void sm750_init_chip(DeviceInfo *di) {
     sm750_init_interrupts(di);
     
     edid1_raw local_edid;
-    edid1_raw* boot_edid = (edid1_raw*)get_boot_item(VESA_EDID_BOOT_INFO, NULL);
     bool foundEdid = false;
 
     // Prefer the multi-GPU boot EDID list, matched by this card's own PCI
@@ -373,8 +372,13 @@ void sm750_init_chip(DeviceInfo *di) {
     // (disabled by default, see vga_rom_post.settings).
     if (!foundEdid) {
         vga_rom_post_module_info* vgaRomPost;
-        if (get_module(B_VGA_ROM_POST_MODULE_NAME,
-                (module_info**)&vgaRomPost) == B_OK) {
+        status_t vgaRomPostStatus = get_module(B_VGA_ROM_POST_MODULE_NAME,
+            (module_info**)&vgaRomPost);
+        if (vgaRomPostStatus != B_OK) {
+            dprintf("SM750: vga_rom_post module not available "
+                "(status=%#" B_PRIx32 "), skipping emulated VBIOS POST\n",
+                vgaRomPostStatus);
+        } else {
             edid1_raw emulatedEdid;
             if (vgaRomPost->get_edid(di->pci.bus, di->pci.device,
                     di->pci.function, &emulatedEdid) == B_OK) {
@@ -396,24 +400,18 @@ void sm750_init_chip(DeviceInfo *di) {
         }
     }
 
-    // Absolute last resort: the single, primary-adapter-only boot EDID.
-    // Deliberately last, not first: VESA_EDID_BOOT_INFO is almost always
-    // non-NULL whenever a primary adapter exists, so trying it before
-    // the sources above would silently mask them with the *wrong*
-    // card's EDID every time on a system with a healthy primary --
-    // confirmed on real hardware: with this branch checked first (as it
-    // originally was), it fired silently every boot and GetEdidFromBIOS()
-    // / vga_rom_post were never reached at all despite being written
-    // specifically for this card.
-    if (!foundEdid && boot_edid != NULL && sm750_is_valid_edid(boot_edid)) {
-        memcpy(&si->vesa_edid_raw, boot_edid, sizeof(edid1_raw));
-        foundEdid = true;
-        dprintf("SM750: no EDID source specific to this card worked; "
-            "falling back to the primary adapter's boot EDID (likely "
-            "wrong for this card if it is a secondary GPU, "
-            "manufacturer=%02x%02x)\n",
-            ((uint8*)&si->vesa_edid_raw)[8],
-            ((uint8*)&si->vesa_edid_raw)[9]);
+    // NOTE: there used to be a fourth, last-resort fallback here reading
+    // VESA_EDID_BOOT_INFO as if it were a raw edid1_raw block. It never
+    // actually worked: that boot item's payload is a *decoded*
+    // edid1_info (confirmed by every other consumer in the tree --
+    // vesa.cpp, framebuffer.cpp, intel_extreme.cpp -- all of which read
+    // it as edid1_info, never edid1_raw), a completely different byte
+    // layout with no way to recover the original raw bytes from it.
+    // sm750_is_valid_edid() correctly rejected the type-confused result
+    // every time (confirmed on real hardware); removed rather than kept
+    // around as a branch that can structurally never succeed.
+    if (!foundEdid) {
+        dprintf("SM750: no EDID source specific to this card worked\n");
     }
 
     si->card_info.has_edid_vesa = foundEdid;
