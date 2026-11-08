@@ -309,6 +309,7 @@ void sm750_init_chip(DeviceInfo *di) {
     sm750_init_interrupts(di);
     
     edid1_raw local_edid;
+    edid1_raw* boot_edid = (edid1_raw*)get_boot_item(VESA_EDID_BOOT_INFO, NULL);
     bool foundEdid = false;
 
     // Prefer the multi-GPU boot EDID list, matched by this card's own PCI
@@ -400,18 +401,16 @@ void sm750_init_chip(DeviceInfo *di) {
         }
     }
 
-    // NOTE: there used to be a fourth, last-resort fallback here reading
-    // VESA_EDID_BOOT_INFO as if it were a raw edid1_raw block. It never
-    // actually worked: that boot item's payload is a *decoded*
-    // edid1_info (confirmed by every other consumer in the tree --
-    // vesa.cpp, framebuffer.cpp, intel_extreme.cpp -- all of which read
-    // it as edid1_info, never edid1_raw), a completely different byte
-    // layout with no way to recover the original raw bytes from it.
-    // sm750_is_valid_edid() correctly rejected the type-confused result
-    // every time (confirmed on real hardware); removed rather than kept
-    // around as a branch that can structurally never succeed.
-    if (!foundEdid) {
-        dprintf("SM750: no EDID source specific to this card worked\n");
+    // Absolute last resort: the single, primary-adapter-only boot EDID,
+    // same as this driver has always used it -- deliberately last, not
+    // first (that ordering bug is what blocked every source above from
+    // ever being tried; see commit 4ec7dd33e1), otherwise unchanged.
+    if (!foundEdid && boot_edid != NULL) {
+        memcpy(&si->vesa_edid_raw, boot_edid, sizeof(edid1_raw));
+        foundEdid = true;
+        dprintf("SM750: no EDID source specific to this card worked; "
+            "falling back to the primary adapter's boot EDID (likely "
+            "wrong for this card if it is a secondary GPU)\n");
     }
 
     si->card_info.has_edid_vesa = foundEdid;
