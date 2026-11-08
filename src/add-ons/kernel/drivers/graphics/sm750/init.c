@@ -109,6 +109,25 @@ GetEdidFromBIOS(edid1_raw* edidRaw)
     return status;
 }
 
+
+// The first 8 bytes of any compliant EDID block are this fixed header,
+// regardless of anything else in it. A source reporting "success" (a
+// BIOS/VBIOS call returning its own success code, or a boot-time
+// collection step that merely copied *something*) is not the same as
+// actually having a real EDID -- confirmed necessary on real hardware,
+// where GetEdidFromBIOS() above reported success while returning an
+// all-zero buffer for this card. Every candidate below is checked
+// against this before being accepted, rather than trusting each
+// source's own idea of "found" uncritically.
+static bool
+sm750_is_valid_edid(const edid1_raw* edid)
+{
+    static const uint8 kHeader[8]
+        = {0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00};
+    return memcmp(edid, kHeader, sizeof(kHeader)) == 0;
+}
+
+
 static const color_space kFallbackSpaces[] = {
     B_RGB32,
     B_RGB16,
@@ -311,7 +330,8 @@ void sm750_init_chip(DeviceInfo *di) {
                     && entry->pci_device == di->pci.device
                     && entry->pci_function == di->pci.function
                     && entry->size >= sizeof(edid1_raw)
-                    && entry->data != NULL) {
+                    && entry->data != NULL
+                    && sm750_is_valid_edid((const edid1_raw*)entry->data)) {
                     memcpy(&si->vesa_edid_raw, entry->data, sizeof(edid1_raw));
                     foundEdid = true;
                     dprintf("SM750: using boot-time EDID from the multi-GPU "
@@ -331,15 +351,22 @@ void sm750_init_chip(DeviceInfo *di) {
     // occasionally true (e.g. if firmware POSTs every VGA-class device
     // in turn during boot and this one ends up owning the vector last).
     if (!foundEdid && GetEdidFromBIOS(&local_edid) == B_OK) {
-        memcpy(&si->vesa_edid_raw, &local_edid, sizeof(edid1_raw));
-        foundEdid = true;
-        dprintf("SM750: using EDID from a direct BIOS interrupt call "
-            "(manufacturer=%02x%02x -- compare against the primary "
-            "adapter's own manufacturer bytes logged by the EFI loader; "
-            "an exact match is a red flag that this call actually "
-            "reached the *primary*'s VBIOS, not this card's own)\n",
-            ((uint8*)&si->vesa_edid_raw)[8],
-            ((uint8*)&si->vesa_edid_raw)[9]);
+        if (sm750_is_valid_edid(&local_edid)) {
+            memcpy(&si->vesa_edid_raw, &local_edid, sizeof(edid1_raw));
+            foundEdid = true;
+            dprintf("SM750: using EDID from a direct BIOS interrupt call "
+                "(manufacturer=%02x%02x -- compare against the primary "
+                "adapter's own manufacturer bytes logged by the EFI "
+                "loader; an exact match is a red flag that this call "
+                "actually reached the *primary*'s VBIOS, not this "
+                "card's own)\n",
+                ((uint8*)&si->vesa_edid_raw)[8],
+                ((uint8*)&si->vesa_edid_raw)[9]);
+        } else {
+            dprintf("SM750: direct BIOS interrupt call reported success "
+                "but the result does not look like a real EDID "
+                "(header check failed), discarding\n");
+        }
     }
 
     // This card's own legacy VBIOS, run through an x86 emulator
@@ -351,12 +378,19 @@ void sm750_init_chip(DeviceInfo *di) {
             edid1_raw emulatedEdid;
             if (vgaRomPost->get_edid(di->pci.bus, di->pci.device,
                     di->pci.function, &emulatedEdid) == B_OK) {
-                memcpy(&si->vesa_edid_raw, &emulatedEdid, sizeof(edid1_raw));
-                foundEdid = true;
-                dprintf("SM750: using EDID from emulated VBIOS POST "
-                    "(manufacturer=%02x%02x)\n",
-                    ((uint8*)&si->vesa_edid_raw)[8],
-                    ((uint8*)&si->vesa_edid_raw)[9]);
+                if (sm750_is_valid_edid(&emulatedEdid)) {
+                    memcpy(&si->vesa_edid_raw, &emulatedEdid,
+                        sizeof(edid1_raw));
+                    foundEdid = true;
+                    dprintf("SM750: using EDID from emulated VBIOS POST "
+                        "(manufacturer=%02x%02x)\n",
+                        ((uint8*)&si->vesa_edid_raw)[8],
+                        ((uint8*)&si->vesa_edid_raw)[9]);
+                } else {
+                    dprintf("SM750: emulated VBIOS POST reported success "
+                        "but the result does not look like a real EDID "
+                        "(header check failed), discarding\n");
+                }
             }
             put_module(B_VGA_ROM_POST_MODULE_NAME);
         }
@@ -371,7 +405,7 @@ void sm750_init_chip(DeviceInfo *di) {
     // originally was), it fired silently every boot and GetEdidFromBIOS()
     // / vga_rom_post were never reached at all despite being written
     // specifically for this card.
-    if (!foundEdid && boot_edid != NULL) {
+    if (!foundEdid && boot_edid != NULL && sm750_is_valid_edid(boot_edid)) {
         memcpy(&si->vesa_edid_raw, boot_edid, sizeof(edid1_raw));
         foundEdid = true;
         dprintf("SM750: no EDID source specific to this card worked; "
