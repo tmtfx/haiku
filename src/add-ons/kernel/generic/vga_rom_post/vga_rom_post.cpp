@@ -348,6 +348,23 @@ vga_rom_post_restore_vga(void)
 }
 
 
+// Every compliant EDID starts with this fixed 8-byte header, regardless
+// of anything else in it -- the cheapest possible sanity check that the
+// VBIOS's AX=0x4F "success" code actually corresponds to a real EDID
+// rather than an empty/garbage buffer (confirmed necessary on real
+// hardware with a different EDID source entirely, generic/bios/v1's
+// direct INT 10h call, which reported success while returning all
+// zeroes). get_edid() only ever returns B_OK when this passes, so
+// callers don't each need to re-implement this check themselves.
+static bool
+vga_rom_post_is_valid_edid(const edid1_raw* edid)
+{
+	static const uint8 kHeader[8]
+		= {0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00};
+	return memcmp(edid, kHeader, sizeof(kHeader)) == 0;
+}
+
+
 //	#pragma mark - module interface
 
 
@@ -514,6 +531,14 @@ vga_rom_post_get_edid(uint8 bus, uint8 device, uint8 function,
 		if ((M.x86.R_AX & 0xFF) != 0x4F) {
 			ERROR("card %u:%u.%u: VBIOS failed to read EDID (AX=%#x)\n",
 				bus, device, function, M.x86.R_AX);
+			break;
+		}
+
+		if (!vga_rom_post_is_valid_edid(
+				(const edid1_raw*)(sMemory + kScratchBase))) {
+			ERROR("card %u:%u.%u: VBIOS reported success reading the "
+				"EDID but the result does not look like a real one "
+				"(header check failed)\n", bus, device, function);
 			break;
 		}
 
