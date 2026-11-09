@@ -140,11 +140,29 @@ main(stage2_args *args)
 			apply_boot_settings();
 #endif
 
-			// set up kernel args version info
+			// Set up kernel args version info. Always report the full,
+			// current struct size: the kernel_args_size_vN sentinels exist
+			// so a kernel can tolerate an *older loader* that was built
+			// before some trailing fields existed (that loader's binary
+			// genuinely produces a smaller struct) -- they were never
+			// meant to be triggered voluntarily by a current loader just
+			// because one particular optional field (ucode_data) happens
+			// to be empty this boot. Doing so here used to be harmless,
+			// because ucode_data/ucode_data_size were the last fields in
+			// kernel_args; now that boot_edid_count/boot_edids and
+			// legacy_vga_rom_count/legacy_vga_roms exist after them,
+			// shrinking kernel_args_size whenever ucode is merely absent
+			// made the kernel's own backward-compat zero-fill cascade
+			// discard all of that too, even though it was genuinely
+			// collected this boot (confirmed on real hardware: the EFI
+			// loader's own log showed 1 boot EDID and 1 legacy VGA ROM
+			// collected, then main.cpp's kernel_args_size_v1 branch
+			// zeroed both right back out). Each optional field is already
+			// explicitly cleared on its own when absent (see ucode_data
+			// just above) -- that is sufficient; shrinking the reported
+			// size on top of it is redundant at best, actively wrong now.
 			gKernelArgs.kernel_args_size = sizeof(kernel_args);
 			gKernelArgs.version = CURRENT_KERNEL_ARGS_VERSION;
-			if (gKernelArgs.ucode_data == NULL)
-				gKernelArgs.kernel_args_size = kernel_args_size_v1;
 
 			// clone the boot_volume KMessage into kernel accessible memory
 			// note, that we need to 8-byte align the buffer and thus allocate
