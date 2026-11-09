@@ -67,6 +67,23 @@ static uint16 sTargetVendorId, sTargetDeviceId;
 static bridge_snapshot sBridgeSnapshot[16];
 static int sBridgeSnapshotCount;
 
+// Safety net: X86EMU_exec() has no instruction-count limit of its own --
+// it runs until something calls X86EMU_halt_sys(), which is otherwise
+// only reached via a genuine HLT or an illegal-opcode trap (confirmed by
+// reading x86emu's own source). A VBIOS spinning on a port/memory poll
+// that never sees the value it wants (plausible once real hardware
+// access is involved, e.g. an I2C busy/ready bit this environment can't
+// satisfy the way real hardware would) has neither, and would otherwise
+// hang the boot forever -- confirmed the hard way on real hardware.
+// Every single instruction fetch goes through vga_rom_post_mem_rdb
+// (that's how x86emu reads opcode bytes), so counting there bounds any
+// loop, including a bare `jmp $` with no explicit memory/port access at
+// all. Reset before each X86EMU_exec() call; decremented to zero forces
+// a clean halt (checked at the top of x86emu's own loop, so whatever
+// instruction tripped it still finishes first -- no partial execution).
+static const uint64 kInstructionBudgetDefault = 100000000;
+static uint64 sInstructionBudget;
+
 
 //	#pragma mark - x86emu PIO hooks -- real passthrough, same as
 //	generic/bios/v1 uses for the primary adapter. The VBIOS needs to
@@ -137,6 +154,9 @@ vga_rom_post_translate(x86emuu32 addr)
 static x86emuu8
 vga_rom_post_mem_rdb(x86emuu32 addr)
 {
+	if (sInstructionBudget > 0 && --sInstructionBudget == 0)
+		X86EMU_halt_sys();
+
 	uint8* p = vga_rom_post_translate(addr);
 	return p != NULL ? *p : 0xFF;
 }
@@ -524,7 +544,15 @@ vga_rom_post_get_edid(uint8 bus, uint8 device, uint8 function,
 		M.x86.R_AH = bus;
 		M.x86.R_AL = (device << 3) | function;
 		M.x86.R_EFLG = X86_EFLAGS_INTERRUPT | X86_EFLAGS_RESERVED1;
+		sInstructionBudget = kInstructionBudgetDefault;
 		X86EMU_exec();
+		if (sInstructionBudget == 0) {
+			ERROR("card %u:%u.%u: entry point call hit the %" B_PRIu64
+				"-instruction safety cap -- forced to stop, probably "
+				"stuck polling something this environment never "
+				"satisfies\n", bus, device, function,
+				kInstructionBudgetDefault);
+		}
 
 		{
 			uint16 ivt10IpAfter = *(uint16*)(sMemory + 0x40);
@@ -568,7 +596,14 @@ vga_rom_post_get_edid(uint8 bus, uint8 device, uint8 function,
 		M.x86.R_BX = 0x00;
 		M.x86.R_CX = 0x00;
 		X86EMU_prepareForInt(0x10);
+		sInstructionBudget = kInstructionBudgetDefault;
 		X86EMU_exec();
+		if (sInstructionBudget == 0) {
+			ERROR("card %u:%u.%u: VBE/DDC capability call hit the "
+				"instruction safety cap -- forced to stop\n", bus, device,
+				function);
+			break;
+		}
 
 		if ((M.x86.R_AX & 0xFF) != 0x4F) {
 			ERROR("card %u:%u.%u: VBIOS does not support VBE/DDC "
@@ -590,7 +625,13 @@ vga_rom_post_get_edid(uint8 bus, uint8 device, uint8 function,
 		M.x86.R_ES = 0x0000;
 		M.x86.R_DI = kScratchBase;
 		X86EMU_prepareForInt(0x10);
+		sInstructionBudget = kInstructionBudgetDefault;
 		X86EMU_exec();
+		if (sInstructionBudget == 0) {
+			ERROR("card %u:%u.%u: EDID read call hit the instruction "
+				"safety cap -- forced to stop\n", bus, device, function);
+			break;
+		}
 
 		if ((M.x86.R_AX & 0xFF) != 0x4F) {
 			ERROR("card %u:%u.%u: VBIOS failed to read EDID (AX=%#x)\n",
