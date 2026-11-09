@@ -2726,13 +2726,100 @@ x86emuOp2_bswap(u8 X86EMU_UNUSED(op2))
     END_OF_INSTR();
 }
 
+/****************************************************************************
+REMARKS:
+Handles opcode 0x0f,0x01 -- the SGDT/SIDT/LGDT/LIDT/SMSW/LMSW group,
+selected by the ModRM reg field. Real x86 hardware restricts most of
+these to ring 0, which is meaningless here (there's no privilege
+separation to emulate), and the code calling them is not actually
+trying to manage descriptor tables for real -- the Haiku-added caller
+of this emulator (vga_rom_post, boot/src/add-ons/kernel/generic/
+vga_rom_post) runs real-mode VBIOS init code, some of which uses the
+classic "unreal mode" trick (SGDT to save state, briefly flip into
+protected mode just long enough to load a flat-limit segment descriptor,
+then flip back) purely to get 32-bit flat addressing for its own
+hardware's MMIO registers -- x86emu's memory hooks already take a plain
+32-bit address regardless of any of that, so the real protected-mode
+machinery was never actually needed in the first place. This is a
+placeholder implementation, not a real one: SGDT/SIDT store a harmless,
+fixed 6-byte pseudo-descriptor; LGDT/LIDT read and discard one; SMSW/LMSW
+round-trip through a module-local fake machine status word. Good enough
+for code that's only doing this dance to get here, not because it
+actually needs a working descriptor table.
+****************************************************************************/
+static u32 M_x86emu_fakeMachineStatusWord = 0;
+
+static void
+x86emuOp2_system_descriptor_group(u8 X86EMU_UNUSED(op2))
+{
+    int mod, rh, rl;
+    uint destoffset;
+
+    START_OF_INSTR();
+    DECODE_PRINTF("0F,01-GROUP\t");
+    FETCH_DECODE_MODRM(mod, rh, rl);
+
+    if (mod == 3) {
+        /* register form -- only meaningful for SMSW(/4) and LMSW(/6) */
+        u16 *reg16 = DECODE_RM_WORD_REGISTER(rl);
+        DECODE_PRINTF("\n");
+        TRACE_AND_STEP();
+        if (rh == 4)
+            *reg16 = (u16)M_x86emu_fakeMachineStatusWord;
+        else if (rh == 6)
+            M_x86emu_fakeMachineStatusWord = *reg16;
+        DECODE_CLEAR_SEGOVR();
+        END_OF_INSTR();
+        return;
+    }
+
+    switch (mod) {
+    case 0:
+        destoffset = decode_rm00_address(rl);
+        break;
+    case 1:
+        destoffset = decode_rm01_address(rl);
+        break;
+    default:
+        destoffset = decode_rm10_address(rl);
+        break;
+    }
+    DECODE_PRINTF("\n");
+    TRACE_AND_STEP();
+
+    switch (rh) {
+    case 0:                    /* SGDT */
+    case 1:                    /* SIDT */
+        store_data_word(destoffset, 0);
+        store_data_long(destoffset + 2, 0);
+        break;
+    case 2:                    /* LGDT */
+    case 3:                    /* LIDT */
+        fetch_data_word(destoffset);
+        fetch_data_long(destoffset + 2);
+        break;
+    case 4:                    /* SMSW, memory form */
+        store_data_word(destoffset, (u16)M_x86emu_fakeMachineStatusWord);
+        break;
+    case 6:                    /* LMSW, memory form */
+        M_x86emu_fakeMachineStatusWord = fetch_data_word(destoffset);
+        break;
+    default:
+        break;
+    }
+
+    DECODE_CLEAR_SEGOVR();
+    END_OF_INSTR();
+}
+
+
 /***************************************************************************
  * Double byte operation code table:
  **************************************************************************/
 void (*x86emu_optab2[256]) (u8) = {
                                         /*  0x00 */ x86emuOp2_illegal_op,
                                         /* Group F (ring 0 PM)      */
-                                                /*  0x01 */ x86emuOp2_illegal_op,
+                                                /*  0x01 */ x86emuOp2_system_descriptor_group,
                                                 /* Group G (ring 0 PM)      */
                                                 /*  0x02 */ x86emuOp2_illegal_op,
                                                 /* lar (ring 0 PM)          */
