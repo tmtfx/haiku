@@ -631,6 +631,13 @@ frame_buffer_console_init_post_modules(kernel_args* args)
 				vga_rom_post_module_info* vgaRomPost = NULL;
 				status_t vgaRomPostStatus = get_module(
 					B_VGA_ROM_POST_MODULE_NAME, (module_info**)&vgaRomPost);
+				if (vgaRomPostStatus != B_OK) {
+					dprintf("frame_buffer_console: vga_rom_post module not "
+						"available (status=%#" B_PRIx32 "), skipping "
+						"emulated VBIOS POST for %" B_PRIu32 " legacy VGA "
+						"ROM(s)\n", vgaRomPostStatus,
+						args->legacy_vga_rom_count);
+				}
 
 				for (uint32 i = 0; i < args->legacy_vga_rom_count; i++) {
 					const legacy_vga_rom& rom = args->legacy_vga_roms[i];
@@ -644,12 +651,23 @@ frame_buffer_console_init_post_modules(kernel_args* args)
 							break;
 						}
 					}
-					if (alreadyHaveEdid || vgaRomPostStatus != B_OK)
+					if (alreadyHaveEdid) {
+						dprintf("frame_buffer_console: %u:%u.%u already has "
+							"a boot EDID, skipping emulated VBIOS POST\n",
+							rom.pci_bus, rom.pci_device, rom.pci_function);
+						continue;
+					}
+					if (vgaRomPostStatus != B_OK)
 						continue;
 
 					edid1_raw emulatedEdid;
-					if (vgaRomPost->get_edid(rom.pci_bus, rom.pci_device,
-							rom.pci_function, &emulatedEdid) != B_OK) {
+					status_t edidStatus = vgaRomPost->get_edid(rom.pci_bus,
+						rom.pci_device, rom.pci_function, &emulatedEdid);
+					if (edidStatus != B_OK) {
+						dprintf("frame_buffer_console: emulated VBIOS POST "
+							"for %u:%u.%u did not produce an EDID "
+							"(status=%#" B_PRIx32 ")\n", rom.pci_bus,
+							rom.pci_device, rom.pci_function, edidStatus);
 						continue;
 					}
 

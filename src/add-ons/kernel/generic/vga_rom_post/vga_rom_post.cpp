@@ -372,14 +372,20 @@ static status_t
 vga_rom_post_get_edid(uint8 bus, uint8 device, uint8 function,
 	edid1_raw* _edid)
 {
-	if (!sEnabled)
+	if (!sEnabled) {
+		ERROR("get_edid(%u:%u.%u): disabled (vga_rom_post.settings: "
+			"\"enable true\" to turn on)\n", bus, device, function);
 		return B_NOT_SUPPORTED;
+	}
 
 	size_t romListSize = 0;
 	legacy_vga_rom_info* romList = (legacy_vga_rom_info*)get_boot_item(
 		LEGACY_VGA_ROM_LIST_BOOT_INFO, &romListSize);
-	if (romList == NULL)
+	if (romList == NULL) {
+		ERROR("get_edid(%u:%u.%u): no " LEGACY_VGA_ROM_LIST_BOOT_INFO
+			" boot item published\n", bus, device, function);
 		return B_NOT_SUPPORTED;
+	}
 
 	const legacy_vga_rom_info* rom = NULL;
 	uint32 romCount = romListSize / sizeof(legacy_vga_rom_info);
@@ -390,8 +396,12 @@ vga_rom_post_get_edid(uint8 bus, uint8 device, uint8 function,
 			break;
 		}
 	}
-	if (rom == NULL || rom->data == NULL || rom->size < 4)
+	if (rom == NULL || rom->data == NULL || rom->size < 4) {
+		ERROR("get_edid(%u:%u.%u): no matching entry in the %" B_PRIu32
+			"-entry legacy VGA ROM list\n", bus, device, function,
+			romCount);
 		return B_NOT_SUPPORTED;
+	}
 
 	acquire_sem(sLock);
 
