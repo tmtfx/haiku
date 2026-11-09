@@ -519,12 +519,15 @@ static void
 vga_rom_post_save_and_route_vga(uint8 targetBus)
 {
 	sBridgeSnapshotCount = 0;
+	int ancestorCount = 0;
+	int bridgeCount = 0;
 
 	pci_info info;
 	long index = 0;
 	while (sPci->get_nth_pci_info(index++, &info) == B_OK) {
 		if ((info.header_type & 0x7F) != kPciHeaderTypeBridge)
 			continue;
+		bridgeCount++;
 
 		uint16 bridgeControl = (uint16)sPci->read_pci_config(info.bus,
 			info.device, info.function, PCI_bridge_control, 2);
@@ -540,14 +543,40 @@ vga_rom_post_save_and_route_vga(uint8 targetBus)
 
 		bool isAncestor = targetBus >= info.u.h1.secondary_bus
 			&& targetBus <= info.u.h1.subordinate_bus;
+		if (isAncestor)
+			ancestorCount++;
 		uint16 newControl = isAncestor
 			? (uint16)(bridgeControl | PCI_bridge_vga)
 			: (uint16)(bridgeControl & ~PCI_bridge_vga);
+
+		dprintf("vga_rom_post: bridge %u:%u.%u: secondary=%u subordinate=%u "
+			"target=%u ancestor=%s control %#x -> %#x\n", info.bus,
+			info.device, info.function, info.u.h1.secondary_bus,
+			info.u.h1.subordinate_bus, targetBus,
+			isAncestor ? "yes" : "no", bridgeControl, newControl);
 
 		if (newControl != bridgeControl) {
 			sPci->write_pci_config(info.bus, info.device, info.function,
 				PCI_bridge_control, 2, newControl);
 		}
+	}
+
+	// If no ancestor bridge exists at all (plausible on modern PCIe
+	// topologies where each GPU sits on its own root port with no
+	// intervening PCI-to-PCI bridge in the classic sense), this whole
+	// routing step is a no-op -- port 0x3D4/0x3D5 accesses during
+	// emulation would then reach whichever device already owns legacy
+	// VGA decode (normally the primary adapter), not the target card,
+	// regardless of anything else done here.
+	if (ancestorCount == 0) {
+		dprintf("vga_rom_post: target bus %u: no ancestor PCI-to-PCI bridge "
+			"found among the %d bridge(s) on this system -- VGA legacy "
+			"resource routing for this card is a no-op, port 0x3D4/0x3D5 "
+			"accesses will reach whichever device already owns legacy VGA "
+			"decode\n", targetBus, bridgeCount);
+	} else {
+		dprintf("vga_rom_post: target bus %u: %d ancestor bridge(s) "
+			"VGA-enabled\n", targetBus, ancestorCount);
 	}
 }
 
