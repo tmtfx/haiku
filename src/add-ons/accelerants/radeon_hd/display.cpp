@@ -357,34 +357,19 @@ detect_displays()
 			}
 		}
 
-		if (gDisplay[displayIndex]->attached != true
-			&& gInfo->shared_info->bootEdidCount == 1) {
-			// Safe heuristic: exactly one boot-time EDID for this whole
-			// card means there's nothing to mismatch it against. With
-			// more than one, the AtomBIOS connector index used here has
-			// no guaranteed relationship to the GOP output index the
-			// boot loader numbered them by -- see the else branch below.
-			uint16 rawSize = gInfo->shared_info->bootEdidSize[0];
-			if (rawSize >= 128) {
-				edid1_raw* raw
-					= (edid1_raw*)gInfo->shared_info->bootEdidRaw[0];
-				edid_decode(&gDisplay[displayIndex]->edidData, raw);
-				gDisplay[displayIndex]->attached = true;
-				TRACE("%s: connector(%" B_PRIu32 "): using boot-time EDID "
-					"fallback (source=%u)\n", __func__, id,
-					gInfo->shared_info->bootEdidSource[0]);
-			}
-		} else if (gDisplay[displayIndex]->attached != true
-			&& gInfo->shared_info->bootEdidCount > 1) {
-			// TODO: instead of refusing to guess, match by comparing each
-			// candidate's preferred timing against any mode already known
-			// for this connector (e.g. AtomBIOS LVDS_Info).
-			TRACE("%s: connector(%" B_PRIu32 "): %u boot-time EDIDs "
-				"available for this card but DDC failed and output-index "
-				"<-> connector-index mapping isn't reliable; not "
-				"guessing.\n", __func__, id,
-				gInfo->shared_info->bootEdidCount);
-		}
+		// REVERTED (see git history for the removed boot-EDID fallback
+		// block that used to sit here): on real hardware, this was the
+		// first boot where boot_edid_list actually carried real data
+		// (an unrelated loader bug -- fixed separately -- had been
+		// silently zeroing it out on every prior test), and the system
+		// hung right around here, with a second CRTC/connector getting
+		// configured that normally stays unattached. Reverting this
+		// unconditionally until root-caused: whether this card's own
+		// fallback logic mis-attaches a connector that has nothing
+		// physically present, or something else entirely, is not worth
+		// risking the user's primary display over while chasing the
+		// *secondary* SM750 card, which never goes through this file at
+		// all.
 
 		if (gDisplay[displayIndex]->attached != true) {
 			// Nothing interesting here, move along
