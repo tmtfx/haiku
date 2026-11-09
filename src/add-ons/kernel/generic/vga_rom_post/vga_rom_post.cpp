@@ -85,14 +85,188 @@ static const uint64 kInstructionBudgetDefault = 100000000;
 static uint64 sInstructionBudget;
 
 
-//	#pragma mark - x86emu PIO hooks -- real passthrough, same as
-//	generic/bios/v1 uses for the primary adapter. The VBIOS needs to
-//	reach its own chip's real ports/registers for anything it does to be
-//	meaningful; nothing here is fake.
+//	#pragma mark - fake timer (BDA tick count, PIT, port 0x61 refresh
+//	toggle)
+
+
+// Real-mode VBIOS delay loops don't just "spin N times" -- the CPU has
+// always been far faster than the I2C bus they're bit-banging, on any
+// era of real hardware too, so they calibrate against a real timing
+// source instead. Three such sources are conventional: the BIOS tick
+// counter at 0040:006Ch (advanced by the real IRQ0 handler -- nothing in
+// this environment ever raises that interrupt, so real passthrough would
+// read as permanently frozen); the PIT at ports 0x40-0x43 (real
+// passthrough would reach the *real* PIT, which by this point in boot
+// Haiku's kernel has already reprogrammed for its own scheduler tick --
+// not the state a real-mode BIOS expects); and the "refresh toggle" bit 4
+// of port 0x61 (toggles every ~15 us on real hardware, used for short
+// calibrated delays independent of any PIT programming). All three are
+// faked here off system_time(), so a VBIOS polling any of them sees a
+// source that actually advances in real wall-clock time, self-consistent
+// with whatever it programmed itself, instead of one that's either
+// frozen or contradicts its own setup.
+static bigtime_t sFakeTimerStart;
+static const uint32 kBdaTickAddress = 0x046C;
+static const bigtime_t kBdaTickPeriod = 54925;	// 1e6 / 18.2065 Hz, in us
+
+// PIT channel state. Reload 0 means the standard 65536 (giving the
+// default ~18.2 Hz BIOS-programmed rate for channel 0 -- consistent with
+// the BDA tick period above without special-casing it).
+static uint16 sPitReload[3];
+static bigtime_t sPitReloadTime[3];
+static uint8 sPitAccessMode[3];	// 0 (not yet set) treated as 3
+static bool sPitReadHigh[3];
+static bool sPitWriteHigh[3];
+static uint8 sPitWriteLow[3];
+static uint16 sPitLatchValue[3];
+static bool sPitLatched[3];
+
+
+static void
+vga_rom_post_fake_timer_reset(void)
+{
+	sFakeTimerStart = system_time();
+	memset(sPitReload, 0, sizeof(sPitReload));
+	memset(sPitReloadTime, 0, sizeof(sPitReloadTime));
+	memset(sPitAccessMode, 0, sizeof(sPitAccessMode));
+	memset(sPitReadHigh, 0, sizeof(sPitReadHigh));
+	memset(sPitWriteHigh, 0, sizeof(sPitWriteHigh));
+	memset(sPitWriteLow, 0, sizeof(sPitWriteLow));
+	memset(sPitLatchValue, 0, sizeof(sPitLatchValue));
+	memset(sPitLatched, 0, sizeof(sPitLatched));
+	for (int i = 0; i < 3; i++)
+		sPitReloadTime[i] = sFakeTimerStart;
+}
+
+
+static inline void
+vga_rom_post_maybe_refresh_bda_tick(x86emuu32 addr, size_t size)
+{
+	if (addr < kBdaTickAddress + 4 && addr + size > kBdaTickAddress) {
+		bigtime_t elapsed = system_time() - sFakeTimerStart;
+		*(uint32*)(sMemory + kBdaTickAddress)
+			= (uint32)(elapsed / kBdaTickPeriod);
+	}
+}
+
+
+static uint16
+vga_rom_post_pit_live_value(int channel)
+{
+	uint32 divisor = sPitReload[channel] == 0 ? 0x10000 : sPitReload[channel];
+	bigtime_t elapsed = system_time() - sPitReloadTime[channel];
+	uint64 pitTicks = (uint64)elapsed * 1193182ULL / 1000000ULL;
+	return (uint16)(divisor - 1 - (pitTicks % divisor));
+}
+
+
+static uint8
+vga_rom_post_pit_read_byte(int channel)
+{
+	uint8 mode = sPitAccessMode[channel] != 0 ? sPitAccessMode[channel] : 3;
+
+	if (mode != 3) {
+		uint16 value = sPitLatched[channel] ? sPitLatchValue[channel]
+			: vga_rom_post_pit_live_value(channel);
+		sPitLatched[channel] = false;
+		return mode == 1 ? (uint8)value : (uint8)(value >> 8);
+	}
+
+	// Lobyte then hibyte, both drawn from the same snapshot -- taken on
+	// the first of the pair, whether that snapshot came from an explicit
+	// 0x43 latch command or (as here, when there was none) from sampling
+	// the live value right now.
+	if (!sPitReadHigh[channel]) {
+		if (!sPitLatched[channel]) {
+			sPitLatchValue[channel] = vga_rom_post_pit_live_value(channel);
+			sPitLatched[channel] = true;
+		}
+		sPitReadHigh[channel] = true;
+		return (uint8)sPitLatchValue[channel];
+	}
+	sPitReadHigh[channel] = false;
+	sPitLatched[channel] = false;
+	return (uint8)(sPitLatchValue[channel] >> 8);
+}
+
+
+static void
+vga_rom_post_pit_write_reload(int channel, uint8 value)
+{
+	uint8 mode = sPitAccessMode[channel] != 0 ? sPitAccessMode[channel] : 3;
+	uint16 newReload = sPitReload[channel];
+
+	if (mode == 1) {
+		newReload = value;
+	} else if (mode == 2) {
+		newReload = (uint16)value << 8;
+	} else if (!sPitWriteHigh[channel]) {
+		sPitWriteLow[channel] = value;
+		sPitWriteHigh[channel] = true;
+		return;
+	} else {
+		newReload = (uint16)(((uint16)value << 8) | sPitWriteLow[channel]);
+		sPitWriteHigh[channel] = false;
+	}
+
+	sPitReload[channel] = newReload;
+	sPitReloadTime[channel] = system_time();
+	sPitLatched[channel] = false;
+	sPitReadHigh[channel] = false;
+}
+
+
+static void
+vga_rom_post_pit_write_control(uint8 value)
+{
+	uint8 select = value >> 6;
+	if (select == 3)
+		return;	// read-back command (8254 only) -- not implemented, ignored
+
+	int channel = select;
+	uint8 accessMode = (value >> 4) & 0x3;
+	if (accessMode == 0) {
+		// Latch command: snapshot the current count for the next read(s)
+		// without disturbing the free-running value itself.
+		sPitLatchValue[channel] = vga_rom_post_pit_live_value(channel);
+		sPitLatched[channel] = true;
+		sPitReadHigh[channel] = false;
+		return;
+	}
+
+	sPitAccessMode[channel] = accessMode;
+	sPitReadHigh[channel] = false;
+	sPitWriteHigh[channel] = false;
+	sPitLatched[channel] = false;
+}
+
+
+static uint8
+vga_rom_post_fake_port61(void)
+{
+	bigtime_t elapsed = system_time() - sFakeTimerStart;
+	return (uint8)(((elapsed / 15) & 1) << 4);
+}
+
+
+//	#pragma mark - x86emu PIO hooks -- real passthrough for every port
+//	except the fake timer sources above, same as generic/bios/v1 uses for
+//	the primary adapter. The VBIOS needs to reach its own chip's real
+//	ports/registers for anything else it does to be meaningful; nothing
+//	else here is fake.
 
 
 static x86emuu8
-vga_rom_post_pio_inb(X86EMU_pioAddr port) { return in8(port); }
+vga_rom_post_pio_inb(X86EMU_pioAddr port)
+{
+	switch (port) {
+		case 0x40: case 0x41: case 0x42:
+			return vga_rom_post_pit_read_byte(port - 0x40);
+		case 0x61:
+			return vga_rom_post_fake_port61();
+	}
+	return in8(port);
+}
 
 static x86emuu16
 vga_rom_post_pio_inw(X86EMU_pioAddr port) { return in16(port); }
@@ -101,7 +275,25 @@ static x86emuu32
 vga_rom_post_pio_inl(X86EMU_pioAddr port) { return in32(port); }
 
 static void
-vga_rom_post_pio_outb(X86EMU_pioAddr port, x86emuu8 data) { out8(data, port); }
+vga_rom_post_pio_outb(X86EMU_pioAddr port, x86emuu8 data)
+{
+	switch (port) {
+		case 0x40: case 0x41: case 0x42:
+			vga_rom_post_pit_write_reload(port - 0x40, data);
+			return;
+		case 0x43:
+			vga_rom_post_pit_write_control(data);
+			return;
+		case 0x61:
+			// Fully faked on the read side (vga_rom_post_fake_port61) --
+			// swallowing writes here instead of passing them to the real
+			// port avoids side effects on real hardware (e.g. the PC
+			// speaker gate shares this port) and keeps the two
+			// consistent with each other.
+			return;
+	}
+	out8(data, port);
+}
 
 static void
 vga_rom_post_pio_outw(X86EMU_pioAddr port, x86emuu16 data)
@@ -157,6 +349,7 @@ vga_rom_post_mem_rdb(x86emuu32 addr)
 	if (sInstructionBudget > 0 && --sInstructionBudget == 0)
 		X86EMU_halt_sys();
 
+	vga_rom_post_maybe_refresh_bda_tick(addr, 1);
 	uint8* p = vga_rom_post_translate(addr);
 	return p != NULL ? *p : 0xFF;
 }
@@ -165,6 +358,7 @@ vga_rom_post_mem_rdb(x86emuu32 addr)
 static x86emuu16
 vga_rom_post_mem_rdw(x86emuu32 addr)
 {
+	vga_rom_post_maybe_refresh_bda_tick(addr, 2);
 	uint8* p = vga_rom_post_translate(addr);
 	return p != NULL ? *(x86emuu16*)p : 0xFFFF;
 }
@@ -173,6 +367,7 @@ vga_rom_post_mem_rdw(x86emuu32 addr)
 static x86emuu32
 vga_rom_post_mem_rdl(x86emuu32 addr)
 {
+	vga_rom_post_maybe_refresh_bda_tick(addr, 4);
 	uint8* p = vga_rom_post_translate(addr);
 	return p != NULL ? *(x86emuu32*)p : 0xFFFFFFFF;
 }
@@ -459,6 +654,7 @@ vga_rom_post_get_edid(uint8 bus, uint8 device, uint8 function,
 			break;
 		}
 		memset(sMemory, 0, kTotalSize);
+		vga_rom_post_fake_timer_reset();
 
 		// Fake IVT: every vector points at the HLT byte, until the
 		// VBIOS's own init code installs a real INT 10h handler over it.
