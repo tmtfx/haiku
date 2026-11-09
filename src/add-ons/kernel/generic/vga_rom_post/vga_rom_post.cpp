@@ -489,6 +489,8 @@ vga_rom_post_get_edid(uint8 bus, uint8 device, uint8 function,
 		uint16 returnAddr = (uint16)(kStackTop - 4);
 		*(uint16*)(sMemory + returnAddr) = kHaltAddress;
 		*(uint16*)(sMemory + returnAddr + 2) = 0;
+		uint16 ivt10IpBefore = *(uint16*)(sMemory + 0x40);
+		uint16 ivt10CsBefore = *(uint16*)(sMemory + 0x42);
 		memset(&M, 0, sizeof(M));
 		M.x86.R_SS = 0;
 		M.x86.R_SP = returnAddr;
@@ -498,6 +500,22 @@ vga_rom_post_get_edid(uint8 bus, uint8 device, uint8 function,
 		M.x86.R_AL = (device << 3) | function;
 		M.x86.R_EFLG = X86_EFLAGS_INTERRUPT | X86_EFLAGS_RESERVED1;
 		X86EMU_exec();
+
+		{
+			uint16 ivt10IpAfter = *(uint16*)(sMemory + 0x40);
+			uint16 ivt10CsAfter = *(uint16*)(sMemory + 0x42);
+			bool unchanged = ivt10IpAfter == ivt10IpBefore
+				&& ivt10CsAfter == ivt10CsBefore;
+			dprintf("vga_rom_post: card %u:%u.%u: entry point call ended "
+				"at CS:IP=%04x:%04x SP=%04x AX=%04x; INT 10h vector was "
+				"%04x:%04x, now %04x:%04x%s\n", bus, device, function,
+				M.x86.R_CS, M.x86.R_IP, M.x86.R_SP, M.x86.R_AX,
+				ivt10CsBefore, ivt10IpBefore, ivt10CsAfter, ivt10IpAfter,
+				unchanged
+					? " (unchanged -- the VBIOS never installed its own "
+						"INT 10h handler)"
+					: "");
+		}
 
 		// INT 10h AX=4F15h BL=0: report DDC capabilities. Same idiom
 		// generic/bios/v1 uses for INT-style calls: set the *current*
