@@ -582,16 +582,6 @@ static const uint8 kBootEdidSourceEmulatedVbios = 3;
 status_t
 frame_buffer_console_init_post_modules(kernel_args* args)
 {
-	// TEMPORARY diagnostic: prove what these two fields actually are at
-	// this exact point, rather than continuing to guess why every path
-	// below has been silent on real hardware across multiple otherwise
-	// confirmed-fresh builds.
-	dprintf("frame_buffer_console: init_post_modules: boot_edid_count=%"
-		B_PRIu32 " boot_edids=%p legacy_vga_rom_count=%" B_PRIu32
-		" legacy_vga_roms=%p\n", args->boot_edid_count,
-		(void*)args->boot_edids.Pointer(), args->legacy_vga_rom_count,
-		(void*)args->legacy_vga_roms.Pointer());
-
 	// Publish the multi-GPU boot EDID list here, not in init_post_vm:
 	// this is the earliest point where the module system and the
 	// mounted boot volume are both available, needed to try the
