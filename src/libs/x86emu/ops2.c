@@ -2766,8 +2766,10 @@ x86emuOp2_system_descriptor_group(u8 X86EMU_UNUSED(op2))
         TRACE_AND_STEP();
         if (rh == 4)
             *reg16 = (u16)M_x86emu_fakeMachineStatusWord;
-        else if (rh == 6)
-            M_x86emu_fakeMachineStatusWord = *reg16;
+        else if (rh == 6) {
+            M_x86emu_fakeMachineStatusWord
+                = (M_x86emu_fakeMachineStatusWord & 0xFFFF0000u) | *reg16;
+        }
         DECODE_CLEAR_SEGOVR();
         END_OF_INSTR();
         return;
@@ -2802,12 +2804,65 @@ x86emuOp2_system_descriptor_group(u8 X86EMU_UNUSED(op2))
         store_data_word(destoffset, (u16)M_x86emu_fakeMachineStatusWord);
         break;
     case 6:                    /* LMSW, memory form */
-        M_x86emu_fakeMachineStatusWord = fetch_data_word(destoffset);
+        M_x86emu_fakeMachineStatusWord
+            = (M_x86emu_fakeMachineStatusWord & 0xFFFF0000u)
+                | fetch_data_word(destoffset);
         break;
     default:
         break;
     }
 
+    DECODE_CLEAR_SEGOVR();
+    END_OF_INSTR();
+}
+
+
+/****************************************************************************
+REMARKS:
+Handles opcode 0x0f,0x20 -- MOV r32, CRn. Part of the same "unreal mode"
+dance as the 0x0f,0x01 group above (read CR0, OR in the PE bit, write
+it back with 0x0f,0x22, reload a segment register, then usually clear
+PE again the same way): the ModRM reg field names which control
+register, but since none of them have any real meaning in this
+emulator -- there's no privilege/paging/protection model to reflect --
+every one of them reads back the same module-local fake value used by
+SMSW/LMSW above.
+****************************************************************************/
+static void
+x86emuOp2_mov_R_CRx(u8 X86EMU_UNUSED(op2))
+{
+    int mod, rh, rl;
+    u32 *reg32;
+
+    START_OF_INSTR();
+    DECODE_PRINTF("MOV\t");
+    FETCH_DECODE_MODRM(mod, rh, rl);
+    reg32 = DECODE_RM_LONG_REGISTER(rl);
+    DECODE_PRINTF(",CRx\n");
+    TRACE_AND_STEP();
+    *reg32 = M_x86emu_fakeMachineStatusWord;
+    DECODE_CLEAR_SEGOVR();
+    END_OF_INSTR();
+}
+
+
+/****************************************************************************
+REMARKS:
+Handles opcode 0x0f,0x22 -- MOV CRn, r32. See x86emuOp2_mov_R_CRx above.
+****************************************************************************/
+static void
+x86emuOp2_mov_CRx_R(u8 X86EMU_UNUSED(op2))
+{
+    int mod, rh, rl;
+    u32 *reg32;
+
+    START_OF_INSTR();
+    DECODE_PRINTF("MOV\tCRx,");
+    FETCH_DECODE_MODRM(mod, rh, rl);
+    reg32 = DECODE_RM_LONG_REGISTER(rl);
+    DECODE_PRINTF("\n");
+    TRACE_AND_STEP();
+    M_x86emu_fakeMachineStatusWord = *reg32;
     DECODE_CLEAR_SEGOVR();
     END_OF_INSTR();
 }
@@ -2858,11 +2913,11 @@ void (*x86emu_optab2[256]) (u8) = {
 /*  0x1d */ x86emuOp2_illegal_op,
 /*  0x1e */ x86emuOp2_illegal_op,
 /*  0x1f */ x86emuOp2_illegal_op,
-                                                /*  0x20 */ x86emuOp2_illegal_op,
+                                                /*  0x20 */ x86emuOp2_mov_R_CRx,
                                                 /* mov reg32,creg (ring 0 PM) */
                                                 /*  0x21 */ x86emuOp2_illegal_op,
                                                 /* mov reg32,dreg (ring 0 PM) */
-                                                /*  0x22 */ x86emuOp2_illegal_op,
+                                                /*  0x22 */ x86emuOp2_mov_CRx_R,
                                                 /* mov creg,reg32 (ring 0 PM) */
                                                 /*  0x23 */ x86emuOp2_illegal_op,
                                                 /* mov dreg,reg32 (ring 0 PM) */
