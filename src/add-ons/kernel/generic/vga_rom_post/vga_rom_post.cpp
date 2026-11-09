@@ -365,6 +365,31 @@ vga_rom_post_is_valid_edid(const edid1_raw* edid)
 }
 
 
+// Dependency-free hex dump (no snprintf/stdio assumed available here) --
+// used to inspect the actual bytes around wherever X86EMU_exec() stopped,
+// since x86emu's HALT_SYS() is called both by a genuine HLT opcode *and*
+// by its illegal/unimplemented-opcode handlers (confirmed by reading
+// decode.c/ops.c), and the two cases need genuinely different bytes to
+// tell apart.
+static void
+vga_rom_post_dump_bytes(uint8 bus, uint8 device, uint8 function,
+	const char* label, const uint8* data, size_t count)
+{
+	static const char kHexDigits[] = "0123456789abcdef";
+	char line[160];
+	size_t pos = 0;
+	for (size_t i = 0; i < count && pos + 3 < sizeof(line); i++) {
+		uint8 b = data[i];
+		line[pos++] = kHexDigits[b >> 4];
+		line[pos++] = kHexDigits[b & 0xF];
+		line[pos++] = ' ';
+	}
+	line[pos] = '\0';
+	dprintf("vga_rom_post: card %u:%u.%u: %s: %s\n", bus, device, function,
+		label, line);
+}
+
+
 //	#pragma mark - module interface
 
 
@@ -515,6 +540,17 @@ vga_rom_post_get_edid(uint8 bus, uint8 device, uint8 function,
 					? " (unchanged -- the VBIOS never installed its own "
 						"INT 10h handler)"
 					: "");
+
+			uint32 stopAddr = ((uint32)M.x86.R_CS << 4) + M.x86.R_IP;
+			uint32 dumpStart = stopAddr >= 16 ? stopAddr - 16 : 0;
+			size_t dumpCount = 32;
+			if (dumpStart + dumpCount > kTotalSize)
+				dumpCount = kTotalSize - dumpStart;
+			vga_rom_post_dump_bytes(bus, device, function,
+				"bytes around the stop point (offset 16 in this dump, "
+				"or less if near the start, is where R_IP points now; "
+				"the opcode that triggered the halt is the byte just "
+				"before that)", sMemory + dumpStart, dumpCount);
 		}
 
 		// INT 10h AX=4F15h BL=0: report DDC capabilities. Same idiom
