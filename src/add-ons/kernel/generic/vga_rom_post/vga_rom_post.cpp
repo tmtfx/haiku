@@ -843,13 +843,15 @@ vga_rom_post_get_edid(uint8 bus, uint8 device, uint8 function,
 		M.x86.R_AL = (device << 3) | function;
 		M.x86.R_EFLG = X86_EFLAGS_INTERRUPT | X86_EFLAGS_RESERVED1;
 		sInstructionBudget = kInstructionBudgetDefault;
+		bigtime_t entryPointStart = system_time();
 		X86EMU_exec();
+		bigtime_t entryPointElapsed = system_time() - entryPointStart;
 		if (sInstructionBudget == 0) {
 			ERROR("card %u:%u.%u: entry point call hit the %" B_PRIu64
-				"-instruction safety cap -- forced to stop, probably "
-				"stuck polling something this environment never "
-				"satisfies\n", bus, device, function,
-				kInstructionBudgetDefault);
+				"-instruction safety cap after %" B_PRId64 " ms of real "
+				"time -- forced to stop, probably stuck polling something "
+				"this environment never satisfies\n", bus, device, function,
+				kInstructionBudgetDefault, entryPointElapsed / 1000);
 		}
 
 		{
@@ -858,9 +860,10 @@ vga_rom_post_get_edid(uint8 bus, uint8 device, uint8 function,
 			bool unchanged = ivt10IpAfter == ivt10IpBefore
 				&& ivt10CsAfter == ivt10CsBefore;
 			dprintf("vga_rom_post: card %u:%u.%u: entry point call ended "
-				"at CS:IP=%04x:%04x SP=%04x AX=%04x; INT 10h vector was "
-				"%04x:%04x, now %04x:%04x%s\n", bus, device, function,
-				M.x86.R_CS, M.x86.R_IP, M.x86.R_SP, M.x86.R_AX,
+				"at CS:IP=%04x:%04x SP=%04x AX=%04x BX=%04x CX=%04x "
+				"DX=%04x; INT 10h vector was %04x:%04x, now %04x:%04x%s\n",
+				bus, device, function, M.x86.R_CS, M.x86.R_IP, M.x86.R_SP,
+				M.x86.R_AX, M.x86.R_BX, M.x86.R_CX, M.x86.R_DX,
 				ivt10CsBefore, ivt10IpBefore, ivt10CsAfter, ivt10IpAfter,
 				unchanged
 					? " (unchanged -- the VBIOS never installed its own "
@@ -895,12 +898,17 @@ vga_rom_post_get_edid(uint8 bus, uint8 device, uint8 function,
 		M.x86.R_CX = 0x00;
 		X86EMU_prepareForInt(0x10);
 		sInstructionBudget = kInstructionBudgetDefault;
-		X86EMU_exec();
-		if (sInstructionBudget == 0) {
-			ERROR("card %u:%u.%u: VBE/DDC capability call hit the "
-				"instruction safety cap -- forced to stop\n", bus, device,
-				function);
-			break;
+		{
+			bigtime_t capabilityStart = system_time();
+			X86EMU_exec();
+			bigtime_t capabilityElapsed = system_time() - capabilityStart;
+			if (sInstructionBudget == 0) {
+				ERROR("card %u:%u.%u: VBE/DDC capability call hit the "
+					"instruction safety cap after %" B_PRId64 " ms of real "
+					"time -- forced to stop\n", bus, device, function,
+					capabilityElapsed / 1000);
+				break;
+			}
 		}
 
 		if ((M.x86.R_AX & 0xFF) != 0x4F) {
@@ -924,11 +932,17 @@ vga_rom_post_get_edid(uint8 bus, uint8 device, uint8 function,
 		M.x86.R_DI = kScratchBase;
 		X86EMU_prepareForInt(0x10);
 		sInstructionBudget = kInstructionBudgetDefault;
-		X86EMU_exec();
-		if (sInstructionBudget == 0) {
-			ERROR("card %u:%u.%u: EDID read call hit the instruction "
-				"safety cap -- forced to stop\n", bus, device, function);
-			break;
+		{
+			bigtime_t edidReadStart = system_time();
+			X86EMU_exec();
+			bigtime_t edidReadElapsed = system_time() - edidReadStart;
+			if (sInstructionBudget == 0) {
+				ERROR("card %u:%u.%u: EDID read call hit the instruction "
+					"safety cap after %" B_PRId64 " ms of real time -- "
+					"forced to stop\n", bus, device, function,
+					edidReadElapsed / 1000);
+				break;
+			}
 		}
 
 		if ((M.x86.R_AX & 0xFF) != 0x4F) {
