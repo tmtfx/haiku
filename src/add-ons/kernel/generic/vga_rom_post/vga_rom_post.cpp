@@ -81,7 +81,21 @@ static int sBridgeSnapshotCount;
 // all. Reset before each X86EMU_exec() call; decremented to zero forces
 // a clean halt (checked at the top of x86emu's own loop, so whatever
 // instruction tripped it still finishes first -- no partial execution).
-static const uint64 kInstructionBudgetDefault = 100000000;
+//
+// 100M was the original guess, before the fake-timer work (ports
+// 0x40-0x43/0x61, BDA tick) existed at all -- back then any poll on one
+// of those was genuinely unsatisfiable, so wherever the cap landed was
+// arbitrary anyway. Now that those polls can actually resolve, confirmed
+// on real hardware that a full bit-banged DDC exchange burns through
+// 100M fetches without finishing even though it's making real forward
+// progress (stop point keeps moving deeper into the ROM as fixes landed)
+// -- busy-polling a real-time source from an interpreter is inherently
+// instruction-hungry: each check costs a handful of fetches, repeated as
+// fast as the interpreter can go for every microsecond of real time the
+// VBIOS calibrated its delay against. Raised 20x to give a full exchange
+// realistic room to finish; still bounded, so a genuinely-unsatisfiable
+// poll still halts instead of hanging the boot.
+static const uint64 kInstructionBudgetDefault = 2000000000;
 static uint64 sInstructionBudget;
 
 
