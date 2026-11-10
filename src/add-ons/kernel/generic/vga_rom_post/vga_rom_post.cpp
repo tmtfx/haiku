@@ -135,6 +135,18 @@ static uint8 sPitWriteLow[3];
 static uint16 sPitLatchValue[3];
 static bool sPitLatched[3];
 
+// Channel 2's GATE input, wired to port 0x61 bit 0 on PC-compatible
+// hardware (the only channel whose gate software controls directly).
+// On the real 8254, modes 2/3 force OUT high while GATE is low and only
+// start counting -- and therefore only start actually toggling -- from
+// the moment GATE goes high; confirmed necessary on real hardware,
+// without tracking this a VBIOS that gates the channel on right before
+// waiting for the resulting edge could catch the free-running fake
+// channel already mid-period in the state it's waiting to leave,
+// camped on that single poll forever rather than for a bounded time.
+static bool sPitGate2;
+static bigtime_t sPitGate2OnTime;
+
 
 static void
 vga_rom_post_fake_timer_reset(void)
@@ -150,6 +162,8 @@ vga_rom_post_fake_timer_reset(void)
 	memset(sPitLatched, 0, sizeof(sPitLatched));
 	for (int i = 0; i < 3; i++)
 		sPitReloadTime[i] = sFakeTimerStart;
+	sPitGate2 = false;
+	sPitGate2OnTime = sFakeTimerStart;
 }
 
 
@@ -271,13 +285,20 @@ vga_rom_post_pit_write_control(uint8 value)
 static uint8
 vga_rom_post_pit_channel2_toggle(void)
 {
+	// OUT forced high while ungated -- matches the real 8254 in modes 2/3.
+	if (!sPitGate2)
+		return 1;
+
 	uint32 divisor = sPitReload[2] == 0 ? 0x10000 : sPitReload[2];
 	uint32 halfPeriod = divisor / 2;
 	if (halfPeriod == 0)
 		halfPeriod = 1;
-	bigtime_t elapsed = system_time() - sPitReloadTime[2];
+	bigtime_t elapsed = system_time() - sPitGate2OnTime;
 	uint64 pitTicks = (uint64)elapsed * 1193182ULL / 1000000ULL;
-	return (uint8)((pitTicks / halfPeriod) & 1);
+	// OUT starts high at the moment of gating and flips once per half
+	// period from there -- i.e. the complement of a toggle that starts
+	// at 0.
+	return (uint8)(1 - ((pitTicks / halfPeriod) & 1));
 }
 
 
@@ -288,6 +309,15 @@ vga_rom_post_fake_port61(void)
 	uint8 refreshToggle = (uint8)(((elapsed / 15) & 1) << 4);
 	uint8 out2Status = (uint8)(vga_rom_post_pit_channel2_toggle() << 5);
 	return refreshToggle | out2Status;
+}
+
+
+static void
+vga_rom_post_pit_set_gate2(bool gate)
+{
+	if (gate && !sPitGate2)
+		sPitGate2OnTime = system_time();
+	sPitGate2 = gate;
 }
 
 
@@ -328,10 +358,11 @@ vga_rom_post_pio_outb(X86EMU_pioAddr port, x86emuu8 data)
 			return;
 		case 0x61:
 			// Fully faked on the read side (vga_rom_post_fake_port61) --
-			// swallowing writes here instead of passing them to the real
-			// port avoids side effects on real hardware (e.g. the PC
-			// speaker gate shares this port) and keeps the two
-			// consistent with each other.
+			// not passing this through to the real port avoids side
+			// effects on real hardware (e.g. the PC speaker shares this
+			// port) and keeps the two consistent with each other. Bit 0
+			// (channel 2's gate) is still tracked, just never forwarded.
+			vga_rom_post_pit_set_gate2((data & 0x01) != 0);
 			return;
 	}
 	out8(data, port);
