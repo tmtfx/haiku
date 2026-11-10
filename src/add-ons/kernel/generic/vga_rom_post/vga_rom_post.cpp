@@ -241,11 +241,39 @@ vga_rom_post_pit_write_control(uint8 value)
 }
 
 
+// Bit 5 of port 0x61 (OUT2 status) reflects whether PIT channel 2's
+// square-wave output is currently high -- a very common BIOS/VBIOS delay
+// idiom waits on exactly this bit toggling (channel 2 reprogrammed for
+// a short period right before the wait), with a decrementing-register
+// timeout as a fallback for hardware that doesn't support it. Derived
+// from the same fake channel-2 state vga_rom_post_pit_live_value() uses,
+// so it's consistent with whatever the VBIOS just programmed via ports
+// 0x42/0x43, rather than a fixed, channel-blind period like the refresh
+// toggle below. Confirmed necessary on real hardware: without this, that
+// bit reads as permanently 0, so the fast-exit branch of the wait never
+// fires and every call burns its full timeout instead -- across the many
+// calls a bit-banged DDC exchange makes, that alone exhausts the
+// instruction safety cap.
+static uint8
+vga_rom_post_pit_channel2_toggle(void)
+{
+	uint32 divisor = sPitReload[2] == 0 ? 0x10000 : sPitReload[2];
+	uint32 halfPeriod = divisor / 2;
+	if (halfPeriod == 0)
+		halfPeriod = 1;
+	bigtime_t elapsed = system_time() - sPitReloadTime[2];
+	uint64 pitTicks = (uint64)elapsed * 1193182ULL / 1000000ULL;
+	return (uint8)((pitTicks / halfPeriod) & 1);
+}
+
+
 static uint8
 vga_rom_post_fake_port61(void)
 {
 	bigtime_t elapsed = system_time() - sFakeTimerStart;
-	return (uint8)(((elapsed / 15) & 1) << 4);
+	uint8 refreshToggle = (uint8)(((elapsed / 15) & 1) << 4);
+	uint8 out2Status = (uint8)(vga_rom_post_pit_channel2_toggle() << 5);
+	return refreshToggle | out2Status;
 }
 
 
