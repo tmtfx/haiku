@@ -1000,7 +1000,108 @@ ordering fix is confirmed to restore SM750's own desktop, to see whether ATI sho
 *anything* (even its own, correctly-assigned workspace-2 plain background) once it
 is actually treated as the secondary as intended.
 
-**Predicted, testable outcome, stated honestly before the test rather than after**:
+## Eleventh finding (2026-11-28) — real-hardware test of the Tenth finding's guard: progress, a confirmed B_ALL_WORKSPACES contamination bug, and a reproducible KDL
+
+Test with a third secondary card, Kyro I PCI: **finally showed a signal** (a plain
+blue, empty workspace background) -- confirms the Seventh finding's per-screen
+boot-time background seed really does work when a secondary's accelerant is
+actually healthy. ATI still shows nothing; S3 still reports 0 MB VRAM (both
+unresolved, separate from this round).
+
+Three new, serious problems surfaced by this test, all from the same gesture
+(switching to the secondary's workspace row, then back, while holding a window
+with the mouse):
+
+1. **Switching to the secondary's workspace visibly disturbed the primary's own
+   screen**: regular windows disappeared from SM750, but Deskbar and Tracker's
+   desktop window remained. Root cause, confirmed by reading the code (not
+   guessed): `Desktop::_RebuildClippingForAllWindows()` iterates a workspace's
+   *entire* window list and unconditionally calls `window->SetScreen(screen)`/
+   `SetClipping()`/`SetCompositingClipping()` on every member -- but a
+   `B_ALL_WORKSPACES` window (Tracker's desktop background, Deskbar) is a member
+   of *every* workspace's list, including a secondary screen's row it has nothing
+   to do with. Switching to Kyro's workspace ran Kyro's clipping pass over
+   Deskbar/Tracker too, stealing their `Screen()`/clipping bookkeeping away from
+   SM750 (their real, DrawingEngine-bound screen) -- then any redraw trigger for
+   them physically painted onto SM750 (their engine is still SM750's, never
+   rebound) using clipping computed for Kyro's geometry, visually overwriting the
+   regular windows that were actually there. This is the real-hardware
+   confirmation of a risk flagged purely theoretically back in Phase 3's "Known
+   gaps" section.
+   **Fixed and build-verified**: `_RebuildClippingForAllWindows()` now only lets
+   the pass belonging to a window's own screen (`window->Screen() == NULL ||
+   window->Screen() == screen`) touch its clipping/`SetScreen()` -- every other
+   screen's pass still excludes the window's region (so real windows there still
+   don't draw under it, preserving the already-accepted "reserved but blank"
+   design), just without corrupting the window itself.
+2. **Glitches (two Tracker scrollbars and a KB-count label) followed the mouse
+   during the blocked drag** -- very likely a direct visual symptom of the same
+   contamination (a window briefly clipped against the wrong screen's geometry
+   mid-gesture); not independently re-tested after the fix above, but no separate
+   fix was needed beyond it as far as reasoned through.
+3. **A reproducible KDL**: holding a window, switching to the secondary's
+   workspace (blocked by the Tenth finding's guard, as intended), then switching
+   back to the primary's workspace while still holding it. Debug report
+   (`app_server-137-debug-...report`) gave an exact crash site:
+   `WindowList::RemoveWindow(Window*)`, called from `Desktop::_SetWorkspace()`'s
+   "window is already on this workspace, make it frontmost" branch
+   (`_Windows(index).RemoveWindow(movedWindow)`), a NULL-pointer write.
+   `WindowList::RemoveWindow()` assumes a removed window's anchor for that
+   workspace index is consistent with the list (if not `fFirstWindow`, it must
+   have a non-NULL `previous`; if not `fLastWindow`, a non-NULL `next`) -- that
+   invariant was violated. The exact trigger was **not** conclusively pinned down
+   through static reading alone (candidate mechanisms considered: interaction
+   between the Tenth finding's guard nulling `movedWindow` mid-gesture and
+   `InWorkspace()` checking only the `fWorkspaces` bitmask rather than actual list
+   membership; possible contribution from finding #1 above corrupting shared
+   state before the fix). Given a NULL-pointer write is strictly worse than
+   anything a defensive check could cause, added a guard directly in
+   `WindowList::RemoveWindow()` (`WindowList.cpp`): skip the unlink step instead
+   of dereferencing when the anchor is inconsistent, logging via `syslog()`
+   (unconditional, not compiled out) so the exact index/window involved is
+   captured if this fires again -- a safety net honestly presented as exactly
+   that, not a confirmed root-cause fix.
+
+All three build-verified together (`jam app_server` clean). Not yet real-hardware
+retested. Next test should check: (a) does switching to the secondary's row now
+leave SM750's own windows/Deskbar/Tracker completely undisturbed, (b) does the
+hold-drag-switch-back gesture still crash, and if the `syslog()` warning fires,
+what index/window it names -- that would finally pin down the real trigger.
+
+## Tenth finding (2026-11-27) — the cross-GPU window-reassignment guard, finally implemented and build-verified
+
+Confirmed on real hardware this round (see Ninth finding): a window dragged into a
+workspace belonging to a different screen than its own bound `DrawingEngine` kept
+physically rendering through that original engine regardless, while the screen
+being dragged *into* never actually showed it (no compositor to make a
+`DrawingEngine`-bound-elsewhere window's content appear on a different
+framebuffer). This was the explicitly-flagged, not-yet-implemented gap from
+earlier in Phase 3 (`MULTIGPU_PLAN.md`'s own "Required follow-up" section) --
+implemented now:
+
+- New `Desktop::_ClampWorkspacesToWindowScreen(Window*, uint32 workspaces) const`
+  (`Desktop.h`/`.cpp`): strips any workspace bit from a requested `workspaces`
+  bitmask whose `ScreenForWorkspace(i)` doesn't match the window's own, stable
+  `Screen()`. Exempts `B_ALL_WORKSPACES` exactly (the one documented exception to
+  "a window lives on exactly one screen" -- clamping it would make it stop being
+  "all", not fix anything) and a window with no `Screen()` yet (before its first
+  clipping pass).
+- `Desktop::SetWindowWorkspaces()` (the `BWindow::SetWorkspaces()` client-API
+  entry point): clamps the requested workspaces per-window before calling
+  `_ChangeWindowWorkspaces()`; if every requested bit gets rejected, falls back to
+  the window's existing workspaces instead of leaving it on none at all.
+- `Desktop::_SetWorkspace()`'s drag-follow logic (what the user's test actually
+  exercised -- dragging the focused/mouse-event window along while switching
+  workspaces): if the target workspace's screen doesn't match the dragged
+  window's own, `movedWindow` is treated as NULL for the rest of the function --
+  the window simply isn't moved or re-anchored, remaining exactly where it was
+  (every existing `movedWindow == NULL`-tolerant branch further down already
+  handles this correctly, reused as-is).
+
+Build-verified (`jam app_server` clean). Not yet real-hardware retested -- the
+next drag-across-GPU-boundary attempt should simply fail to move the window
+(staying behind on its own screen) instead of following with broken, confusing
+rendering.
 after this fix, ATI's screen should show a **plain, solid workspace background
 color** (there are no windows yet at `Init()` time, so this is a color fill, not a
 wallpaper image) — not the repeating-photo-band pattern. If that prediction holds,

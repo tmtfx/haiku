@@ -1814,8 +1814,20 @@ Desktop::SetWindowWorkspaces(Window* window, uint32 workspaces)
 			window = stack->LayerOrder().ItemAt(s);
 
 			uint32 oldWorkspaces = window->Workspaces();
-			window->WorkspacesChanged(oldWorkspaces, workspaces);
-			_ChangeWindowWorkspaces(window, oldWorkspaces, workspaces);
+
+			// Multi-GPU: never let a normal window gain membership in a
+			// workspace belonging to a different screen than the one its
+			// DrawingEngine is bound to. If every requested workspace
+			// was rejected (none belong to this window's own screen),
+			// reject the whole request rather than leave the window on
+			// no workspace at all.
+			uint32 clampedWorkspaces
+				= _ClampWorkspacesToWindowScreen(window, workspaces);
+			if (clampedWorkspaces == 0 && workspaces != 0)
+				clampedWorkspaces = oldWorkspaces;
+
+			window->WorkspacesChanged(oldWorkspaces, clampedWorkspaces);
+			_ChangeWindowWorkspaces(window, oldWorkspaces, clampedWorkspaces);
 		}
 	}
 	UnlockAllWindows();
@@ -3981,6 +3993,44 @@ Desktop::_ChangeWindowWorkspaces(Window* window, uint32 oldWorkspaces,
 }
 
 
+/*!	Multi-GPU: a window's DrawingEngine is bound to the screen it was
+	created on for its whole lifetime and is deliberately never rebound
+	(rebinding deadlocked real hardware in the predecessor project) -- so
+	a workspace belonging to a DIFFERENT screen must never be added to an
+	ordinary window's membership. Without a compositor, the window would
+	keep physically drawing through its original screen's engine
+	regardless of which workspace it's nominally considered part of now
+	-- confirmed on real hardware: a window dragged into a secondary
+	GPU's workspace kept rendering on the primary the whole time, while
+	the primary's own idea of "what's currently displayed" never changed
+	to match. Strips just the offending bits; a window not yet bound to
+	any screen (Screen() == NULL, e.g. before its first clipping pass) is
+	left untouched, and B_ALL_WORKSPACES is deliberately exempt (that is
+	the one documented exception to "a window lives on exactly one
+	screen" -- rejecting its bits here would make it stop being "all",
+	not fix anything).
+*/
+uint32
+Desktop::_ClampWorkspacesToWindowScreen(Window* window, uint32 workspaces) const
+{
+	if (workspaces == B_ALL_WORKSPACES)
+		return workspaces;
+
+	const Screen* windowScreen = window->Screen();
+	if (windowScreen == NULL)
+		return workspaces;
+
+	uint32 allowed = 0;
+	for (int32 i = 0; i < kMaxWorkspaces; i++) {
+		if ((workspaces & (1UL << i)) == 0)
+			continue;
+		if (ScreenForWorkspace(i) == windowScreen)
+			allowed |= (1UL << i);
+	}
+	return allowed;
+}
+
+
 void
 Desktop::_BringWindowsToFront(WindowList& windows, int32 list, bool wereVisible)
 {
@@ -4129,13 +4179,35 @@ Desktop::_RebuildClippingForAllWindows(BRegion& stillAvailableOnScreen,
 	for (Window* window = _Windows(workspace).LastWindow(); window != NULL;
 			window = window->PreviousWindow(workspace)) {
 		if (!window->IsHidden()) {
-			window->SetClipping(&stillAvailableOnScreen);
-			window->SetCompositingClipping(&stillAvailableForCompositing);
-			window->SetScreen(screen);
+			// Multi-GPU: a B_ALL_WORKSPACES window (Tracker's desktop
+			// background, Deskbar) is a member of every workspace's list,
+			// including rows belonging to screens other than the one its
+			// DrawingEngine is actually bound to -- confirmed on real
+			// hardware: without this guard, a secondary screen's own
+			// clipping pass would overwrite such a window's SetScreen()/
+			// SetClipping()/SetCompositingClipping() with ITS geometry,
+			// even though the window keeps physically drawing through
+			// its original screen's engine regardless. That leaves the
+			// window clipped against the wrong screen's shape/resolution
+			// whenever its real screen later tries to actually redraw
+			// it, and corrupts its Screen() bookkeeping for anything
+			// that reads it later (e.g. the cross-GPU drag guard). Only
+			// the pass belonging to a window's own screen is allowed to
+			// touch its clipping/Screen() -- every other screen's pass
+			// still excludes its region below (reserving its space, so
+			// real windows on that other screen don't draw under it),
+			// just without touching the window itself.
+			bool ownsThisWindow = window->Screen() == NULL
+				|| window->Screen() == screen;
+			if (ownsThisWindow) {
+				window->SetClipping(&stillAvailableOnScreen);
+				window->SetCompositingClipping(&stillAvailableForCompositing);
+				window->SetScreen(screen);
 
-			if (window->ServerWindow()->IsDirectlyAccessing()) {
-				window->ServerWindow()->HandleDirectConnection(
-					B_DIRECT_MODIFY | B_CLIPPING_MODIFIED);
+				if (window->ServerWindow()->IsDirectlyAccessing()) {
+					window->ServerWindow()->HandleDirectConnection(
+						B_DIRECT_MODIFY | B_CLIPPING_MODIFIED);
+				}
 			}
 
 			// that windows region is not available on screen anymore
@@ -4860,6 +4932,21 @@ Desktop::_SetWorkspace(int32 index, bool moveFocusWindow)
 			movedWindow = fMouseEventWindow;
 		else
 			movedWindow = FocusWindow();
+	}
+
+	// Multi-GPU: never let the dragged/focused window follow a workspace
+	// switch onto a different screen than the one its DrawingEngine is
+	// bound to -- confirmed on real hardware that without this, the
+	// window keeps physically drawing through its original screen's
+	// engine while nominally considered part of the other screen's
+	// workspace (see _ClampWorkspacesToWindowScreen()'s comment). Treat
+	// it exactly as if there were no window to move for this switch;
+	// the window itself is left untouched, still a member of
+	// previousIndex, simply no longer visible once the user has moved on
+	// to the other screen's row.
+	if (movedWindow != NULL && movedWindow->Screen() != NULL
+		&& ScreenForWorkspace(index) != movedWindow->Screen()) {
+		movedWindow = NULL;
 	}
 
 	if (movedWindow != NULL) {

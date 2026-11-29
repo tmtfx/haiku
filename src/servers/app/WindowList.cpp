@@ -10,6 +10,8 @@
 #include "DesktopSettings.h"
 #include "Window.h"
 
+#include <syslog.h>
+
 
 const BPoint kInvalidWindowPosition = BPoint(INFINITY, INFINITY);
 
@@ -95,17 +97,32 @@ WindowList::RemoveWindow(Window* window)
 	if (fFirstWindow == window) {
 		// it's the first child
 		fFirstWindow = windowAnchor.next;
-	} else {
+	} else if (windowAnchor.previous != NULL) {
 		// it must have a previous sibling, then
 		windowAnchor.previous->Anchor(fIndex).next = windowAnchor.next;
+	} else {
+		// Multi-GPU: this window's anchor for this workspace index claims
+		// "not first, no previous" -- inconsistent with ever having been
+		// properly linked into this list. Observed on real hardware
+		// (crash report, KDL) after a cross-GPU drag was blocked mid-
+		// gesture; not yet root-caused, but a NULL-pointer write here is
+		// strictly worse than skipping the unlink, so guard it and log
+		// instead of faulting -- this should never legitimately happen.
+		syslog(LOG_ERR, "WindowList::RemoveWindow(%p): inconsistent anchor"
+			" for index %" B_PRId32 " (not first, previous == NULL)",
+			window, fIndex);
 	}
 
 	if (fLastWindow == window) {
 		// it's the last child
 		fLastWindow = windowAnchor.previous;
-	} else {
+	} else if (windowAnchor.next != NULL) {
 		// then it must have a next sibling
 		windowAnchor.next->Anchor(fIndex).previous = windowAnchor.previous;
+	} else {
+		syslog(LOG_ERR, "WindowList::RemoveWindow(%p): inconsistent anchor"
+			" for index %" B_PRId32 " (not last, next == NULL)",
+			window, fIndex);
 	}
 
 	if (fIndex < kMaxWorkspaces)
