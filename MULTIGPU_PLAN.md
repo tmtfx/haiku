@@ -1000,6 +1000,91 @@ ordering fix is confirmed to restore SM750's own desktop, to see whether ATI sho
 *anything* (even its own, correctly-assigned workspace-2 plain background) once it
 is actually treated as the secondary as intended.
 
+## Twelfth finding (2026-11-28) — real-hardware test of the Tenth/Eleventh findings: guard works, two input-routing bugs found and fixed
+
+User ran a thorough practical test. **Confirmed working**: cross-screen switching
+correctly keeps the primary on its own last-viewed workspace (tested from both
+workspace 1 and 2); focus on the abandoned workspace is correctly lost; the
+cursor correctly freezes on cross-screen switch and resumes on return; dragging a
+window across screens correctly fails to move it (both via mouse-drag and via
+keyboard shortcuts). All of this matches the Tenth/Eleventh findings' intent
+exactly.
+
+**Two real bugs found**, both traced to the same root cause, not guessed:
+`MouseFilter::Filter()` checks `Desktop::MouseEventWindow()` *before* any real
+hit-test -- whatever window last grabbed the mouse (via a drag or click-hold)
+keeps receiving every subsequent mouse move/click unconditionally, with no
+regard for which workspace is current. The Tenth finding's guard blocked the
+*window* from following a cross-screen switch, but never released this grab:
+- Clicks/selections kept landing on the primary's content even while nominally
+  on the secondary's (empty) workspace -- the stale `fMouseEventWindow` reference
+  from before the switch, not a fresh hit-test.
+- The glitchy, repeated redraw inside a dragged window's frame while crossing to
+  the secondary's workspace: the server-side title-bar drag tracking
+  (`Window::MouseMoved()`) kept running against the held window regardless, since
+  it's driven entirely by `fMouseEventWindow`, not by `CurrentWorkspace()`.
+
+**Fixed and build-verified**: where the Tenth finding's guard nulls `movedWindow`
+on a blocked cross-screen follow, it now also calls `SetMouseEventWindow(NULL)`
+and `SetViewUnderMouse(NULL, B_NULL_TOKEN)` -- releasing the grab there, same as
+if the mouse button had been let go. The window stays exactly where it was; the
+drag/click gesture itself ends at the screen boundary.
+
+**Separate bug, same test round**: the cursor never appeared on Kyro's monitor
+despite Kyro genuinely showing a real signal (per the Eleventh finding).
+`Desktop::Init()` only ever calls `SetCursorVisible(true)` once, for whichever
+single screen it resolves at boot -- a screen that only becomes the focus target
+later, via a cross-screen switch, may never have had its own cursor turned on at
+all. **Fixed and build-verified**: `_SetWorkspace()`'s `EventDispatcher` resync
+now also calls `targetScreen->HWInterface()->SetCursorVisible(true)` (idempotent
+if already on) every time the target screen changes.
+
+Not yet real-hardware retested.
+
+## Design direction (2026-11-28) — "Cerberus" model, SimplifiedDeskbar per GPU row (not yet implemented)
+
+User's own framing, worth keeping verbatim because it clarifies intent better
+than a paraphrase would: each GPU owning its own disjoint set of workspaces,
+with windows never crossing between them, effectively creates semi-separate
+environments within one machine -- "come se avessimo 3 pc separati, ma uniti
+allo stesso tempo" (like 3 separate PCs, but joined at the same time): a window
+bound to one GPU can still exchange clipboard/BMessages/etc. with windows bound
+to another (same body, same shared OS resources -- registrar, clipboard,
+filesystem), while staying visually/architecturally separate per screen (an
+advanced KVM, not a simple one). Named this the "Cerberus" model (one body, one
+head per active GPU) -- floated, not decided, renaming the fork to "CerberOS".
+
+Concrete proposal this motivates, directly solving the "how do you launch
+anything on a secondary screen" gap identified in the Tenth/Eleventh findings
+(nothing -- no Tracker, no Deskbar, no Terminal -- exists there by default, and
+switching focus there doesn't change that): each GPU's workspace row gets its
+own launcher. Deskbar itself keeps starting on the primary exactly as today; each
+active secondary screen gets a separate, lighter "SimplifiedDeskbar" instance (a
+distinct app signature, so multiple instances can coexist without colliding on
+singleton behavior/replicant slots the way multiple real Deskbars would) launched
+onto that screen's own first workspace at boot (alongside -- or instead of --
+the plain background seed from the Seventh finding).
+
+**Open design question, explicitly not yet decided, to think through before
+implementing**: should each SimplifiedDeskbar maintain its own window list
+(listing only windows actually bound to its own screen), or should window
+listing stay centralized in the one real Deskbar (with every SimplifiedDeskbar
+being launch-only, no window list of its own)? Tradeoffs to weigh before writing
+any code: a per-screen window list is more "complete" per screen but needs its
+own tracking/filtering logic separate from Deskbar's existing one; a single
+centralized list in the real Deskbar is simpler to build but means a user on a
+secondary screen can't see/switch between that screen's own windows from
+anywhere on that screen itself (only launch new ones) -- has to go back to the
+primary to manage them, awkward for the "feels like a separate PC" goal.
+
+**Status**: a direction, not a commitment yet -- put here so it survives context
+resets, to be reasoned through further and turned into a real phase (with its own
+Critical files section, etc.) once the current real-hardware test loop (ATI
+signal mystery, S3 0 MB VRAM, retesting the Tenth/Eleventh findings' fixes) is in
+a stable enough place to build on top of. User's own words: "ci dobbiamo
+ragionare e una volta ragionato metterlo nel piano e implementarlo in
+seguito.... ora dovremmo procedere con il piano già steso."
+
 ## Eleventh finding (2026-11-28) — real-hardware test of the Tenth finding's guard: progress, a confirmed B_ALL_WORKSPACES contamination bug, and a reproducible KDL
 
 Test with a third secondary card, Kyro I PCI: **finally showed a signal** (a plain

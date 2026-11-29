@@ -4946,6 +4946,19 @@ Desktop::_SetWorkspace(int32 index, bool moveFocusWindow)
 	// to the other screen's row.
 	if (movedWindow != NULL && movedWindow->Screen() != NULL
 		&& ScreenForWorkspace(index) != movedWindow->Screen()) {
+		// Multi-GPU: this window was being actively dragged/clicked --
+		// MouseFilter::Filter() checks Desktop::MouseEventWindow() first,
+		// before any real hit-test, so leaving it set would keep routing
+		// every subsequent mouse move/click to this window regardless of
+		// which workspace is now current (confirmed on real hardware:
+		// clicks kept landing on the abandoned screen, and an in-progress
+		// title-bar drag kept visibly repositioning/redrawing the window
+		// there, entirely server-side, oblivious to the switch). Release
+		// the grab -- the window stays exactly where it was, but the
+		// drag/click gesture itself ends here, same as letting go of the
+		// mouse button would.
+		SetMouseEventWindow(NULL);
+		SetViewUnderMouse(NULL, B_NULL_TOKEN);
 		movedWindow = NULL;
 	}
 
@@ -5042,6 +5055,16 @@ Desktop::_SetWorkspace(int32 index, bool moveFocusWindow)
 	// to re-resolve it on its own (see EventDispatcher::SetHWInterface()'s
 	// only other caller, in Desktop::Init()).
 	fEventDispatcher.SetHWInterface(targetScreen->HWInterface());
+
+	// Multi-GPU: Desktop::Init() only ever calls SetCursorVisible(true)
+	// once, on whichever single screen it resolved at boot -- a screen
+	// that only becomes the focus target later via a cross-screen switch
+	// (like this one) may never have had its own cursor turned on at
+	// all. Confirmed on real hardware: a secondary screen that otherwise
+	// shows a real signal never displayed a cursor. Idempotent if it was
+	// already visible.
+	if (targetScreen->HWInterface() != NULL)
+		targetScreen->HWInterface()->SetCursorVisible(true);
 
 	// Change the display modes, if needed
 	_SetCurrentWorkspaceConfiguration();
