@@ -458,6 +458,20 @@ ymf7xx_stream_commit_parms(ymf7xx_stream *stream)
 
 	if (stream->use & YMF7XX_USE_RECORD) {
 		ymf7xx_setup_rec_slot(stream);
+
+		/* ymf7xx_dsp_init() leaves every native bus muted (0) as part
+		 * of its startup sequence -- this is the record-side
+		 * counterpart of the NATIVE_DAC unmute below. Without it the
+		 * ADC slot is correctly clocked and routed (MAP_OF_REC,
+		 * ADC_FORMAT, ADC_SAMPLING_RATE, REC_BANK all get programmed
+		 * normally) but the native ADC/record input buses stay at
+		 * zero gain, so every captured frame is silence regardless
+		 * of the AC'97 codec's own mixer settings. Matches
+		 * ymf7xx_audio_prepare_for_input() in oss_ymf7xx.c. */
+		ymf7xx_reg_write_32(&stream->card->config,
+			YMF7XX_NATIVE_ADC_INPUT, 0xFFFFFFFF);
+		ymf7xx_reg_write_32(&stream->card->config,
+			YMF7XX_NATIVE_REC_INPUT, 0xFFFFFFFF);
 	} else {
 		ymf7xx_setup_effect_slot(stream->card);
 		ymf7xx_setup_play_slot(stream);
