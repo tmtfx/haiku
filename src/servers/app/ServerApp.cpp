@@ -3045,9 +3045,16 @@ ServerApp::_DispatchMessage(int32 code, BPrivate::LinkReceiver& link)
 			// Attached data
 			// 1) int32 screen
 
+			// Multi-GPU: this used to only ever accept id ==
+			// B_MAIN_SCREEN_ID.id (0) -- a leftover from the single-
+			// monitor era that silently rejected every other screen,
+			// including the real primary whenever its own ID isn't 0
+			// (impossible now that ScreenManager::_ReorderForPrimary()
+			// guarantees that, but was still possible before). Any id
+			// that currently resolves to a real screen is valid.
 			int32 id;
 			if (link.Read<int32>(&id) == B_OK
-				&& id == B_MAIN_SCREEN_ID.id)
+				&& fDesktop->VirtualScreen().ScreenByID(id) != NULL)
 				fLink.StartMessage(B_OK);
 			else
 				fLink.StartMessage(B_ERROR);
@@ -3213,12 +3220,13 @@ ServerApp::_DispatchMessage(int32 code, BPrivate::LinkReceiver& link)
 		{
 			int32 id;
 			link.Read<int32>(&id);
-			// TODO: use this screen id
+			Screen* targetScreen = fDesktop->VirtualScreen().ScreenByID(id);
+			::HWInterface* interface = targetScreen != NULL
+				? targetScreen->HWInterface() : fDesktop->HWInterface();
 
 			display_mode* modeList;
 			uint32 count;
-			status_t status = fDesktop->HWInterface()->GetModeList(&modeList,
-				&count);
+			status_t status = interface->GetModeList(&modeList, &count);
 			if (status == B_OK) {
 				fLink.StartMessage(B_OK);
 				fLink.Attach<uint32>(count);
