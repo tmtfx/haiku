@@ -27,11 +27,11 @@ static const char* kGpuSettingsFileName = "Screen_data_gpu";
 
 
 BString
-ScreenSettings::_Key(const char* base, const BString& key)
+ScreenSettings::_Key(const char* base, int32 screen)
 {
-	BString result(base);
-	result << key;
-	return result;
+	BString key(base);
+	key << screen;
+	return key;
 }
 
 
@@ -62,14 +62,14 @@ write_legacy_file(const BPoint& offset, bool hardwareCursorEnabled,
 
 
 static void
-send_cursor_animation_settings(int32 screenIndex, bool enabled,
-	int32 speedPercent, int32 idleDelayMs)
+_SendCursorAnimationSettings(int32 screen, bool enabled, int32 speedPercent,
+	int32 idleDelayMs)
 {
 	BMessage msg(AS_SET_CURSOR_ANI_SETTINGS);
 	msg.AddBool("enable", enabled);
 	msg.AddInt32("speed_percent", speedPercent);
 	msg.AddInt32("idle_delay_ms", idleDelayMs);
-	msg.AddInt32("screen", screenIndex);
+	msg.AddInt32("screen", screen);
 	BMessenger appServerMessenger("application/x-vnd.Haiku-app_server");
 	appServerMessenger.SendMessage(&msg);
 }
@@ -191,68 +191,66 @@ ScreenSettings::SetWindowFrame(BRect frame)
 
 
 bool
-ScreenSettings::HardwareCursorEnabled(const BString& key) const
+ScreenSettings::HardwareCursorEnabled(int32 screen) const
 {
-	if (key.IsEmpty())
+	if (screen == 0)
 		return fHardwareCursorEnabled;
 
 	bool enabled = false;
-	fPerScreen.FindBool(_Key("hwcursor", key), &enabled);
+	fPerScreen.FindBool(_Key("hwcursor", screen), &enabled);
 	return enabled;
 }
 
 
 void
-ScreenSettings::SetHardwareCursorEnabled(const BString& key,
-	int32 screenIndex, bool enabled)
+ScreenSettings::SetHardwareCursorEnabled(int32 screen, bool enabled)
 {
-	if (key.IsEmpty()) {
+	if (screen == 0) {
 		fHardwareCursorEnabled = enabled;
 		_WriteLegacyFile();
 	} else {
-		BString fullKey = _Key("hwcursor", key);
-		fPerScreen.RemoveName(fullKey);
-		fPerScreen.AddBool(fullKey, enabled);
+		BString key = _Key("hwcursor", screen);
+		fPerScreen.RemoveName(key);
+		fPerScreen.AddBool(key, enabled);
 		_SaveGpuFile();
 	}
 
 	BMessage msg(AS_SET_HW_CUR_BITMAP_ENABLED);
 	msg.AddBool("enable", enabled);
-	msg.AddInt32("screen", screenIndex);
+	msg.AddInt32("screen", screen);
 	BMessenger appServerMessenger("application/x-vnd.Haiku-app_server");
 	appServerMessenger.SendMessage(&msg);
 }
 
 
 bool
-ScreenSettings::Acceleration2DEnabled(const BString& key) const
+ScreenSettings::Acceleration2DEnabled(int32 screen) const
 {
-	if (key.IsEmpty())
+	if (screen == 0)
 		return fAcceleration2DEnabled;
 
 	bool enabled = false;
-	fPerScreen.FindBool(_Key("accel2d", key), &enabled);
+	fPerScreen.FindBool(_Key("accel2d", screen), &enabled);
 	return enabled;
 }
 
 
 void
-ScreenSettings::SetAcceleration2DEnabled(const BString& key,
-	int32 screenIndex, bool enabled)
+ScreenSettings::SetAcceleration2DEnabled(int32 screen, bool enabled)
 {
-	if (key.IsEmpty()) {
+	if (screen == 0) {
 		fAcceleration2DEnabled = enabled;
 		_WriteLegacyFile();
 	} else {
-		BString fullKey = _Key("accel2d", key);
-		fPerScreen.RemoveName(fullKey);
-		fPerScreen.AddBool(fullKey, enabled);
+		BString key = _Key("accel2d", screen);
+		fPerScreen.RemoveName(key);
+		fPerScreen.AddBool(key, enabled);
 		_SaveGpuFile();
 	}
 
 	BMessage msg(AS_SET_2D_ACCELERATION_ENABLED);
 	msg.AddBool("enable", enabled);
-	msg.AddInt32("screen", screenIndex);
+	msg.AddInt32("screen", screen);
 	BMessenger appServerMessenger("application/x-vnd.Haiku-app_server");
 	appServerMessenger.SendMessage(&msg);
 }
@@ -272,130 +270,126 @@ ScreenSettings::SetCompositor2DEnabled(bool enabled)
 
 
 bool
-ScreenSettings::Visual2DDebugEnabled(const BString& key) const
+ScreenSettings::Visual2DDebugEnabled(int32 screen) const
 {
-	if (key.IsEmpty())
+	if (screen == 0)
 		return fVisual2DDebugEnabled;
 
 	bool enabled = false;
-	fPerScreen.FindBool(_Key("debug2d", key), &enabled);
+	fPerScreen.FindBool(_Key("debug2d", screen), &enabled);
 	return enabled;
 }
 
 
 void
-ScreenSettings::SetVisual2DDebugEnabled(const BString& key,
-	int32 screenIndex, bool enabled)
+ScreenSettings::SetVisual2DDebugEnabled(int32 screen, bool enabled)
 {
-	if (key.IsEmpty()) {
+	if (screen == 0) {
 		fVisual2DDebugEnabled = enabled;
 		_WriteLegacyFile();
 	} else {
-		BString fullKey = _Key("debug2d", key);
-		fPerScreen.RemoveName(fullKey);
-		fPerScreen.AddBool(fullKey, enabled);
+		BString key = _Key("debug2d", screen);
+		fPerScreen.RemoveName(key);
+		fPerScreen.AddBool(key, enabled);
 		_SaveGpuFile();
 	}
 
 	BMessage msg(AS_SET_2D_DEBUG_ENABLED);
 	msg.AddBool("enable", enabled);
-	msg.AddInt32("screen", screenIndex);
+	msg.AddInt32("screen", screen);
 	BMessenger appServerMessenger("application/x-vnd.Haiku-app_server");
 	appServerMessenger.SendMessage(&msg);
 }
 
 
 bool
-ScreenSettings::CursorAnimationEnabled(const BString& key) const
+ScreenSettings::CursorAnimationEnabled(int32 screen) const
 {
-	if (key.IsEmpty())
+	if (screen == 0)
 		return fCursorAnimationEnabled;
 
 	bool enabled = false;
-	fPerScreen.FindBool(_Key("cursorani", key), &enabled);
+	fPerScreen.FindBool(_Key("cursorani", screen), &enabled);
 	return enabled;
 }
 
 
 int32
-ScreenSettings::CursorAnimationSpeedPercent(const BString& key) const
+ScreenSettings::CursorAnimationSpeedPercent(int32 screen) const
 {
-	if (key.IsEmpty())
+	if (screen == 0)
 		return fCursorAnimationSpeedPercent;
 
 	int32 percent = 100;
-	fPerScreen.FindInt32(_Key("cursoranispeed", key), &percent);
+	fPerScreen.FindInt32(_Key("cursoranispeed", screen), &percent);
 	return percent;
 }
 
 
 int32
-ScreenSettings::CursorAnimationIdleDelayMs(const BString& key) const
+ScreenSettings::CursorAnimationIdleDelayMs(int32 screen) const
 {
-	if (key.IsEmpty())
+	if (screen == 0)
 		return fCursorAnimationIdleDelayMs;
 
 	int32 delay = 0;
-	fPerScreen.FindInt32(_Key("cursoranidelay", key), &delay);
+	fPerScreen.FindInt32(_Key("cursoranidelay", screen), &delay);
 	return delay;
 }
 
 
 void
-ScreenSettings::SetCursorAnimationEnabled(const BString& key,
-	int32 screenIndex, bool enabled)
+ScreenSettings::SetCursorAnimationEnabled(int32 screen, bool enabled)
 {
-	if (key.IsEmpty()) {
+	if (screen == 0) {
 		fCursorAnimationEnabled = enabled;
 		_WriteLegacyFile();
 	} else {
-		BString fullKey = _Key("cursorani", key);
-		fPerScreen.RemoveName(fullKey);
-		fPerScreen.AddBool(fullKey, enabled);
+		BString key = _Key("cursorani", screen);
+		fPerScreen.RemoveName(key);
+		fPerScreen.AddBool(key, enabled);
 		_SaveGpuFile();
 	}
-	send_cursor_animation_settings(screenIndex, enabled,
-		CursorAnimationSpeedPercent(key), CursorAnimationIdleDelayMs(key));
+	_SendCursorAnimationSettings(screen, enabled,
+		CursorAnimationSpeedPercent(screen), CursorAnimationIdleDelayMs(screen));
 }
 
 
 void
-ScreenSettings::SetCursorAnimationSpeedPercent(const BString& key,
-	int32 screenIndex, int32 percent)
+ScreenSettings::SetCursorAnimationSpeedPercent(int32 screen, int32 percent)
 {
 	if (percent < 10)
 		percent = 10;
 
-	if (key.IsEmpty()) {
+	if (screen == 0) {
 		fCursorAnimationSpeedPercent = percent;
 		_WriteLegacyFile();
 	} else {
-		BString fullKey = _Key("cursoranispeed", key);
-		fPerScreen.RemoveName(fullKey);
-		fPerScreen.AddInt32(fullKey, percent);
+		BString key = _Key("cursoranispeed", screen);
+		fPerScreen.RemoveName(key);
+		fPerScreen.AddInt32(key, percent);
 		_SaveGpuFile();
 	}
-	send_cursor_animation_settings(screenIndex, CursorAnimationEnabled(key),
-		percent, CursorAnimationIdleDelayMs(key));
+	_SendCursorAnimationSettings(screen, CursorAnimationEnabled(screen),
+		percent, CursorAnimationIdleDelayMs(screen));
 }
 
 
 void
-ScreenSettings::SetCursorAnimationIdleDelayMs(const BString& key,
-	int32 screenIndex, int32 delayMs)
+ScreenSettings::SetCursorAnimationIdleDelayMs(int32 screen, int32 delayMs)
 {
 	if (delayMs < 0)
 		delayMs = 0;
 
-	if (key.IsEmpty()) {
+	if (screen == 0) {
 		fCursorAnimationIdleDelayMs = delayMs;
 		_WriteLegacyFile();
 	} else {
-		BString fullKey = _Key("cursoranidelay", key);
-		fPerScreen.RemoveName(fullKey);
-		fPerScreen.AddInt32(fullKey, delayMs);
+		BString key = _Key("cursoranidelay", screen);
+		fPerScreen.RemoveName(key);
+		fPerScreen.AddInt32(key, delayMs);
 		_SaveGpuFile();
 	}
-	send_cursor_animation_settings(screenIndex, CursorAnimationEnabled(key),
-		CursorAnimationSpeedPercent(key), delayMs);
+	_SendCursorAnimationSettings(screen, CursorAnimationEnabled(screen),
+		CursorAnimationSpeedPercent(screen), delayMs);
 }

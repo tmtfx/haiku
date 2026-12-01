@@ -56,17 +56,10 @@ private:
 			void			_RefreshEdidGatedControls();
 			void			_OfferToSaveStableEdid(const edid1_info& edid);
 			void			_SetEdidUnset(bool unset);
-			void			_UpdateMonitor();
 
 			BWindow*		fWindow;
 			int32			fScreenIndex;
 			BString			fBdf;
-			// The key ScreenSettings' per-GPU preferences persist under --
-			// fBdf if resolvable, else a fallback "idx<N>" (a card with no
-			// resolvable PCI location still needs *some* stable-within-
-			// the-session key). Deliberately not the same thing as fBdf
-			// alone, since fBdf can be empty.
-			BString			fScreenKey;
 			ScreenSettings*	fSettings;
 			ScreenMode		fScreenMode;
 
@@ -78,7 +71,6 @@ private:
 			bool			fHasSetCursorBitmap;
 			bool			fHas2DAcceleration;
 
-			BBox*			fScreenBox;
 			BStringView*	fDeviceInfo;
 			MonitorView*	fMonitorView;
 

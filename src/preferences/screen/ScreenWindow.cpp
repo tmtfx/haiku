@@ -569,7 +569,7 @@ ScreenWindow::ScreenWindow(ScreenSettings* settings)
 	}
 	fHasCursorAnimationCapability = hasCursorAnimation;
 	fHardwareCursorCheckbox->SetEnabled(hasSetCursorBitmap);
-	if (fSettings->HardwareCursorEnabled(BString()) && hasSetCursorBitmap)
+	if (fSettings->HardwareCursorEnabled(fScreenIndex) && hasSetCursorBitmap)
 		fHardwareCursorCheckbox->SetValue(B_CONTROL_ON);
 	else
 		fHardwareCursorCheckbox->SetValue(B_CONTROL_OFF);
@@ -582,14 +582,14 @@ ScreenWindow::ScreenWindow(ScreenSettings* settings)
 		&& fHardwareCursorCheckbox->Value() == B_CONTROL_ON;
 	fCursorAnimationCheckbox->SetEnabled(canEnableCursorAnimation);
 	fCursorAnimationCheckbox->SetValue(canEnableCursorAnimation
-		&& fSettings->CursorAnimationEnabled(BString())
+		&& fSettings->CursorAnimationEnabled(fScreenIndex)
 		? B_CONTROL_ON : B_CONTROL_OFF);
 
 	fCursorAnimationSpeedSlider = new BSlider("cursor_ani_speed",
 		B_TRANSLATE("Cursor animation speed (%):"),
 		new BMessage(SLIDER_CURSOR_ANIMATION_SPEED_MSG), 25, 400, B_HORIZONTAL);
 	fCursorAnimationSpeedSlider->SetValue(
-		fSettings->CursorAnimationSpeedPercent(BString()));
+		fSettings->CursorAnimationSpeedPercent(fScreenIndex));
 	fCursorAnimationSpeedSlider->SetEnabled(canEnableCursorAnimation
 		&& fCursorAnimationCheckbox->Value() == B_CONTROL_ON);
 
@@ -597,7 +597,7 @@ ScreenWindow::ScreenWindow(ScreenSettings* settings)
 		B_TRANSLATE("Cursor animation idle delay (ms):"),
 		new BMessage(SLIDER_CURSOR_ANIMATION_IDLE_MSG), 0, 15000, B_HORIZONTAL);
 	fCursorAnimationIdleSlider->SetValue(
-		fSettings->CursorAnimationIdleDelayMs(BString()));
+		fSettings->CursorAnimationIdleDelayMs(fScreenIndex));
 	fCursorAnimationIdleSlider->SetEnabled(canEnableCursorAnimation
 		&& fCursorAnimationCheckbox->Value() == B_CONTROL_ON);
 
@@ -615,7 +615,7 @@ ScreenWindow::ScreenWindow(ScreenSettings* settings)
 		}
 	}
 	f2DAccelerationCheckbox->SetEnabled(has2DAcceleration);
-	if (has2DAcceleration && fSettings->Acceleration2DEnabled(BString()))
+	if (has2DAcceleration && fSettings->Acceleration2DEnabled(fScreenIndex))
 		f2DAccelerationCheckbox->SetValue(B_CONTROL_ON);
 	else
 		f2DAccelerationCheckbox->SetValue(B_CONTROL_OFF);
@@ -626,7 +626,7 @@ ScreenWindow::ScreenWindow(ScreenSettings* settings)
 
 	bool canEnableDebug = has2DAcceleration && (f2DAccelerationCheckbox->Value() == B_CONTROL_ON);
 	f2DDebugCheckbox->SetEnabled(canEnableDebug);
-	if (canEnableDebug && fSettings->Visual2DDebugEnabled(BString()))
+	if (canEnableDebug && fSettings->Visual2DDebugEnabled(fScreenIndex))
 		f2DDebugCheckbox->SetValue(B_CONTROL_ON);
 	else
 		f2DDebugCheckbox->SetValue(B_CONTROL_OFF);
@@ -1661,7 +1661,7 @@ ScreenWindow::MessageReceived(BMessage* message)
 		case TOGGLE_HARDWARE_CURSOR_MSG:
 		{
 			bool enabled = fHardwareCursorCheckbox->Value() == B_CONTROL_ON;
-			fSettings->SetHardwareCursorEnabled(BString(), fScreenIndex, enabled);
+			fSettings->SetHardwareCursorEnabled(fScreenIndex, enabled);
 
 			bool canEnableCursorAnimation = enabled
 				&& fHasCursorAnimationCapability;
@@ -1670,10 +1670,10 @@ ScreenWindow::MessageReceived(BMessage* message)
 				fCursorAnimationCheckbox->SetValue(B_CONTROL_OFF);
 				fCursorAnimationSpeedSlider->SetEnabled(false);
 				fCursorAnimationIdleSlider->SetEnabled(false);
-				fSettings->SetCursorAnimationEnabled(BString(), fScreenIndex, false);
+				fSettings->SetCursorAnimationEnabled(fScreenIndex, false);
 			} else {
 				fCursorAnimationCheckbox->SetValue(
-					fSettings->CursorAnimationEnabled(BString())
+					fSettings->CursorAnimationEnabled(fScreenIndex)
 						? B_CONTROL_ON : B_CONTROL_OFF);
 				fCursorAnimationSpeedSlider->SetEnabled(
 					fCursorAnimationCheckbox->Value() == B_CONTROL_ON);
@@ -1694,7 +1694,7 @@ ScreenWindow::MessageReceived(BMessage* message)
 		case TOGGLE_CURSOR_ANIMATION_MSG:
 		{
 			bool enabled = fCursorAnimationCheckbox->Value() == B_CONTROL_ON;
-			fSettings->SetCursorAnimationEnabled(BString(), fScreenIndex, enabled);
+			fSettings->SetCursorAnimationEnabled(fScreenIndex, enabled);
 			fCursorAnimationSpeedSlider->SetEnabled(enabled);
 			fCursorAnimationIdleSlider->SetEnabled(enabled);
 			break;
@@ -1702,14 +1702,14 @@ ScreenWindow::MessageReceived(BMessage* message)
 
 		case SLIDER_CURSOR_ANIMATION_SPEED_MSG:
 		{
-			fSettings->SetCursorAnimationSpeedPercent(BString(), fScreenIndex,
+			fSettings->SetCursorAnimationSpeedPercent(fScreenIndex,
 				fCursorAnimationSpeedSlider->Value());
 			break;
 		}
 
 		case SLIDER_CURSOR_ANIMATION_IDLE_MSG:
 		{
-			fSettings->SetCursorAnimationIdleDelayMs(BString(), fScreenIndex,
+			fSettings->SetCursorAnimationIdleDelayMs(fScreenIndex,
 				fCursorAnimationIdleSlider->Value());
 			break;
 		}
@@ -1717,14 +1717,14 @@ ScreenWindow::MessageReceived(BMessage* message)
 		case TOGGLE_2D_ACCELERATION_MSG:
 		{
 			bool enabled = f2DAccelerationCheckbox->Value() == B_CONTROL_ON;
-			fSettings->SetAcceleration2DEnabled(BString(), fScreenIndex, enabled);
+			fSettings->SetAcceleration2DEnabled(fScreenIndex, enabled);
 
 			if (enabled) {
 				f2DDebugCheckbox->SetEnabled(true);
 			} else {
 				f2DDebugCheckbox->SetValue(B_CONTROL_OFF);
 				f2DDebugCheckbox->SetEnabled(false);
-				fSettings->SetVisual2DDebugEnabled(BString(), fScreenIndex, false);
+				fSettings->SetVisual2DDebugEnabled(fScreenIndex, false);
 			}
 
 			break;
@@ -1733,7 +1733,7 @@ ScreenWindow::MessageReceived(BMessage* message)
 		case TOGGLE_2D_DEBUG_MSG:
 		{
 			bool enabled = f2DDebugCheckbox->Value() == B_CONTROL_ON;
-			fSettings->SetVisual2DDebugEnabled(BString(), fScreenIndex, enabled);
+			fSettings->SetVisual2DDebugEnabled(fScreenIndex, enabled);
 			break;
 		}
 

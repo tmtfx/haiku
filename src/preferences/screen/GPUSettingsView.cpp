@@ -70,23 +70,11 @@ GPUSettingsView::GPUSettingsView(const char* name, BWindow* window,
 			reply.FindString("bdf", &fBdf);
 	}
 
-	if (!fBdf.IsEmpty())
-		fScreenKey = fBdf;
-	else
-		fScreenKey.SetToFormat("idx%" B_PRId32, fScreenIndex);
-
 	accelerant_device_info info;
 	BString deviceLabel;
-	if (fScreenMode.GetDeviceInfo(info) == B_OK
-			&& (info.name[0] != '\0' || info.chipset[0] != '\0')) {
-		// Same combining logic as ScreenWindow::_UpdateMonitor() for the
-		// primary tab -- info.name alone is often just a generic driver
-		// name, the real card identification is in info.chipset.
-		if (info.name[0] != '\0' && info.chipset[0] != '\0')
-			deviceLabel.SetToFormat("%s (%s)", info.name, info.chipset);
-		else
-			deviceLabel = info.name[0] != '\0' ? info.name : info.chipset;
-	} else
+	if (fScreenMode.GetDeviceInfo(info) == B_OK && info.name[0] != '\0')
+		deviceLabel = info.name;
+	else
 		deviceLabel.SetToFormat(B_TRANSLATE("GPU %" B_PRId32), fScreenIndex);
 	fDeviceInfo = new BStringView("device info", deviceLabel);
 	fDeviceInfo->SetAlignment(B_ALIGN_CENTER);
@@ -152,14 +140,14 @@ GPUSettingsView::GPUSettingsView(const char* name, BWindow* window,
 		B_TRANSLATE("Enable hardware cursor bitmap"),
 		new BMessage(TOGGLE_HARDWARE_CURSOR_MSG));
 	fHardwareCursorCheckbox->SetValue(fHasSetCursorBitmap
-			&& fSettings->HardwareCursorEnabled(fScreenKey)
+			&& fSettings->HardwareCursorEnabled(fScreenIndex)
 		? B_CONTROL_ON : B_CONTROL_OFF);
 
 	f2DAccelerationCheckbox = new BCheckBox("2d_acceleration",
 		B_TRANSLATE("Enable 2D hardware acceleration"),
 		new BMessage(TOGGLE_2D_ACCELERATION_MSG));
 	f2DAccelerationCheckbox->SetValue(fHas2DAcceleration
-			&& fSettings->Acceleration2DEnabled(fScreenKey)
+			&& fSettings->Acceleration2DEnabled(fScreenIndex)
 		? B_CONTROL_ON : B_CONTROL_OFF);
 
 	f2DDebugCheckbox = new BCheckBox("2d_debug",
@@ -167,12 +155,12 @@ GPUSettingsView::GPUSettingsView(const char* name, BWindow* window,
 		new BMessage(TOGGLE_2D_DEBUG_MSG));
 	f2DDebugCheckbox->SetValue(fHas2DAcceleration
 			&& f2DAccelerationCheckbox->Value() == B_CONTROL_ON
-			&& fSettings->Visual2DDebugEnabled(fScreenKey)
+			&& fSettings->Visual2DDebugEnabled(fScreenIndex)
 		? B_CONTROL_ON : B_CONTROL_OFF);
 
-	fScreenBox = new BBox("screen box");
+	BBox* screenBox = new BBox("screen box");
 	BGroupView* screenGroup = new BGroupView(B_VERTICAL, B_USE_SMALL_SPACING);
-	fScreenBox->AddChild(screenGroup);
+	screenBox->AddChild(screenGroup);
 	screenGroup->GroupLayout()->SetInsets(B_USE_DEFAULT_SPACING,
 		B_USE_DEFAULT_SPACING, B_USE_DEFAULT_SPACING, B_USE_DEFAULT_SPACING);
 	screenGroup->AddChild(fDeviceInfo);
@@ -187,7 +175,7 @@ GPUSettingsView::GPUSettingsView(const char* name, BWindow* window,
 
 	BLayoutBuilder::Group<>(this, B_HORIZONTAL, B_USE_DEFAULT_SPACING)
 		.AddGroup(B_VERTICAL, 0, 1)
-			.Add(fScreenBox)
+			.Add(screenBox)
 			.AddGlue()
 			.End()
 		.AddGroup(B_VERTICAL, B_USE_DEFAULT_SPACING, 1)
@@ -245,31 +233,6 @@ GPUSettingsView::_RefreshEdidGatedControls()
 		&& f2DAccelerationCheckbox->Value() == B_CONTROL_ON);
 
 	fUnsetEDIDButton->SetEnabled(hasEDID);
-
-	_UpdateMonitor();
-}
-
-
-/*!	Sets fScreenBox's label to the monitor name decoded from EDID (vendor
-	+ name + diagonal size), same as ScreenWindow::_UpdateMonitor() does
-	for the primary tab's fScreenBox -- without this, a monitor's actual
-	name never appears here even after a successful EDID load. Falls back
-	to a generic label when there's no EDID (or no monitor section in it)
-	to decode yet.
-*/
-void
-GPUSettingsView::_UpdateMonitor()
-{
-	monitor_info info;
-	float diagonalInches;
-	if (fScreenMode.GetMonitorInfo(info, &diagonalInches) == B_OK) {
-		char text[512];
-		snprintf(text, sizeof(text), "%s%s%s %g\"", info.vendor,
-			info.name[0] ? " " : "", info.name, diagonalInches);
-		fScreenBox->SetLabel(text);
-	} else {
-		fScreenBox->SetLabel(B_TRANSLATE("Display info"));
-	}
 }
 
 
@@ -413,23 +376,20 @@ GPUSettingsView::MessageReceived(BMessage* message)
 		case TOGGLE_HARDWARE_CURSOR_MSG:
 		{
 			bool enabled = fHardwareCursorCheckbox->Value() == B_CONTROL_ON;
-			fSettings->SetHardwareCursorEnabled(fScreenKey, fScreenIndex,
-				enabled);
+			fSettings->SetHardwareCursorEnabled(fScreenIndex, enabled);
 			break;
 		}
 
 		case TOGGLE_2D_ACCELERATION_MSG:
 		{
 			bool enabled = f2DAccelerationCheckbox->Value() == B_CONTROL_ON;
-			fSettings->SetAcceleration2DEnabled(fScreenKey, fScreenIndex,
-				enabled);
+			fSettings->SetAcceleration2DEnabled(fScreenIndex, enabled);
 			if (enabled) {
 				f2DDebugCheckbox->SetEnabled(_QueryHasEDID());
 			} else {
 				f2DDebugCheckbox->SetValue(B_CONTROL_OFF);
 				f2DDebugCheckbox->SetEnabled(false);
-				fSettings->SetVisual2DDebugEnabled(fScreenKey, fScreenIndex,
-					false);
+				fSettings->SetVisual2DDebugEnabled(fScreenIndex, false);
 			}
 			break;
 		}
@@ -437,8 +397,7 @@ GPUSettingsView::MessageReceived(BMessage* message)
 		case TOGGLE_2D_DEBUG_MSG:
 		{
 			bool enabled = f2DDebugCheckbox->Value() == B_CONTROL_ON;
-			fSettings->SetVisual2DDebugEnabled(fScreenKey, fScreenIndex,
-				enabled);
+			fSettings->SetVisual2DDebugEnabled(fScreenIndex, enabled);
 			break;
 		}
 
