@@ -15,6 +15,9 @@
 
 #include <Window.h>
 
+#include <StringList.h>
+#include <edid.h>
+
 #include "ScreenMode.h"
 
 
@@ -27,9 +30,14 @@ class BStringView;
 class BCheckBox;
 class BFilePanel;
 
+class BButton;
+class BListView;
+class BTabView;
+
 class RefreshWindow;
 class MonitorView;
 class ScreenSettings;
+class WorkspaceGridView;
 
 
 class ScreenWindow : public BWindow {
@@ -62,14 +70,34 @@ private:
 
 			void			_Apply();
 
+			void			_UpdateWorkspaceGridView();
+			void			_GetEffectiveGpuOrder(BStringList& names,
+								BStringList& bdfs) const;
+			void			_RebuildGpuOrderListView();
+			void			_MoveSelectedGpu(int32 delta);
+
 			void			_DumpEDID(const entry_ref* dirRef, const char* name);
 			void			_LoadEDID(const entry_ref* ref);
+			void			_OfferToSaveStableEdid(const edid1_info& edid);
+			bool			_QueryHasEDID(int32 screenIndex) const;
+			void			_RefreshEdidGatedControls();
+			bool			_AllActiveGpusHaveHardwareCursor() const;
 
 			status_t		_WriteVesaModeFile(const screen_mode& mode) const;
 			bool			_IsVesa() const { return fIsVesa; }
 
 private:
 			ScreenSettings*	fSettings;
+			// Which gScreenManager discovery index (the same index space
+			// as the 'devn'/'gbdf'/'hsbm'/etc. app_server messages) this
+			// window's own, full-featured controls target. This is
+			// *always* the actual primary GPU, resolved via the 'aord'
+			// message (ActiveGpuScreens(), entry 0) -- never hardcoded to
+			// 0, since raw discovery order and "which GPU is primary" are
+			// NOT the same thing (confirmed on real hardware: the
+			// secondary can be discovered first). Every other screen in
+			// 'aord' gets a GPUSettingsView tab instead.
+			int32			fScreenIndex;
 			bool			fIsVesa;
 			bool			fBootWorkspaceApplied;
 			bool			fHasCursorAnimationCapability;
@@ -78,6 +106,27 @@ private:
 			BStringView*	fDeviceInfo;
 			MonitorView*	fMonitorView;
 			BMenuItem*		fAllWorkspacesItem;
+
+			// "Workspaces" tab (rows/columns + grouped monitor-grid
+			// preview + the Desktop-wide compositor checkbox), then one
+			// tab per active GPU in 'aord' order. This window's own
+			// original controls below (fScreenBox, fResolutionField,
+			// etc.) live in the tab for fScreenIndex (the primary) only;
+			// every other screen gets a simpler GPUSettingsView tab (see
+			// that class) instead of a full duplicate of this window's
+			// Apply/Revert/undo machinery.
+			BTabView*			fTabView;
+			WorkspaceGridView*	fWorkspaceGridView;
+
+			// Lets the user pick which GPU is primary and the order of
+			// the rest, persisted server-side via the 'sgor' app_server
+			// message (Desktop::SetGpuOrder()). fGpuOrderBdfs is kept
+			// parallel to fGpuOrderListView's rows (same index = same
+			// GPU).
+			BListView*			fGpuOrderListView;
+			BButton*			fGpuOrderUpButton;
+			BButton*			fGpuOrderDownButton;
+			BStringList			fGpuOrderBdfs;
 
 			BSpinner*		fColumnsControl;
 			BSpinner*		fRowsControl;

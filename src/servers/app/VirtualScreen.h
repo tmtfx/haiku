@@ -89,6 +89,7 @@ private:
 			BObjectList<screen_item, true> fScreenList;
 			::DrawingEngine*	fDrawingEngine;
 			::HWInterface*		fHWInterface;
+			Screen*				fPrimaryScreen;
 };
 
 #endif	/* VIRTUAL_SCREEN_H */

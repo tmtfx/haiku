@@ -196,6 +196,15 @@ public:
 			void				SetGpuEdidUnset(const BString& bdf,
 									bool unset);
 
+			// Not tied to any particular Desktop instance -- the
+			// gpu_order settings file (and the EDID-unset overrides
+			// keyed within it) is global, not per-session. Lets
+			// AppServer.cpp's private preflet protocol (which talks to
+			// gScreenManager directly, with no Desktop at hand) query the
+			// same override SetGpuEdidUnset() above writes, exactly the
+			// way Desktop::_UpdateActiveGpuScreens() already does.
+	static	bool				IsBdfEdidUnset(const BString& bdf);
+
 			void				RebuildAndRedrawAfterWindowChange(
 									Window* window, BRegion& dirty);
 									// the window lock must be held when calling

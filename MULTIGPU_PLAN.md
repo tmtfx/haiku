@@ -1189,6 +1189,126 @@ Not yet real-hardware retested -- the user ran a live, uncommitted compositor
 experiment this round, so a reboot before the next test is warranted for a
 clean baseline.
 
+**Real-hardware retest (same round, after committing)**: partial success,
+confirmed by the user -- the secondary screen's cursor now correctly appears/
+disappears based on whether one of its own workspaces has focus. Not yet
+working: the primary's cursor stays visible when switching away to the
+secondary, instead of hiding.
+
+Checked `sm750`'s own `B_SHOW_CURSOR` hook (`sm750_show_cursor()` in
+`Cursor.cpp`): SM750 has a genuine **hardware** cursor sprite (a register bit
+toggle, branching between a panel/CRT register address based on
+`si->card_info.is_panel` -- confirmed consistent with the boot syslog's "Using
+PANEL branch"), while the secondary (software fallback, confirmed working)
+apparently doesn't. `AccelerantHWInterface::SetCursorVisible()` always runs the
+base software hide/restore *and*, only if `fHardwareCursorEnabled`, also calls
+the accelerant's `ShowCursor` hook directly -- this asymmetry (hardware sprite
+only on the primary) is architecturally consistent with "software-only hide
+works everywhere, hardware sprite doesn't hide on the one screen that has one."
+The register-write logic itself doesn't show an obvious bug on inspection, so
+rather than guess at hardware behavior, added unconditional `syslog()`
+diagnostics around the hide call (`HasSetCursorBitmap()`, `IsCursorVisible()`
+before/after) to confirm whether the accelerant hook is even being reached
+before touching any more register-level code. Build-verified. Not yet
+real-hardware retested.
+
+## Sixteenth finding (2026-11-28) — Screen preflet ported from the old MultiGPU branch, Phase 5 substantially complete
+
+User's reason for asking: "di fatto non ho alcun controllo sulla seconda scheda
+grafica" -- every real-hardware diagnosis so far depended on me reading syslogs
+and guessing; there was no UI to actually see or change a secondary screen's
+resolution/EDID/cursor settings directly. Ported the old MultiGPU branch's
+Screen preflet work (`545516dd39` and related commits), adapted throughout to
+this branch's actual architecture rather than copied blind -- the old branch's
+own GPU-order/EDID-unset persistence (`Screen_data`, read directly by
+`Desktop::_UpdateActiveGpuScreens()`) doesn't exist here; this branch already has
+its own, separate `gpu_order` file and `Desktop::SetGpuOrder()`/
+`SetGpuEdidUnset()` methods (written back in Phase 2, never wired to any message
+until now).
+
+**Foundational app_server work, done first and build-verified before touching
+any UI** (this surfaced a second long-standing, real bug while adapting, not
+just plumbing):
+- `VirtualScreen::ScreenByID()`'s old `B_MAIN_SCREEN_ID` bug (matching one the
+  old branch already found and fixed on its own branch, confirmed still present
+  here): any `id == B_MAIN_SCREEN_ID.id` lookup -- i.e. every ordinary
+  `BScreen(B_MAIN_SCREEN_ID)` call from *any* app, not just this preflet --
+  matched whichever screen the lookup loop happened to be visiting, silently
+  returning the *last* screen in `fScreenList` once more than one screen exists.
+  Fixed properly, going further than the old branch did: new `VirtualScreen::
+  fPrimaryScreen`, set by `Desktop::_UpdateActiveGpuScreens()` via
+  `SetPrimaryInterface()` right after it determines the real primary (BDF/
+  boot-primary detection, not discovery order) -- `B_MAIN_SCREEN_ID` now
+  resolves to the actual primary, not "whichever has `Screen::ID() == 0`"
+  (`Screen::ID()` is pure discovery order, unrelated to which GPU is primary --
+  confirmed on real hardware that ATI got discovered before SM750).
+- Generalized every `ServerApp.cpp` BPrivate::ScreenProtocol handler that
+  ignored its own `screen_id` and always used the single legacy `HWInterface()`
+  (`AS_GET_ACCELERANT_INFO`, `AS_GET_MONITOR_INFO`, `AS_GET_RETRACE_SEMAPHORE`,
+  `AS_GET_TIMING_CONSTRAINTS`, `AS_GET_PIXEL_CLOCK_LIMITS`, `AS_SET_DPMS`,
+  `AS_GET_DPMS_STATE`, `AS_GET_DPMS_CAPABILITIES`) -- same bug class the old
+  branch's commit message names, confirmed still present, same fix pattern as
+  the already-working `Desktop::SetBrightness()` (`fVirtualScreen.ScreenByID(id)`
+  resolving to the real target `Screen*`, falling back to `HWInterface()` only
+  if that lookup fails).
+- Generalized `AppServer.cpp`'s capability-query handlers (`'hsbm'`/`'h2da'`/
+  `'gedc'`/`'sedc'`/`'hcai'` and the four `AS_SET_*` cursor/2D-setting messages)
+  to actually read the `"screen"` field the preflet already sends instead of
+  hardcoding `gScreenManager->ScreenAt(0)`.
+- Added the handlers the preflet needs that didn't exist yet: `'cnts'` (screen
+  count), `'devn'` (device name for a tab label), `'gbdf'` (BDF), `'hedi'`
+  (effective EDID presence, adapted to read this branch's `gpu_order` file via
+  new `Desktop::IsBdfEdidUnset()` instead of the old branch's `Screen_data`),
+  `'sgor'`/`'seun'` (finally wiring the already-written, never-called
+  `Desktop::SetGpuOrder()`/`SetGpuEdidUnset()` to a message), and `'pidx'` --
+  this session's own addition, not in the old branch at all: resolves which
+  `gScreenManager` discovery index is the real primary right now, so
+  `ScreenWindow`'s own tab doesn't have to hardcode index 0 the way the old
+  branch's did (a fragile assumption this session already disproved on real
+  hardware).
+
+**Preflet UI, ported and adapted**:
+- `GPUSettingsView.cpp/h` (new): per-secondary-screen tab -- resolution,
+  brightness, hardware cursor, 2D acceleration/debug, EDID dump/load/unset.
+  Ported close to verbatim; the one real adaptation is EDID-unset, which now
+  sends `'seun'` directly instead of going through a local `ScreenSettings`
+  copy that no longer exists.
+- `MonitorView`/`ScreenMode` gained the old branch's `screenIndex`-aware
+  constructor overloads (`_Screen()` helper resolving a pinned `screen_id`
+  instead of always "whichever screen the window is on") -- needed so a
+  secondary tab's monitor preview/mode list/brightness slider actually target
+  that screen instead of silently acting on the primary.
+- `ScreenSettings` gained per-screen-indexed cursor/2D-acceleration/debug/
+  animation preferences (`_Key(base, screen)`-keyed), stored in a **new,
+  separate** file (`Screen_data_gpu`, `BMessage` flatten/unflatten) --
+  deliberately did NOT change `Screen_data`'s own on-disk layout, since
+  `Desktop::Init()` reads that file's raw binary format directly off disk to
+  restore the compositor preference at boot; changing its shape without
+  updating that reader too (the old branch's own approach) would have
+  silently fed it garbage bytes.
+- `ScreenWindow.cpp/h`: existing controls (unchanged) now live inside a
+  `BTabView` as the primary's own tab (labeled via `'devn'`); one
+  `GPUSettingsView` tab gets added per every other discovered screen (looped
+  via `'cnts'`, skipping `fScreenIndex`). The 2D-compositor checkbox's gate --
+  explicitly locked-in, load-bearing design from early in this project,
+  verified not loosened here -- now checks **every** active screen's hardware-
+  cursor capability via new `_AllActiveGpusHaveHardwareCursor()`
+  (`'cnts'` + `'hsbm'` per index), not just this window's own screen.
+
+**Deliberately scoped out of this pass** (to keep an already-large change
+reviewable, not because they're hard): the old branch's separate "Workspaces"
+tab with a `WorkspaceGridView` schematic preview and a drag-orderable GPU-order
+`BListView` for visually picking the primary/order. `WorkspaceGridView.cpp/h`
+were ported verbatim and sit in the source tree ready to use, but are not
+wired into any Jamfile target or `ScreenWindow` yet -- `Desktop::SetGpuOrder()`
+is reachable via the new `'sgor'` message whenever that UI gets built, but
+nothing calls it yet. Today's result: full per-GPU visibility and control
+(the user's actual stated need), reordering/renaming the primary stays
+scriptable-only (not exposed in any UI) until that follow-up.
+
+Build-verified together (`jam app_server Screen` clean, every file). Not yet
+real-hardware tested.
+
 ## Design direction (2026-11-28) — "Cerberus" model, SimplifiedDeskbar per GPU row (not yet implemented)
 
 User's own framing, worth keeping verbatim because it clarifies intent better
