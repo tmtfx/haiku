@@ -3310,14 +3310,15 @@ ServerApp::_DispatchMessage(int32 code, BPrivate::LinkReceiver& link)
 		{
 			STRACE(("ServerApp %s: get accelerant info\n", Signature()));
 
-			// We aren't using the screen_id for now...
 			int32 id;
 			link.Read<int32>(&id);
+			Screen* targetScreen = fDesktop->VirtualScreen().ScreenByID(id);
+			::HWInterface* interface = targetScreen != NULL
+				? targetScreen->HWInterface() : fDesktop->HWInterface();
 
 			accelerant_device_info accelerantInfo;
 			// TODO: I wonder if there should be a "desktop" lock...
-			status_t status
-				= fDesktop->HWInterface()->GetDeviceInfo(&accelerantInfo);
+			status_t status = interface->GetDeviceInfo(&accelerantInfo);
 			if (status == B_OK) {
 				fLink.StartMessage(B_OK);
 				fLink.Attach<accelerant_device_info>(accelerantInfo);
@@ -3332,13 +3333,15 @@ ServerApp::_DispatchMessage(int32 code, BPrivate::LinkReceiver& link)
 		{
 			STRACE(("ServerApp %s: get monitor info\n", Signature()));
 
-			// We aren't using the screen_id for now...
 			int32 id;
 			link.Read<int32>(&id);
+			Screen* targetScreen = fDesktop->VirtualScreen().ScreenByID(id);
+			::HWInterface* interface = targetScreen != NULL
+				? targetScreen->HWInterface() : fDesktop->HWInterface();
 
 			monitor_info info;
 			// TODO: I wonder if there should be a "desktop" lock...
-			status_t status = fDesktop->HWInterface()->GetMonitorInfo(&info);
+			status_t status = interface->GetMonitorInfo(&info);
 			if (status == B_OK) {
 				fLink.StartMessage(B_OK);
 				fLink.Attach<monitor_info>(info);
@@ -3353,12 +3356,14 @@ ServerApp::_DispatchMessage(int32 code, BPrivate::LinkReceiver& link)
 		{
 			STRACE(("ServerApp %s: get retrace semaphore\n", Signature()));
 
-			// We aren't using the screen_id for now...
 			int32 id;
 			link.Read<int32>(&id);
+			Screen* targetScreen = fDesktop->VirtualScreen().ScreenByID(id);
+			::HWInterface* interface = targetScreen != NULL
+				? targetScreen->HWInterface() : fDesktop->HWInterface();
 
 			fLink.StartMessage(B_OK);
-			fLink.Attach<sem_id>(fDesktop->HWInterface()->RetraceSemaphore());
+			fLink.Attach<sem_id>(interface->RetraceSemaphore());
 			fLink.Flush();
 			break;
 		}
@@ -3367,13 +3372,14 @@ ServerApp::_DispatchMessage(int32 code, BPrivate::LinkReceiver& link)
 		{
 			STRACE(("ServerApp %s: get timing constraints\n", Signature()));
 
-			// We aren't using the screen_id for now...
 			int32 id;
 			link.Read<int32>(&id);
+			Screen* targetScreen = fDesktop->VirtualScreen().ScreenByID(id);
+			::HWInterface* interface = targetScreen != NULL
+				? targetScreen->HWInterface() : fDesktop->HWInterface();
 
 			display_timing_constraints constraints;
-			status_t status = fDesktop->HWInterface()->GetTimingConstraints(
-				&constraints);
+			status_t status = interface->GetTimingConstraints(&constraints);
 			if (status == B_OK) {
 				fLink.StartMessage(B_OK);
 				fLink.Attach<display_timing_constraints>(constraints);
@@ -3387,15 +3393,17 @@ ServerApp::_DispatchMessage(int32 code, BPrivate::LinkReceiver& link)
 		case AS_GET_PIXEL_CLOCK_LIMITS:
 		{
 			STRACE(("ServerApp %s: get pixel clock limits\n", Signature()));
-			// We aren't using the screen_id for now...
 			int32 id;
 			link.Read<int32>(&id);
 			display_mode mode;
 			link.Read<display_mode>(&mode);
+			Screen* targetScreen = fDesktop->VirtualScreen().ScreenByID(id);
+			::HWInterface* interface = targetScreen != NULL
+				? targetScreen->HWInterface() : fDesktop->HWInterface();
 
 			uint32 low, high;
-			status_t status = fDesktop->HWInterface()->GetPixelClockLimits(&mode,
-				&low, &high);
+			status_t status = interface->GetPixelClockLimits(&mode, &low,
+				&high);
 			if (status == B_OK) {
 				fLink.StartMessage(B_OK);
 				fLink.Attach<uint32>(low);
@@ -3415,8 +3423,11 @@ ServerApp::_DispatchMessage(int32 code, BPrivate::LinkReceiver& link)
 
 			uint32 mode;
 			link.Read<uint32>(&mode);
+			Screen* targetScreen = fDesktop->VirtualScreen().ScreenByID(id);
+			::HWInterface* interface = targetScreen != NULL
+				? targetScreen->HWInterface() : fDesktop->HWInterface();
 
-			status_t status = fDesktop->HWInterface()->SetDPMSMode(mode);
+			status_t status = interface->SetDPMSMode(mode);
 			fLink.StartMessage(status);
 
 			fLink.Flush();
@@ -3429,8 +3440,11 @@ ServerApp::_DispatchMessage(int32 code, BPrivate::LinkReceiver& link)
 
 			int32 id;
 			link.Read<int32>(&id);
+			Screen* targetScreen = fDesktop->VirtualScreen().ScreenByID(id);
+			::HWInterface* interface = targetScreen != NULL
+				? targetScreen->HWInterface() : fDesktop->HWInterface();
 
-			uint32 state = fDesktop->HWInterface()->DPMSMode();
+			uint32 state = interface->DPMSMode();
 			fLink.StartMessage(B_OK);
 			fLink.Attach<uint32>(state);
 			fLink.Flush();
@@ -3442,8 +3456,11 @@ ServerApp::_DispatchMessage(int32 code, BPrivate::LinkReceiver& link)
 			STRACE(("ServerApp %s: AS_GET_DPMS_CAPABILITIES\n", Signature()));
 			int32 id;
 			link.Read<int32>(&id);
+			Screen* targetScreen = fDesktop->VirtualScreen().ScreenByID(id);
+			::HWInterface* interface = targetScreen != NULL
+				? targetScreen->HWInterface() : fDesktop->HWInterface();
 
-			uint32 capabilities = fDesktop->HWInterface()->DPMSCapabilities();
+			uint32 capabilities = interface->DPMSCapabilities();
 			fLink.StartMessage(B_OK);
 			fLink.Attach<uint32>(capabilities);
 			fLink.Flush();

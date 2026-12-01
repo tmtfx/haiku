@@ -4953,6 +4953,16 @@ Desktop::SetGpuEdidUnset(const BString& bdf, bool unset)
 }
 
 
+/*static*/ bool
+Desktop::IsBdfEdidUnset(const BString& bdf)
+{
+	BMessage stored;
+	if (!read_gpu_order_settings(stored))
+		return false;
+	return is_edid_unset(stored, bdf);
+}
+
+
 /*!	Changes the current workspace to the one specified by \a index.
 	You must hold the all window lock when calling this method.
 */

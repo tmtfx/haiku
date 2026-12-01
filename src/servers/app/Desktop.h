@@ -196,6 +196,14 @@ public:
 			void				SetGpuEdidUnset(const BString& bdf,
 									bool unset);
 
+			// Whether the user has forced \a bdf to be treated as
+			// EDID-less via the above, regardless of what the driver
+			// actually reports -- usable without a Desktop instance
+			// (AppServer.cpp's 'hedi' handler has no particular Desktop
+			// to ask), since it just re-reads the same persisted
+			// gpu_order settings file SetGpuEdidUnset() writes.
+	static	bool				IsBdfEdidUnset(const BString& bdf);
+
 			void				RebuildAndRedrawAfterWindowChange(
 									Window* window, BRegion& dirty);
 									// the window lock must be held when calling
