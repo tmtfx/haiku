@@ -20,7 +20,6 @@
 #include <PortLink.h>
 #include <RosterPrivate.h>
 #include <Autolock.h>
-#include <StringList.h>
 
 #include "AccelerantHWInterface.h"
 #include "Screen.h"
@@ -152,17 +151,13 @@ AppServer::MessageReceived(BMessage* message)
 		{
 			bool enable;
 			if (message->FindBool("enable", &enable) == B_OK) {
-				int32 screenIndex = 0;
-				message->FindInt32("screen", &screenIndex);
-
 				BAutolock locker(gScreenManager);
-				if (gScreenManager && screenIndex >= 0
-					&& screenIndex < gScreenManager->CountScreens()) {
-					Screen* s = gScreenManager->ScreenAt(screenIndex);
-
+				if (gScreenManager && gScreenManager->CountScreens() > 0) {
+					Screen* s = gScreenManager->ScreenAt(0);
+			
 					if (s != NULL && s->HWInterface() != NULL) {
 						AccelerantHWInterface* interface = dynamic_cast<AccelerantHWInterface*>(s->HWInterface());
-
+				
 						if (interface != NULL) {
 							interface->SetUserHardwareCursor(enable);
 							interface->SetCursorVisible(interface->IsCursorVisible());
@@ -181,13 +176,9 @@ AppServer::MessageReceived(BMessage* message)
 			if (message->FindBool("enable", &enable) == B_OK
 				&& message->FindInt32("speed_percent", &speedPercent) == B_OK
 				&& message->FindInt32("idle_delay_ms", &idleDelayMs) == B_OK) {
-				int32 screenIndex = 0;
-				message->FindInt32("screen", &screenIndex);
-
 				BAutolock locker(gScreenManager);
-				if (gScreenManager && screenIndex >= 0
-					&& screenIndex < gScreenManager->CountScreens()) {
-					Screen* s = gScreenManager->ScreenAt(screenIndex);
+				if (gScreenManager && gScreenManager->CountScreens() > 0) {
+					Screen* s = gScreenManager->ScreenAt(0);
 
 					if (s != NULL && s->HWInterface() != NULL) {
 						AccelerantHWInterface* interface
@@ -211,13 +202,9 @@ AppServer::MessageReceived(BMessage* message)
 		{
 			bool enable;
 			if (message->FindBool("enable", &enable) == B_OK) {
-				int32 screenIndex = 0;
-				message->FindInt32("screen", &screenIndex);
-
 				BAutolock locker(gScreenManager);
-				if (gScreenManager && screenIndex >= 0
-					&& screenIndex < gScreenManager->CountScreens()) {
-					Screen* s = gScreenManager->ScreenAt(screenIndex);
+				if (gScreenManager && gScreenManager->CountScreens() > 0) {
+					Screen* s = gScreenManager->ScreenAt(0);
 
 					if (s != NULL && s->HWInterface() != NULL) {
 						AccelerantHWInterface* interface = dynamic_cast<AccelerantHWInterface*>(s->HWInterface());
@@ -243,18 +230,14 @@ AppServer::MessageReceived(BMessage* message)
 			}
 			break;
 		}
-
+		
 		case AS_SET_2D_DEBUG_ENABLED:
         {
             bool enable;
             if (message->FindBool("enable", &enable) == B_OK) {
-                int32 screenIndex = 0;
-                message->FindInt32("screen", &screenIndex);
-
                 BAutolock locker(gScreenManager);
-                if (gScreenManager && screenIndex >= 0
-                    && screenIndex < gScreenManager->CountScreens()) {
-                    Screen* s = gScreenManager->ScreenAt(screenIndex);
+                if (gScreenManager && gScreenManager->CountScreens() > 0) {
+                    Screen* s = gScreenManager->ScreenAt(0);
 
                     if (s != NULL && s->HWInterface() != NULL) {
                         AccelerantHWInterface* interface = dynamic_cast<AccelerantHWInterface*>(s->HWInterface());
@@ -270,13 +253,9 @@ AppServer::MessageReceived(BMessage* message)
 		case 'hsbm':
 		{
 			bool has = false;
-			int32 screenIndex = 0;
-			message->FindInt32("screen", &screenIndex);
-
 			BAutolock locker(gScreenManager);
-			if (gScreenManager && screenIndex >= 0
-				&& screenIndex < gScreenManager->CountScreens()) {
-				Screen* s = gScreenManager->ScreenAt(screenIndex);
+			if (gScreenManager && gScreenManager->CountScreens() > 0) {
+				Screen* s = gScreenManager->ScreenAt(0);
 				if (s && s->HWInterface())
 					has = s->HWInterface()->HasSetCursorBitmap();
 			}
@@ -290,13 +269,9 @@ AppServer::MessageReceived(BMessage* message)
 		case 'h2da':
 		{
 			bool has = false;
-			int32 screenIndex = 0;
-			message->FindInt32("screen", &screenIndex);
-
 			BAutolock locker(gScreenManager);
-			if (gScreenManager && screenIndex >= 0
-				&& screenIndex < gScreenManager->CountScreens()) {
-				Screen* s = gScreenManager->ScreenAt(screenIndex);
+			if (gScreenManager && gScreenManager->CountScreens() > 0) {
+				Screen* s = gScreenManager->ScreenAt(0);
 				if (s && s->HWInterface())
 					has = s->HWInterface()->Has2DAcceleration();
 			}
@@ -310,13 +285,9 @@ AppServer::MessageReceived(BMessage* message)
 		case 'gedc':
 		{
 			bool has = false;
-			int32 screenIndex = 0;
-			message->FindInt32("screen", &screenIndex);
-
 			BAutolock locker(gScreenManager);
-			if (gScreenManager && screenIndex >= 0
-				&& screenIndex < gScreenManager->CountScreens()) {
-				Screen* s = gScreenManager->ScreenAt(screenIndex);
+			if (gScreenManager && gScreenManager->CountScreens() > 0) {
+				Screen* s = gScreenManager->ScreenAt(0);
 				if (s && s->HWInterface())
 					has = s->HWInterface()->SupportsGetEDID();
 			}
@@ -330,13 +301,9 @@ AppServer::MessageReceived(BMessage* message)
 		case 'sedc':
 		{
 			bool has = false;
-			int32 screenIndex = 0;
-			message->FindInt32("screen", &screenIndex);
-
 			BAutolock locker(gScreenManager);
-			if (gScreenManager && screenIndex >= 0
-				&& screenIndex < gScreenManager->CountScreens()) {
-				Screen* s = gScreenManager->ScreenAt(screenIndex);
+			if (gScreenManager && gScreenManager->CountScreens() > 0) {
+				Screen* s = gScreenManager->ScreenAt(0);
 				if (s && s->HWInterface())
 					has = s->HWInterface()->SupportsSetEDID();
 			}
@@ -423,13 +390,9 @@ AppServer::MessageReceived(BMessage* message)
 		case 'hcai':
 		{
 			bool has = false;
-			int32 screenIndex = 0;
-			message->FindInt32("screen", &screenIndex);
-
 			BAutolock locker(gScreenManager);
-			if (gScreenManager && screenIndex >= 0
-				&& screenIndex < gScreenManager->CountScreens()) {
-				Screen* s = gScreenManager->ScreenAt(screenIndex);
+			if (gScreenManager && gScreenManager->CountScreens() > 0) {
+				Screen* s = gScreenManager->ScreenAt(0);
 				if (s && s->HWInterface())
 					has = s->HWInterface()->HasAnimatedCursorSupport();
 			}
@@ -437,200 +400,6 @@ AppServer::MessageReceived(BMessage* message)
 			BMessage reply;
 			reply.AddBool("has_cursor_animation", has);
 			message->SendReply(&reply);
-			break;
-		}
-
-		case 'cnts':
-		{
-			// Multi-GPU: how many screens (one per detected graphics
-			// card) the Screen preflet should show a tab for.
-			int32 count = 0;
-			{
-				BAutolock locker(gScreenManager);
-				if (gScreenManager != NULL)
-					count = gScreenManager->CountScreens();
-			}
-
-			BMessage reply;
-			reply.AddInt32("count", count);
-			message->SendReply(&reply);
-			break;
-		}
-
-		case 'devn':
-		{
-			// Multi-GPU: a human-recognizable name for one screen's
-			// card, for the Screen preflet's per-GPU tab label.
-			BString name;
-			int32 screenIndex = 0;
-			message->FindInt32("screen", &screenIndex);
-
-			BAutolock locker(gScreenManager);
-			if (gScreenManager && screenIndex >= 0
-				&& screenIndex < gScreenManager->CountScreens()) {
-				Screen* s = gScreenManager->ScreenAt(screenIndex);
-				accelerant_device_info info;
-				if (s != NULL && s->HWInterface() != NULL
-					&& s->HWInterface()->GetDeviceInfo(&info) == B_OK
-					&& info.name[0] != '\0') {
-					name = info.name;
-				}
-			}
-
-			BMessage reply;
-			reply.AddString("name", name);
-			message->SendReply(&reply);
-			break;
-		}
-
-		case 'gbdf':
-		{
-			// Multi-GPU: this screen's PCI bus/device/function as a
-			// "bbddff" hex string, same convention as
-			// AccelerantHWInterface::GetPciLocation() and
-			// Desktop.cpp's own screen_bdf(). Used by the Screen preflet
-			// to persist the user-configured GPU order -- empty if this
-			// screen's card doesn't expose a PCI location (e.g. vesa/
-			// framebuffer fallback).
-			BString bdf;
-			int32 screenIndex = 0;
-			message->FindInt32("screen", &screenIndex);
-
-			BAutolock locker(gScreenManager);
-			if (gScreenManager && screenIndex >= 0
-				&& screenIndex < gScreenManager->CountScreens()) {
-				Screen* s = gScreenManager->ScreenAt(screenIndex);
-				AccelerantHWInterface* accelerant = s != NULL
-					? dynamic_cast<AccelerantHWInterface*>(s->HWInterface())
-					: NULL;
-				uint8 bus, device, function;
-				if (accelerant != NULL
-					&& accelerant->GetPciLocation(&bus, &device, &function)
-						== B_OK) {
-					char buffer[7];
-					snprintf(buffer, sizeof(buffer), "%02x%02x%02x", bus,
-						device, function);
-					bdf = buffer;
-				}
-			}
-
-			BMessage reply;
-			reply.AddString("bdf", bdf);
-			message->SendReply(&reply);
-			break;
-		}
-
-		case 'hedi':
-		{
-			// Multi-GPU: whether this screen effectively has a usable
-			// EDID right now -- the driver actually reports one via
-			// GetEDID() (DDC, boot item, or .settings override) AND the
-			// user hasn't forced it off via the Screen preflet's "Unset
-			// EDID" button. Mirrors Desktop::_UpdateActiveGpuScreens()'s
-			// own check exactly, so the preflet can gate a GPU's
-			// controls (resolution, cursor, 2D, ...) the same way
-			// Desktop gates DPMS/row-eligibility.
-			bool hasEDID = false;
-			int32 screenIndex = 0;
-			message->FindInt32("screen", &screenIndex);
-
-			BAutolock locker(gScreenManager);
-			if (gScreenManager && screenIndex >= 0
-				&& screenIndex < gScreenManager->CountScreens()) {
-				Screen* s = gScreenManager->ScreenAt(screenIndex);
-				if (s != NULL && s->HWInterface() != NULL) {
-					edid1_info edid;
-					uint32 version = 0;
-					hasEDID = s->HWInterface()->GetEDID(&edid, sizeof(edid),
-						&version) == B_OK;
-				}
-
-				if (hasEDID) {
-					AccelerantHWInterface* accelerant = s != NULL
-						? dynamic_cast<AccelerantHWInterface*>(
-							s->HWInterface())
-						: NULL;
-					uint8 bus, device, function;
-					if (accelerant != NULL
-						&& accelerant->GetPciLocation(&bus, &device,
-							&function) == B_OK) {
-						char bdf[7];
-						snprintf(bdf, sizeof(bdf), "%02x%02x%02x", bus,
-							device, function);
-						if (Desktop::IsBdfEdidUnset(bdf))
-							hasEDID = false;
-					}
-				}
-			}
-
-			BMessage reply;
-			reply.AddBool("has_edid", hasEDID);
-			message->SendReply(&reply);
-			break;
-		}
-
-		case 'aord':
-		{
-			// Multi-GPU: the GPU order Desktop is actually applying right
-			// now (ActiveGpuScreens(), primary first) expressed as
-			// gScreenManager discovery indices (Screen::ID() -- the same
-			// index space every other message here uses as "screen").
-			// The Screen preflet uses this directly instead of
-			// re-deriving the configured-order/discovery-fallback logic
-			// client-side -- Desktop::_UpdateActiveGpuScreens() is the
-			// only place that should ever compute this.
-			BMessage reply;
-			BAutolock locker(fDesktopLock);
-			for (int32 i = 0; i < fDesktops.CountItems(); i++) {
-				Desktop* desktop = fDesktops.ItemAt(i);
-				if (desktop == NULL)
-					continue;
-				const ScreenList& active = desktop->ActiveGpuScreens();
-				for (int32 j = 0; j < active.CountItems(); j++) {
-					Screen* screen = active.ItemAt(j);
-					if (screen != NULL)
-						reply.AddInt32("index", screen->ID());
-				}
-				break;
-			}
-			message->SendReply(&reply);
-			break;
-		}
-
-		case 'sgor':
-		{
-			// Multi-GPU: the Screen preflet's GPU-order list, persisted
-			// server-side (Desktop::SetGpuOrder() -> the gpu_order
-			// settings file) instead of the preflet keeping its own,
-			// separate copy -- app_server is the single source of truth
-			// for which GPU is primary and what order the others follow.
-			BStringList order;
-			message->FindStrings("order", &order);
-
-			BAutolock locker(fDesktopLock);
-			for (int32 i = 0; i < fDesktops.CountItems(); i++) {
-				Desktop* desktop = fDesktops.ItemAt(i);
-				if (desktop != NULL)
-					desktop->SetGpuOrder(order);
-			}
-			break;
-		}
-
-		case 'seun':
-		{
-			// Multi-GPU: the Screen preflet's per-BDF "Unset EDID"
-			// override, persisted server-side the same way as 'sgor'.
-			BString bdf;
-			bool unset = false;
-			if (message->FindString("bdf", &bdf) == B_OK
-				&& message->FindBool("unset", &unset) == B_OK) {
-				BAutolock locker(fDesktopLock);
-				for (int32 i = 0; i < fDesktops.CountItems(); i++) {
-					Desktop* desktop = fDesktops.ItemAt(i);
-					if (desktop != NULL)
-						desktop->SetGpuEdidUnset(bdf, unset);
-				}
-			}
 			break;
 		}
 

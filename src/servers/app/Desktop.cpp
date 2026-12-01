@@ -4953,16 +4953,6 @@ Desktop::SetGpuEdidUnset(const BString& bdf, bool unset)
 }
 
 
-/*static*/ bool
-Desktop::IsBdfEdidUnset(const BString& bdf)
-{
-	BMessage stored;
-	if (!read_gpu_order_settings(stored))
-		return false;
-	return is_edid_unset(stored, bdf);
-}
-
-
 /*!	Changes the current workspace to the one specified by \a index.
 	You must hold the all window lock when calling this method.
 */
@@ -5133,24 +5123,7 @@ Desktop::_SetWorkspace(int32 index, bool moveFocusWindow)
 	// than actually hidden).
 	if (previousScreen != NULL && previousScreen != targetScreen
 		&& previousScreen->HWInterface() != NULL) {
-		::HWInterface* prevInterface = previousScreen->HWInterface();
-		// Multi-GPU: confirmed on real hardware that this correctly hides
-		// the cursor on a screen using only the software fallback, but
-		// NOT on one with a real hardware cursor sprite (the primary,
-		// SM750) -- AccelerantHWInterface::SetCursorVisible() does call
-		// the accelerant's own ShowCursor hook in that case, so either
-		// that call isn't actually being reached, or the hook itself
-		// doesn't take effect in this specific cross-screen context.
-		// Logged unconditionally (not compiled out) to tell those apart
-		// before touching any more register-level code.
-		syslog(LOG_INFO, "Multi-GPU: hiding cursor on previous screen,"
-			" HasSetCursorBitmap=%s, IsCursorVisible before=%s",
-			prevInterface->HasSetCursorBitmap() ? "yes" : "no",
-			prevInterface->IsCursorVisible() ? "yes" : "no");
-		prevInterface->SetCursorVisible(false);
-		syslog(LOG_INFO, "Multi-GPU: hiding cursor on previous screen done,"
-			" IsCursorVisible after=%s",
-			prevInterface->IsCursorVisible() ? "yes" : "no");
+		previousScreen->HWInterface()->SetCursorVisible(false);
 	}
 
 	// Change the display modes, if needed

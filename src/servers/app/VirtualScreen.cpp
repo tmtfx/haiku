@@ -19,8 +19,7 @@ VirtualScreen::VirtualScreen()
 	:
 	fScreenList(4),
 	fDrawingEngine(NULL),
-	fHWInterface(NULL),
-	fPrimaryScreen(NULL)
+	fHWInterface(NULL)
 {
 }
 
@@ -200,7 +199,6 @@ VirtualScreen::SetPrimaryInterface(Screen* screen)
 
 	fDrawingEngine = screen->GetDrawingEngine();
 	fHWInterface = screen->HWInterface();
-	fPrimaryScreen = screen;
 }
 
 
@@ -257,39 +255,10 @@ VirtualScreen::ScreenAt(int32 index) const
 Screen*
 VirtualScreen::ScreenByID(int32 id) const
 {
-	// Multi-GPU: id == B_MAIN_SCREEN_ID.id ("give me THE main screen",
-	// used by every ordinary BScreen(B_MAIN_SCREEN_ID) call from any app,
-	// not just multi-GPU-aware ones) is the same numeric value (0) a
-	// secondary GPU's own raw-discovery-order Screen::ID() can
-	// legitimately hold too -- e.g. when that secondary happens to be
-	// enumerated before the primary. The two meanings ("give me THE main
-	// screen" vs. "give me the specific screen whose own real ID happens
-	// to be 0") are indistinguishable at the wire level, so every caller
-	// that wants a *specific* screen by its real Screen::ID() (not the
-	// B_MAIN_SCREEN_ID sentinel) MUST pass id + 1 instead of the raw ID
-	// -- see ScreenMode::_Screen(), MonitorView::_Screen(), and
-	// GPUSettingsView.cpp's direct BScreen(screen_id) constructions. That
-	// offset is the only way 0 can stay unambiguous as the sentinel.
-	//
-	// fPrimaryScreen (set by Desktop via SetPrimaryInterface(), right
-	// after it determines the real primary from BDF/boot-primary
-	// detection) is the correct answer to "which screen is
-	// B_MAIN_SCREEN_ID" -- Screen::ID() itself is just discovery order
-	// and has no relation to that.
-	if (id == B_MAIN_SCREEN_ID.id) {
-		if (fPrimaryScreen != NULL)
-			return fPrimaryScreen;
-		// No primary determined yet (e.g. before Desktop::
-		// _UpdateActiveGpuScreens() has run once) -- fall through to the
-		// single-GPU-safe exact-ID match below, unchanged.
-	} else {
-		id -= 1;
-	}
-
 	for (int32 i = fScreenList.CountItems(); i-- > 0;) {
 		screen_item* item = fScreenList.ItemAt(i);
 
-		if (item->screen->ID() == id)
+		if (item->screen->ID() == id || id == B_MAIN_SCREEN_ID.id)
 			return item->screen;
 	}
 
