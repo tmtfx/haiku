@@ -336,7 +336,16 @@ GPUSettingsView::_PopulateResolutionMenu()
 	uint16 maxWidth = 0, maxHeight = 0;
 	screen_mode current;
 	int32 workspace = _DisplayedWorkspace();
-	fScreenMode.Get(current, workspace >= 0 ? workspace : ~0);
+	if (fScreenMode.Get(current, workspace >= 0 ? workspace : ~0) != B_OK) {
+		// This screen's own displayed workspace may not have a stored
+		// configuration of its own yet -- screen_mode has no default
+		// member initializers, so using it uninitialized here would
+		// leave garbage in fields like .space, breaking every width/
+		// height comparison below and poisoning any later Set() built
+		// from it. Fall back to the screen's current mode under the
+		// default (global current) workspace instead of guessing.
+		fScreenMode.Get(current);
+	}
 
 	BMenuItem* selected = NULL;
 	for (int32 i = 0; i < fullModeCount; i++) {
@@ -375,6 +384,15 @@ GPUSettingsView::_PopulateResolutionMenu()
 	// never looked right relative to its actual supported resolutions.
 	if (maxWidth > 0 && maxHeight > 0)
 		fMonitorView->SetMaxResolution(maxWidth, maxHeight);
+
+	// Likewise, fMonitorView's actual drawn width/height was only ever
+	// set once, at construction, from whatever BScreen::Frame() reported
+	// at that moment -- never refreshed afterward. Keeping it in sync
+	// with the real current mode here (same place "current" is already
+	// known) is what makes the monitor silhouette actually show up
+	// properly, instead of as a degenerate sliver.
+	if (current.width > 0 && current.height > 0)
+		fMonitorView->SetResolution(current.width, current.height);
 }
 
 
@@ -421,7 +439,14 @@ GPUSettingsView::MessageReceived(BMessage* message)
 				int32 effectiveWorkspace = workspace >= 0 ? workspace : ~0;
 
 				screen_mode mode;
-				fScreenMode.Get(mode, effectiveWorkspace);
+				if (fScreenMode.Get(mode, effectiveWorkspace) != B_OK) {
+					// Same fallback as _PopulateResolutionMenu(): don't
+					// build a Set() call out of an uninitialized
+					// screen_mode if this screen's own displayed
+					// workspace has no stored configuration of its own
+					// yet.
+					fScreenMode.Get(mode);
+				}
 				mode.width = width;
 				mode.height = height;
 				status_t status = fScreenMode.Set(mode, effectiveWorkspace);
@@ -430,6 +455,8 @@ GPUSettingsView::MessageReceived(BMessage* message)
 						strerror(status), B_TRANSLATE("OK"), NULL, NULL,
 						B_WIDTH_AS_USUAL, B_STOP_ALERT);
 					alert->Go();
+				} else {
+					fMonitorView->SetResolution(width, height);
 				}
 			}
 			break;
