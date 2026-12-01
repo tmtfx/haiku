@@ -18,6 +18,7 @@ class BButton;
 class BCheckBox;
 class BFilePanel;
 class BMenuField;
+class BMenuItem;
 class BPopUpMenu;
 class BSlider;
 class BStringView;
@@ -27,15 +28,14 @@ class ScreenSettings;
 
 // Per-GPU tab content for the Screen preflet's secondary cards (every
 // screen index other than the primary's, which is always 0 -- see
-// ScreenManager::_ReorderForPrimary()). The primary GPU's tab keeps
-// using ScreenWindow's own original, more elaborate controls (combine/
-// swap/laptop-panel/TV-standard, cursor animation speed/idle sliders,
-// Apply/Revert staging with undo) unchanged; this view is deliberately
-// a simpler "apply immediately" subset -- resolution, brightness,
-// hardware cursor, 2D acceleration/debug, EDID dump/load -- for the
-// GPUs that don't have that machinery. It is a reasonable first cut,
-// not a full parity re-implementation: it does not replicate combine/
-// swap/laptop-panel/TV-standard or the Apply/Revert/undo staging.
+// ScreenManager::_ReorderForPrimary()). Full parity with ScreenWindow's
+// own tab for resolution/color depth/refresh rate (staged via fSelected,
+// committed by Apply with the same AlertWindow confirm-or-revert
+// countdown) and animated cursor controls; deliberately still does not
+// replicate combine/swap/laptop-panel/TV-standard, which are rare,
+// legacy multi-head features not worth duplicating here yet. Hardware
+// cursor/2D acceleration/debug stay "apply immediately" checkboxes,
+// exactly like on the primary's own tab.
 class GPUSettingsView : public BView {
 public:
 							GPUSettingsView(const char* name, BWindow* window,
@@ -49,6 +49,14 @@ private:
 			void			_BuildResolutionMenu();
 			void			_RefreshResolutionMenu();
 			void			_PopulateResolutionMenu();
+			void			_BuildSupportedColorSpaces();
+			void			_CheckColorMenu();
+			void			_CheckRefreshMenu();
+			void			_UpdateRefreshControl();
+			void			_UpdateColorLabel();
+			void			_UpdateControls();
+			void			_CheckApplyEnabled();
+			void			_Apply();
 			void			_DumpEDID(const entry_ref* dirRef,
 								const char* name);
 			void			_LoadEDID(const entry_ref* ref);
@@ -75,6 +83,19 @@ private:
 			BString			fScreenKey;
 			ScreenSettings*	fSettings;
 			ScreenMode		fScreenMode;
+			ScreenMode		fUndoScreenMode;
+				// separate checkpoint instance for the Apply-time
+				// AlertWindow countdown, same split ScreenWindow uses --
+				// decoupled from fScreenMode's own mode-list/original-mode
+				// bookkeeping.
+
+			screen_mode		fActive, fSelected;
+				// screen mode for this screen's own displayed workspace;
+				// fSelected is what the resolution/color/refresh controls
+				// stage, fActive is what's actually applied right now.
+
+			uint32			fSupportedColorSpaces;
+			BMenuItem*		fUserSelectedColorSpace;
 
 			// Hardware capability (fixed at construction -- these never
 			// change at runtime): whether the accelerant exposes the
@@ -83,6 +104,7 @@ private:
 			// to decide each control's actual enabled state.
 			bool			fHasSetCursorBitmap;
 			bool			fHas2DAcceleration;
+			bool			fHasCursorAnimationCapability;
 
 			BBox*			fScreenBox;
 			BStringView*	fDeviceInfo;
@@ -90,11 +112,21 @@ private:
 
 			BPopUpMenu*		fResolutionMenu;
 			BMenuField*		fResolutionField;
+			BPopUpMenu*		fColorsMenu;
+			BMenuField*		fColorsField;
+			BPopUpMenu*		fRefreshMenu;
+			BMenuField*		fRefreshField;
+			BMenuItem*		fOtherRefresh;
 
 			BSlider*		fBrightnessSlider;
 			BCheckBox*		fHardwareCursorCheckbox;
+			BCheckBox*		fCursorAnimationCheckbox;
+			BSlider*		fCursorAnimationSpeedSlider;
+			BSlider*		fCursorAnimationIdleSlider;
 			BCheckBox*		f2DAccelerationCheckbox;
 			BCheckBox*		f2DDebugCheckbox;
+
+			BButton*		fApplyButton;
 
 			BButton*		fDumpEDIDButton;
 			BButton*		fLoadEDIDButton;

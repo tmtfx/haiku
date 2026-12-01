@@ -877,9 +877,24 @@ Desktop::SetScreenMode(int32 workspace, int32 id, const display_mode& mode,
 	if (screen == NULL)
 		return B_NAME_NOT_FOUND;
 
+	// Multi-GPU: whether this screen's own hardware should be touched
+	// live right now depends on whether \a workspace is the one THIS
+	// SCREEN is currently displaying (Screen::DisplayedWorkspace()) --
+	// not whether it's the globally-focused workspace (fCurrentWorkspace,
+	// a single, Desktop-wide concept unrelated to which screen a given
+	// workspace actually belongs to). A screen can be live and visible
+	// while a *different* screen's row has keyboard/mouse focus; using
+	// fCurrentWorkspace here meant setting a secondary GPU's resolution
+	// while sitting on another screen's own workspace only ever updated
+	// the stored configuration, with no visible effect until the user
+	// actually switched to that screen's own workspace. Single-GPU
+	// behavior is unchanged: the one screen's DisplayedWorkspace() is
+	// always kept equal to fCurrentWorkspace by _SetWorkspace()/Init().
+	bool isDisplayedWorkspace = workspace == screen->DisplayedWorkspace();
+
 	// Check if the mode has actually changed
 
-	if (workspace == fCurrentWorkspace) {
+	if (isDisplayedWorkspace) {
 		// retrieve from current screen
 		display_mode oldMode;
 		screen->GetMode(oldMode);
@@ -924,7 +939,7 @@ Desktop::SetScreenMode(int32 workspace, int32 id, const display_mode& mode,
 	}
 
 	_ScreenChanged(screen);
-	if (workspace == fCurrentWorkspace)
+	if (isDisplayedWorkspace)
 		_ResumeDirectFrameBufferAccess();
 
 	return B_OK;

@@ -32,12 +32,44 @@
 
 #include <edid.h>
 
+#include "AlertWindow.h"
 #include "Constants.h"
 #include "MonitorView.h"
+#include "RefreshWindow.h"
 #include "ScreenSettings.h"
 
 #undef B_TRANSLATION_CONTEXT
 #define B_TRANSLATION_CONTEXT "GPU Settings View"
+
+
+// Same tables as ScreenWindow.cpp -- kept file-local there too, so
+// duplicating rather than introducing a shared header for two small,
+// stable, read-only tables.
+static const struct {
+	color_space	space;
+	const char*	label;
+} kColorSpaces[] = {
+	{ B_CMAP8, B_TRANSLATE("8 bits/pixel, 256 colors") },
+	{ B_RGB15, B_TRANSLATE("15 bits/pixel, 32768 colors") },
+	{ B_RGB16, B_TRANSLATE("16 bits/pixel, 65536 colors") },
+	{ B_RGB24, B_TRANSLATE("24 bits/pixel, 16 million colors") },
+	{ B_RGB32, B_TRANSLATE("24 bits/pixel, 16 million colors") },
+	{ B_RGB30, B_TRANSLATE("30 bits/pixel, 1 billion colors") }
+};
+static const int32 kColorSpaceCount = B_COUNT_OF(kColorSpaces);
+
+static const int32 kRefreshRates[] = { 60, 70, 72, 75, 80, 85, 95, 100 };
+static const int32 kRefreshRateCount = B_COUNT_OF(kRefreshRates);
+
+
+static void
+refresh_rate_to_string(float refresh, BString& string)
+{
+	snprintf(string.LockBuffer(32), 32, "%.*g", refresh >= 100.0 ? 4 : 3,
+		refresh);
+	string.UnlockBuffer();
+	string << " " << B_TRANSLATE("Hz");
+}
 
 
 GPUSettingsView::GPUSettingsView(const char* name, BWindow* window,
@@ -48,8 +80,12 @@ GPUSettingsView::GPUSettingsView(const char* name, BWindow* window,
 	fScreenIndex(screenIndex),
 	fSettings(settings),
 	fScreenMode(window, screenIndex),
+	fUndoScreenMode(window, screenIndex),
+	fUserSelectedColorSpace(NULL),
 	fHasSetCursorBitmap(false),
 	fHas2DAcceleration(false),
+	fHasCursorAnimationCapability(false),
+	fOtherRefresh(NULL),
 	fDumpFilePanel(NULL),
 	fLoadFilePanel(NULL)
 {
@@ -125,7 +161,69 @@ GPUSettingsView::GPUSettingsView(const char* name, BWindow* window,
 	else
 		fBrightnessSlider->Hide();
 
+	_BuildSupportedColorSpaces();
+
+	int32 workspace = _DisplayedWorkspace();
+	if (fScreenMode.Get(fActive, workspace >= 0 ? workspace : ~0) != B_OK)
+		fScreenMode.Get(fActive);
+	fSelected = fActive;
+
 	_BuildResolutionMenu();
+
+	fColorsMenu = new BPopUpMenu("colors", true, false);
+	for (int32 i = 0; i < kColorSpaceCount; i++) {
+		if ((fSupportedColorSpaces & (1 << i)) == 0)
+			continue;
+
+		BMessage* message = new BMessage(POP_COLORS_MSG);
+		message->AddInt32("space", kColorSpaces[i].space);
+
+		BMenuItem* item = new BMenuItem(kColorSpaces[i].label, message);
+		if (kColorSpaces[i].space == fSelected.space)
+			fUserSelectedColorSpace = item;
+
+		fColorsMenu->AddItem(item);
+	}
+	fColorsField = new BMenuField("ColorsMenu", B_TRANSLATE("Colors:"),
+		fColorsMenu);
+	fColorsField->SetAlignment(B_ALIGN_RIGHT);
+
+	fRefreshMenu = new BPopUpMenu("refresh rate", true, true);
+	float refreshMin, refreshMax;
+	if (fScreenMode.GetRefreshLimits(fActive, refreshMin, refreshMax) != B_OK) {
+		refreshMin = kRefreshRates[0];
+		refreshMax = kRefreshRates[kRefreshRateCount - 1];
+	}
+	if (refreshMin == refreshMax) {
+		BString rname;
+		refresh_rate_to_string(refreshMin, rname);
+		BMessage* message = new BMessage(POP_REFRESH_MSG);
+		message->AddFloat("refresh", refreshMin);
+		BMenuItem* item = new BMenuItem(rname.String(), message);
+		fRefreshMenu->AddItem(item);
+		item->SetEnabled(false);
+	} else {
+		monitor_info monInfo;
+		if (fScreenMode.GetMonitorInfo(monInfo) == B_OK) {
+			refreshMin = max_c(monInfo.min_vertical_frequency, refreshMin);
+			refreshMax = min_c(monInfo.max_vertical_frequency, refreshMax);
+		}
+		for (int32 i = 0; i < kRefreshRateCount; i++) {
+			if (kRefreshRates[i] < refreshMin || kRefreshRates[i] > refreshMax)
+				continue;
+			BString rname;
+			rname << kRefreshRates[i] << " " << B_TRANSLATE("Hz");
+			BMessage* message = new BMessage(POP_REFRESH_MSG);
+			message->AddFloat("refresh", kRefreshRates[i]);
+			fRefreshMenu->AddItem(new BMenuItem(rname.String(), message));
+		}
+		fOtherRefresh = new BMenuItem(B_TRANSLATE("Other" B_UTF8_ELLIPSIS),
+			new BMessage(POP_OTHER_REFRESH_MSG));
+		fRefreshMenu->AddItem(fOtherRefresh);
+	}
+	fRefreshField = new BMenuField("RefreshMenu", B_TRANSLATE("Refresh rate:"),
+		fRefreshMenu);
+	fRefreshField->SetAlignment(B_ALIGN_RIGHT);
 
 	{
 		BMessage request('hsbm');
@@ -141,6 +239,14 @@ GPUSettingsView::GPUSettingsView(const char* name, BWindow* window,
 			&& msgr.SendMessage(&request2, &reply2, 200000) == B_OK) {
 			reply2.FindBool("has_2d_acceleration", &fHas2DAcceleration);
 		}
+
+		BMessage requestAni('hcai');
+		requestAni.AddInt32("screen", fScreenIndex);
+		BMessage replyAni;
+		if (msgr.IsValid()
+			&& msgr.SendMessage(&requestAni, &replyAni, 200000) == B_OK) {
+			replyAni.FindBool("has_cursor_animation", &fHasCursorAnimationCapability);
+		}
 	}
 
 	fHardwareCursorCheckbox = new BCheckBox("hardware_cursor",
@@ -149,6 +255,33 @@ GPUSettingsView::GPUSettingsView(const char* name, BWindow* window,
 	fHardwareCursorCheckbox->SetValue(fHasSetCursorBitmap
 			&& fSettings->HardwareCursorEnabled(fScreenKey)
 		? B_CONTROL_ON : B_CONTROL_OFF);
+
+	bool canEnableCursorAnimation = fHasSetCursorBitmap
+		&& fHasCursorAnimationCapability
+		&& fHardwareCursorCheckbox->Value() == B_CONTROL_ON;
+	fCursorAnimationCheckbox = new BCheckBox("cursor_animation",
+		B_TRANSLATE("Enable hardware cursor animation"),
+		new BMessage(TOGGLE_CURSOR_ANIMATION_MSG));
+	fCursorAnimationCheckbox->SetEnabled(canEnableCursorAnimation);
+	fCursorAnimationCheckbox->SetValue(canEnableCursorAnimation
+			&& fSettings->CursorAnimationEnabled(fScreenKey)
+		? B_CONTROL_ON : B_CONTROL_OFF);
+
+	fCursorAnimationSpeedSlider = new BSlider("cursor_ani_speed",
+		B_TRANSLATE("Cursor animation speed (%):"),
+		new BMessage(SLIDER_CURSOR_ANIMATION_SPEED_MSG), 25, 400, B_HORIZONTAL);
+	fCursorAnimationSpeedSlider->SetValue(
+		fSettings->CursorAnimationSpeedPercent(fScreenKey));
+	fCursorAnimationSpeedSlider->SetEnabled(canEnableCursorAnimation
+		&& fCursorAnimationCheckbox->Value() == B_CONTROL_ON);
+
+	fCursorAnimationIdleSlider = new BSlider("cursor_ani_idle",
+		B_TRANSLATE("Cursor animation idle delay (ms):"),
+		new BMessage(SLIDER_CURSOR_ANIMATION_IDLE_MSG), 0, 15000, B_HORIZONTAL);
+	fCursorAnimationIdleSlider->SetValue(
+		fSettings->CursorAnimationIdleDelayMs(fScreenKey));
+	fCursorAnimationIdleSlider->SetEnabled(canEnableCursorAnimation
+		&& fCursorAnimationCheckbox->Value() == B_CONTROL_ON);
 
 	f2DAccelerationCheckbox = new BCheckBox("2d_acceleration",
 		B_TRANSLATE("Enable 2D hardware acceleration"),
@@ -164,6 +297,10 @@ GPUSettingsView::GPUSettingsView(const char* name, BWindow* window,
 			&& f2DAccelerationCheckbox->Value() == B_CONTROL_ON
 			&& fSettings->Visual2DDebugEnabled(fScreenKey)
 		? B_CONTROL_ON : B_CONTROL_OFF);
+
+	fApplyButton = new BButton("ApplyButton", B_TRANSLATE("Apply"),
+		new BMessage(BUTTON_APPLY_MSG));
+	fApplyButton->SetEnabled(false);
 
 	fScreenBox = new BBox("screen box");
 	BGroupView* screenGroup = new BGroupView(B_VERTICAL, B_USE_SMALL_SPACING);
@@ -186,17 +323,32 @@ GPUSettingsView::GPUSettingsView(const char* name, BWindow* window,
 			.AddGlue()
 			.End()
 		.AddGroup(B_VERTICAL, B_USE_DEFAULT_SPACING, 1)
-			.Add(fResolutionField)
+			.AddGrid(B_USE_DEFAULT_SPACING, B_USE_SMALL_SPACING)
+				.Add(fResolutionField->CreateLabelLayoutItem(), 0, 0)
+				.Add(fResolutionField->CreateMenuBarLayoutItem(), 1, 0)
+				.Add(fColorsField->CreateLabelLayoutItem(), 0, 1)
+				.Add(fColorsField->CreateMenuBarLayoutItem(), 1, 1)
+				.Add(fRefreshField->CreateLabelLayoutItem(), 0, 2)
+				.Add(fRefreshField->CreateMenuBarLayoutItem(), 1, 2)
+				.End()
 			.Add(fHardwareCursorCheckbox)
+			.Add(fCursorAnimationCheckbox)
+			.Add(fCursorAnimationSpeedSlider)
+			.Add(fCursorAnimationIdleSlider)
 			.AddGroup(B_HORIZONTAL, B_USE_DEFAULT_SPACING)
 				.Add(f2DAccelerationCheckbox)
 				.Add(f2DDebugCheckbox)
 				.AddGlue()
 				.End()
 			.AddGlue()
+			.AddGroup(B_HORIZONTAL)
+				.AddGlue()
+				.Add(fApplyButton)
+				.End()
 			.End()
 		.SetInsets(B_USE_WINDOW_SPACING);
 
+	_UpdateControls();
 	_RefreshEdidGatedControls();
 }
 
@@ -220,6 +372,22 @@ GPUSettingsView::_DisplayedWorkspace() const
 	if (msgr.IsValid() && msgr.SendMessage(&request, &reply, 200000) == B_OK)
 		reply.FindInt32("workspace", &workspace);
 	return workspace;
+}
+
+
+void
+GPUSettingsView::_BuildSupportedColorSpaces()
+{
+	fSupportedColorSpaces = 0;
+
+	for (int32 i = 0; i < kColorSpaceCount; i++) {
+		for (int32 j = 0; j < fScreenMode.CountModes(); j++) {
+			if (fScreenMode.ModeAt(j).space == kColorSpaces[i].space) {
+				fSupportedColorSpaces |= 1 << i;
+				break;
+			}
+		}
+	}
 }
 
 
@@ -254,12 +422,23 @@ GPUSettingsView::_RefreshEdidGatedControls()
 	bool hasEDID = _QueryHasEDID();
 
 	fResolutionField->SetEnabled(hasEDID);
+	fColorsField->SetEnabled(hasEDID);
+	fRefreshField->SetEnabled(hasEDID);
 	fBrightnessSlider->SetEnabled(hasEDID);
 
 	fHardwareCursorCheckbox->SetEnabled(hasEDID && fHasSetCursorBitmap);
+	if (!hasEDID) {
+		fCursorAnimationCheckbox->SetEnabled(false);
+		fCursorAnimationSpeedSlider->SetEnabled(false);
+		fCursorAnimationIdleSlider->SetEnabled(false);
+	}
 	f2DAccelerationCheckbox->SetEnabled(hasEDID && fHas2DAcceleration);
-	f2DDebugCheckbox->SetEnabled(hasEDID && fHas2DAcceleration
-		&& f2DAccelerationCheckbox->Value() == B_CONTROL_ON);
+	if (!hasEDID) {
+		f2DDebugCheckbox->SetEnabled(false);
+	} else {
+		f2DDebugCheckbox->SetEnabled(fHas2DAcceleration
+			&& f2DAccelerationCheckbox->Value() == B_CONTROL_ON);
+	}
 
 	fUnsetEDIDButton->SetEnabled(hasEDID);
 
@@ -334,18 +513,6 @@ GPUSettingsView::_PopulateResolutionMenu()
 	int32 fullModeCount = fScreenMode.CountModes();
 	uint16 previousWidth = 0, previousHeight = 0;
 	uint16 maxWidth = 0, maxHeight = 0;
-	screen_mode current;
-	int32 workspace = _DisplayedWorkspace();
-	if (fScreenMode.Get(current, workspace >= 0 ? workspace : ~0) != B_OK) {
-		// This screen's own displayed workspace may not have a stored
-		// configuration of its own yet -- screen_mode has no default
-		// member initializers, so using it uninitialized here would
-		// leave garbage in fields like .space, breaking every width/
-		// height comparison below and poisoning any later Set() built
-		// from it. Fall back to the screen's current mode under the
-		// default (global current) workspace instead of guessing.
-		fScreenMode.Get(current);
-	}
 
 	BMenuItem* selected = NULL;
 	for (int32 i = 0; i < fullModeCount; i++) {
@@ -370,7 +537,7 @@ GPUSettingsView::_PopulateResolutionMenu()
 
 		BMenuItem* item = new BMenuItem(name.String(), message);
 		fResolutionMenu->AddItem(item);
-		if (mode.width == current.width && mode.height == current.height)
+		if (mode.width == fSelected.width && mode.height == fSelected.height)
 			selected = item;
 	}
 
@@ -388,11 +555,11 @@ GPUSettingsView::_PopulateResolutionMenu()
 	// Likewise, fMonitorView's actual drawn width/height was only ever
 	// set once, at construction, from whatever BScreen::Frame() reported
 	// at that moment -- never refreshed afterward. Keeping it in sync
-	// with the real current mode here (same place "current" is already
-	// known) is what makes the monitor silhouette actually show up
-	// properly, instead of as a degenerate sliver.
-	if (current.width > 0 && current.height > 0)
-		fMonitorView->SetResolution(current.width, current.height);
+	// with the real current mode here is what makes the monitor
+	// silhouette actually show up properly, instead of as a degenerate
+	// sliver.
+	if (fActive.width > 0 && fActive.height > 0)
+		fMonitorView->SetResolution(fActive.width, fActive.height);
 }
 
 
@@ -403,10 +570,198 @@ GPUSettingsView::_RefreshResolutionMenu()
 		delete fResolutionMenu->RemoveItem((int32)0);
 
 	fScreenMode.UpdateModeList();
+	_BuildSupportedColorSpaces();
 	_PopulateResolutionMenu();
 
 	for (int32 i = 0; i < fResolutionMenu->CountItems(); i++)
 		fResolutionMenu->ItemAt(i)->SetTarget(this);
+}
+
+
+/*!	Enable/disable color space options according to the selected
+	resolution -- mirrors ScreenWindow::_CheckColorMenu() exactly (same
+	kColorSpaces table, same "pick the next best enabled one if the
+	current selection becomes invalid" logic).
+*/
+void
+GPUSettingsView::_CheckColorMenu()
+{
+	bool supportsAnything = false;
+	int32 index = 0;
+
+	for (int32 i = 0; i < kColorSpaceCount; i++) {
+		if ((fSupportedColorSpaces & (1 << i)) == 0)
+			continue;
+
+		bool supported = false;
+		for (int32 j = 0; j < fScreenMode.CountModes(); j++) {
+			screen_mode mode = fScreenMode.ModeAt(j);
+			if (fSelected.width == mode.width && fSelected.height == mode.height
+				&& kColorSpaces[i].space == mode.space) {
+				supportsAnything = true;
+				supported = true;
+				break;
+			}
+		}
+
+		BMenuItem* item = fColorsMenu->ItemAt(index++);
+		if (item != NULL)
+			item->SetEnabled(supported);
+	}
+
+	fColorsField->SetEnabled(supportsAnything && _QueryHasEDID());
+
+	if (!supportsAnything)
+		return;
+
+	BMenuItem* item = fColorsMenu->FindMarked();
+	bool changed = false;
+
+	if (item != fUserSelectedColorSpace) {
+		if (fUserSelectedColorSpace != NULL
+			&& fUserSelectedColorSpace->IsEnabled()) {
+			fUserSelectedColorSpace->SetMarked(true);
+			item = fUserSelectedColorSpace;
+			changed = true;
+		}
+	}
+	if (item != NULL && !item->IsEnabled()) {
+		int32 itemIndex = fColorsMenu->IndexOf(item);
+		bool found = false;
+		for (int32 i = itemIndex + 1; i < fColorsMenu->CountItems(); i++) {
+			item = fColorsMenu->ItemAt(i);
+			if (item->IsEnabled()) {
+				found = true;
+				break;
+			}
+		}
+		if (!found) {
+			for (int32 i = itemIndex - 1; i >= 0; i--) {
+				item = fColorsMenu->ItemAt(i);
+				if (item->IsEnabled())
+					break;
+			}
+		}
+		item->SetMarked(true);
+		changed = true;
+	}
+
+	if (changed) {
+		BMessage* message = item->Message();
+		int32 space;
+		if (message->FindInt32("space", &space) == B_OK) {
+			fSelected.space = (color_space)space;
+			_UpdateColorLabel();
+		}
+	}
+}
+
+
+void
+GPUSettingsView::_CheckRefreshMenu()
+{
+	float min, max;
+	if (fScreenMode.GetRefreshLimits(fSelected, min, max) != B_OK || min == max)
+		return;
+
+	for (int32 i = fRefreshMenu->CountItems(); i-- > 0;) {
+		BMenuItem* item = fRefreshMenu->ItemAt(i);
+		BMessage* message = item->Message();
+		float refresh;
+		if (message != NULL && message->FindFloat("refresh", &refresh) == B_OK)
+			item->SetEnabled(refresh >= min && refresh <= max);
+	}
+}
+
+
+void
+GPUSettingsView::_UpdateRefreshControl()
+{
+	if (isnan(fSelected.refresh)) {
+		fRefreshMenu->SetEnabled(false);
+		if (fOtherRefresh != NULL) {
+			fOtherRefresh->SetLabel(B_TRANSLATE("Unknown"));
+			fOtherRefresh->SetMarked(true);
+		}
+		return;
+	}
+	fRefreshMenu->SetEnabled(true);
+
+	for (int32 i = 0; i < fRefreshMenu->CountItems(); i++) {
+		BMenuItem* item = fRefreshMenu->ItemAt(i);
+		if (item->Message()->FindFloat("refresh") == fSelected.refresh) {
+			item->SetMarked(true);
+			if (fOtherRefresh != NULL)
+				fOtherRefresh->SetLabel(B_TRANSLATE("Other" B_UTF8_ELLIPSIS));
+			return;
+		}
+	}
+
+	if (fOtherRefresh != NULL) {
+		fOtherRefresh->Message()->ReplaceFloat("refresh", fSelected.refresh);
+		fOtherRefresh->SetMarked(true);
+
+		BString string;
+		refresh_rate_to_string(fSelected.refresh, string);
+		fRefreshMenu->Superitem()->SetLabel(string.String());
+
+		string.Append(B_TRANSLATE("/other" B_UTF8_ELLIPSIS));
+		fOtherRefresh->SetLabel(string.String());
+	}
+}
+
+
+void
+GPUSettingsView::_UpdateColorLabel()
+{
+	BString string;
+	string << fSelected.BitsPerPixel() << " " << B_TRANSLATE("bits/pixel");
+	fColorsMenu->Superitem()->SetLabel(string.String());
+}
+
+
+void
+GPUSettingsView::_UpdateControls()
+{
+	_CheckColorMenu();
+	_CheckRefreshMenu();
+	_UpdateColorLabel();
+	_UpdateRefreshControl();
+	_CheckApplyEnabled();
+}
+
+
+void
+GPUSettingsView::_CheckApplyEnabled()
+{
+	fApplyButton->SetEnabled(fSelected != fActive);
+}
+
+
+void
+GPUSettingsView::_Apply()
+{
+	fUndoScreenMode.UpdateOriginalModes();
+
+	int32 workspace = _DisplayedWorkspace();
+	int32 effectiveWorkspace = workspace >= 0 ? workspace : ~0;
+
+	status_t status = fScreenMode.Set(fSelected, effectiveWorkspace);
+	if (status == B_OK) {
+		fActive = fSelected;
+		fMonitorView->SetResolution(fActive.width, fActive.height);
+		_CheckApplyEnabled();
+
+		// Same confirm-or-revert countdown as the primary's own tab --
+		// if nothing is clicked (and nothing crashed/hung), this reverts
+		// to the previous mode on its own after 12 seconds.
+		BAlert* window = new AlertWindow(BMessenger(this));
+		window->Go(NULL);
+	} else {
+		BAlert* alert = new BAlert(B_TRANSLATE("Error"), strerror(status),
+			B_TRANSLATE("OK"), NULL, NULL, B_WIDTH_AS_USUAL, B_STOP_ALERT);
+		alert->Go();
+	}
 }
 
 
@@ -418,11 +773,19 @@ GPUSettingsView::AttachedToWindow()
 	fUnsetEDIDButton->SetTarget(this);
 	fBrightnessSlider->SetTarget(this);
 	fHardwareCursorCheckbox->SetTarget(this);
+	fCursorAnimationCheckbox->SetTarget(this);
+	fCursorAnimationSpeedSlider->SetTarget(this);
+	fCursorAnimationIdleSlider->SetTarget(this);
 	f2DAccelerationCheckbox->SetTarget(this);
 	f2DDebugCheckbox->SetTarget(this);
+	fApplyButton->SetTarget(this);
 
 	for (int32 i = 0; i < fResolutionMenu->CountItems(); i++)
 		fResolutionMenu->ItemAt(i)->SetTarget(this);
+	for (int32 i = 0; i < fColorsMenu->CountItems(); i++)
+		fColorsMenu->ItemAt(i)->SetTarget(this);
+	for (int32 i = 0; i < fRefreshMenu->CountItems(); i++)
+		fRefreshMenu->ItemAt(i)->SetTarget(this);
 }
 
 
@@ -432,35 +795,92 @@ GPUSettingsView::MessageReceived(BMessage* message)
 	switch (message->what) {
 		case POP_RESOLUTION_MSG:
 		{
-			int32 width, height;
-			if (message->FindInt32("width", &width) == B_OK
-				&& message->FindInt32("height", &height) == B_OK) {
-				int32 workspace = _DisplayedWorkspace();
-				int32 effectiveWorkspace = workspace >= 0 ? workspace : ~0;
-
-				screen_mode mode;
-				if (fScreenMode.Get(mode, effectiveWorkspace) != B_OK) {
-					// Same fallback as _PopulateResolutionMenu(): don't
-					// build a Set() call out of an uninitialized
-					// screen_mode if this screen's own displayed
-					// workspace has no stored configuration of its own
-					// yet.
-					fScreenMode.Get(mode);
-				}
-				mode.width = width;
-				mode.height = height;
-				status_t status = fScreenMode.Set(mode, effectiveWorkspace);
-				if (status != B_OK) {
-					BAlert* alert = new BAlert(B_TRANSLATE("Error"),
-						strerror(status), B_TRANSLATE("OK"), NULL, NULL,
-						B_WIDTH_AS_USUAL, B_STOP_ALERT);
-					alert->Go();
-				} else {
-					fMonitorView->SetResolution(width, height);
-				}
-			}
+			message->FindInt32("width", &fSelected.width);
+			message->FindInt32("height", &fSelected.height);
+			_UpdateControls();
 			break;
 		}
+
+		case POP_COLORS_MSG:
+		{
+			int32 space;
+			if (message->FindInt32("space", &space) != B_OK)
+				break;
+
+			int32 index;
+			if (message->FindInt32("index", &index) == B_OK
+				&& fColorsMenu->ItemAt(index) != NULL)
+				fUserSelectedColorSpace = fColorsMenu->ItemAt(index);
+
+			fSelected.space = (color_space)space;
+			_UpdateColorLabel();
+			_CheckApplyEnabled();
+			break;
+		}
+
+		case POP_REFRESH_MSG:
+		{
+			message->FindFloat("refresh", &fSelected.refresh);
+			if (fOtherRefresh != NULL)
+				fOtherRefresh->SetLabel(B_TRANSLATE("Other" B_UTF8_ELLIPSIS));
+			_CheckApplyEnabled();
+			break;
+		}
+
+		case POP_OTHER_REFRESH_MSG:
+		{
+			_UpdateRefreshControl();
+
+			float min = 0, max = 999;
+			fScreenMode.GetRefreshLimits(fSelected, min, max);
+			if (min < gMinRefresh)
+				min = gMinRefresh;
+			if (max > gMaxRefresh)
+				max = gMaxRefresh;
+
+			monitor_info monInfo;
+			if (fScreenMode.GetMonitorInfo(monInfo) == B_OK) {
+				min = max_c(monInfo.min_vertical_frequency, min);
+				max = min_c(monInfo.max_vertical_frequency, max);
+			}
+
+			RefreshWindow* refreshWindow = new RefreshWindow(
+				fRefreshField->ConvertToScreen(B_ORIGIN), fSelected.refresh,
+				min, max);
+			refreshWindow->Show();
+			break;
+		}
+
+		case SET_CUSTOM_REFRESH_MSG:
+		{
+			message->FindFloat("refresh", &fSelected.refresh);
+			_UpdateRefreshControl();
+			_CheckApplyEnabled();
+			break;
+		}
+
+		case BUTTON_APPLY_MSG:
+			_Apply();
+			break;
+
+		case BUTTON_UNDO_MSG:
+			fUndoScreenMode.Revert();
+			{
+				int32 workspace = _DisplayedWorkspace();
+				if (fScreenMode.Get(fActive, workspace >= 0 ? workspace : ~0)
+						!= B_OK) {
+					fScreenMode.Get(fActive);
+				}
+			}
+			fSelected = fActive;
+			_RefreshResolutionMenu();
+			_UpdateControls();
+			break;
+
+		case MAKE_INITIAL_MSG:
+			// user pressed "Keep" in the confirmation dialog -- nothing
+			// else to do, the change already stands.
+			break;
 
 		case SLIDER_BRIGHTNESS_MSG:
 		{
@@ -476,6 +896,49 @@ GPUSettingsView::MessageReceived(BMessage* message)
 			bool enabled = fHardwareCursorCheckbox->Value() == B_CONTROL_ON;
 			fSettings->SetHardwareCursorEnabled(fScreenKey, fScreenIndex,
 				enabled);
+
+			bool canEnableCursorAnimation = enabled
+				&& fHasCursorAnimationCapability;
+			fCursorAnimationCheckbox->SetEnabled(canEnableCursorAnimation);
+			if (!canEnableCursorAnimation) {
+				fCursorAnimationCheckbox->SetValue(B_CONTROL_OFF);
+				fCursorAnimationSpeedSlider->SetEnabled(false);
+				fCursorAnimationIdleSlider->SetEnabled(false);
+				fSettings->SetCursorAnimationEnabled(fScreenKey, fScreenIndex,
+					false);
+			} else {
+				fCursorAnimationCheckbox->SetValue(
+					fSettings->CursorAnimationEnabled(fScreenKey)
+						? B_CONTROL_ON : B_CONTROL_OFF);
+				fCursorAnimationSpeedSlider->SetEnabled(
+					fCursorAnimationCheckbox->Value() == B_CONTROL_ON);
+				fCursorAnimationIdleSlider->SetEnabled(
+					fCursorAnimationCheckbox->Value() == B_CONTROL_ON);
+			}
+			break;
+		}
+
+		case TOGGLE_CURSOR_ANIMATION_MSG:
+		{
+			bool enabled = fCursorAnimationCheckbox->Value() == B_CONTROL_ON;
+			fSettings->SetCursorAnimationEnabled(fScreenKey, fScreenIndex,
+				enabled);
+			fCursorAnimationSpeedSlider->SetEnabled(enabled);
+			fCursorAnimationIdleSlider->SetEnabled(enabled);
+			break;
+		}
+
+		case SLIDER_CURSOR_ANIMATION_SPEED_MSG:
+		{
+			fSettings->SetCursorAnimationSpeedPercent(fScreenKey, fScreenIndex,
+				fCursorAnimationSpeedSlider->Value());
+			break;
+		}
+
+		case SLIDER_CURSOR_ANIMATION_IDLE_MSG:
+		{
+			fSettings->SetCursorAnimationIdleDelayMs(fScreenKey, fScreenIndex,
+				fCursorAnimationIdleSlider->Value());
 			break;
 		}
 
@@ -678,7 +1141,13 @@ GPUSettingsView::_LoadEDID(const entry_ref* ref)
 	// "Unset EDID" override no longer applies.
 	_SetEdidUnset(false);
 
+	int32 workspace = _DisplayedWorkspace();
+	if (fScreenMode.Get(fActive, workspace >= 0 ? workspace : ~0) != B_OK)
+		fScreenMode.Get(fActive);
+	fSelected = fActive;
+
 	_RefreshResolutionMenu();
+	_UpdateControls();
 	_RefreshEdidGatedControls();
 	_OfferToSaveStableEdid(edid);
 		// its own BAlert covers "EDID successfully loaded", no need for
