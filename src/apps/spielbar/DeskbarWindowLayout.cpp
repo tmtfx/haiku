@@ -87,7 +87,7 @@ DeskbarWindow::_BuildInterface()
 
 	// --- Faccette: una sola riga, sempre nello stesso posto, senza
 	// etichette di testo (i nomi stanno nei tooltip):
-	//   ( Apps | Preflets | Files | Folders )  ( recent | favorite )   N items
+	//   ( Apps | Preflets | Files | Folders | Demos )  ( recent | favorite )   N items
 	// Fuori dal loro mondo i segmenti si disabilitano, non spariscono.
 	fKindSeg = new SegmentedControl("kinds", kMsgToggleKind, "kind");
 	fKindSeg->AddSegment(kKindApp, B_TRANSLATE("Apps"),
@@ -102,6 +102,8 @@ DeskbarWindow::_BuildInterface()
 	fKindSeg->AddSegment(kKindFolder, B_TRANSLATE("Folders"),
 		ToolTipWith(B_TRANSLATE("Folders"), "Cmd+4").String(),
 		kEmbKindFolder);
+	fKindSeg->AddSegment(kKindDemo, B_TRANSLATE("Demos"),
+		ToolTipWith(B_TRANSLATE("Demos"), "Cmd+5").String(), kEmbKindDemo);
 	fKindSeg->SetTarget(this);
 
 	const char* recentLabel = B_TRANSLATE_COMMENT("Recent",

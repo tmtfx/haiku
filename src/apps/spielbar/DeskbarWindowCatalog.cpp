@@ -79,6 +79,11 @@ DeskbarWindow::_ScanCatalog()
 		path.Append("apps");
 		_ScanDirectory(path.Path(), false, 0);
 	}
+
+	if (find_directory(B_SYSTEM_DIRECTORY, &path) == B_OK) {
+		path.Append("demos");
+		_ScanDirectory(path.Path(), false, 0);
+	}
 }
 
 void

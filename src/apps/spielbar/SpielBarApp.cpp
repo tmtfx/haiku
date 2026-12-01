@@ -32,6 +32,8 @@ ParseStartArgs(int32 argc, char** argv, FacetState* out)
 			st.kindMask |= kKindFile;
 		} else if (arg.ICompare("--folders") == 0) {
 			st.kindMask |= kKindFolder;
+		} else if (arg.ICompare("--demos") == 0) {
+			st.kindMask |= kKindDemo;
 		} else if (arg.ICompare("--recents") == 0) {
 			st.tags |= kTagRecent;
 		} else if (arg.ICompare("--favorites") == 0) {
@@ -52,7 +54,7 @@ ParseStartArgs(int32 argc, char** argv, FacetState* out)
 
 	if (unknown) {
 		fprintf(stderr, "usage: SpielBar [--apps] [--preflets] [--files] [--folders]"
-			" [--recents] [--favorites] [--find | --go | --disks]\n");
+			" [--demos] [--recents] [--favorites] [--find | --go | --disks]\n");
 	}
 	if (any)
 		*out = st;

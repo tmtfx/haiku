@@ -26,10 +26,11 @@ enum Kind {
 	kKindPreflet = 1 << 1,
 	kKindFile = 1 << 2,
 	kKindFolder = 1 << 3,
-	kKindVolume = 1 << 4	// solo mondo Dischi
+	kKindVolume = 1 << 4,	// solo mondo Dischi
+	kKindDemo = 1 << 5	// /boot/system/demos
 };
 
-static const uint32 kKindFilterMask = 0x0F;
+static const uint32 kKindFilterMask = 0x2F;
 
 // Recent e Preferiti sono bit: si combinano in OR (come i tipi).
 enum Tag { kTagNone = 0, kTagRecent = 1, kTagFavorite = 2 };

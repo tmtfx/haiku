@@ -211,11 +211,11 @@ DeskbarWindow::_HandleCommandKey(char key, int32 modifiers)
 			_ToggleWorldKey(kWorldSearch);
 			return true;
 
-		case '1': case '2': case '3': case '4':
+		case '1': case '2': case '3': case '4': case '5':
 		{
 			// (verificare par. 9.15: collisioni con i workspace)
-			static const uint32 kinds[4]
-				= { kKindApp, kKindPreflet, kKindFile, kKindFolder };
+			static const uint32 kinds[5]
+				= { kKindApp, kKindPreflet, kKindFile, kKindFolder, kKindDemo };
 			BMessage msg(kMsgToggleKind);
 			msg.AddInt32("kind", (int32)kinds[key - '1']);
 			PostMessage(&msg);

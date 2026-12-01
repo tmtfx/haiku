@@ -41,6 +41,7 @@ enum {
 	kEmbKindPreflet,
 	kEmbKindFile,
 	kEmbKindFolder,
+	kEmbKindDemo,
 	kEmbCount
 };
 
@@ -79,14 +80,16 @@ private:
 		static const int32 ids[kEmbCount] = {
 			kIconEmblemFavorite, kIconEmblemFavoriteEmpty, kIconEmblemRecent,
 			kIconEmblemSystem, kIconEmblemPackage, kIconEmblemSymlink,
-			kIconKindApp, kIconKindPreflet, kIconKindFile, kIconKindFolder
+			kIconKindApp, kIconKindPreflet, kIconKindFile, kIconKindFolder,
+			kIconKindDemo
 		};
 		return ids[id];
 	}
 
 	static int _DefaultSize(int id)
 	{
-		static const int base[kEmbCount] = { 18, 18, 12, 14, 14, 16, 16, 16, 16, 16 };
+		static const int base[kEmbCount]
+			= { 18, 18, 12, 14, 14, 16, 16, 16, 16, 16, 16 };
 		return std::max(8, (int)roundf(base[id] * UI().scale));
 	}
 

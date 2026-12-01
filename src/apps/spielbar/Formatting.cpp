@@ -44,13 +44,14 @@ DescribeView(const ViewSpec& s)
 		out = B_TRANSLATE("All");
 	} else {
 		bool first = true;
-		struct { uint32 bit; BString name; } kinds[4] = {
+		struct { uint32 bit; BString name; } kinds[5] = {
 			{ kKindApp, B_TRANSLATE("Apps") },
 			{ kKindPreflet, B_TRANSLATE("Preflets") },
 			{ kKindFile, B_TRANSLATE("Files") },
-			{ kKindFolder, B_TRANSLATE("Folders") }
+			{ kKindFolder, B_TRANSLATE("Folders") },
+			{ kKindDemo, B_TRANSLATE("Demos") }
 		};
-		for (int i = 0; i < 4; i++) {
+		for (int i = 0; i < 5; i++) {
 			if (s.kindMask & kinds[i].bit) {
 				if (!first)
 					out << " + ";

@@ -61,7 +61,7 @@ CreateItemForRef(const entry_ref& origRef, bool prefletHint, bool detectSymlink,
 		if (raw.InitCheck() == B_OK && raw.IsSymLink())
 			flags |= kFlagSymlink;
 	}
-	if (kind == kKindApp || kind == kKindPreflet) {
+	if (kind == kKindApp || kind == kKindPreflet || kind == kKindDemo) {
 		switch (ReadPackageOrigin(targetRef)) {
 			case kSystem:
 				flags |= kFlagSystem;
@@ -97,7 +97,7 @@ Matches(const UnifiedListItem* item, const FacetState& state,
 			return false;
 	}
 	if (options.hideSystem && (flags & kFlagSystem)
-		&& (kind & (kKindApp | kKindPreflet)))
+		&& (kind & (kKindApp | kKindPreflet | kKindDemo)))
 		return false;
 	if (!state.text.IsEmpty()) {
 		if (item->Name().IFindFirst(state.text) < 0

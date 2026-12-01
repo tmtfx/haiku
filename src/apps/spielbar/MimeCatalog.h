@@ -20,7 +20,7 @@
 // ---- Percorsi noti, classificazione, origine pacchetto -------
 
 struct KnownPaths {
-	BString sysPrefs, userPrefs, system, sysNonPackaged, userNonPackaged;
+	BString sysPrefs, userPrefs, system, sysNonPackaged, userNonPackaged, demos;
 
 	KnownPaths()
 	{
@@ -29,6 +29,8 @@ struct KnownPaths {
 		_Get(B_SYSTEM_DIRECTORY, system);
 		_Get(B_SYSTEM_NONPACKAGED_DIRECTORY, sysNonPackaged);
 		_Get(B_USER_NONPACKAGED_DIRECTORY, userNonPackaged);
+		demos = system;
+		demos << "/demos";
 	}
 
 private:
@@ -48,6 +50,9 @@ PathStartsWith(const char* path, const BString& prefix);
 
 bool
 IsUnderPreferences(const entry_ref& ref);
+
+bool
+IsUnderDemos(const entry_ref& ref);
 
 // Una sola funzione di classificazione, usata da scansione, recenti,
 // preferiti e risultati di Cerca.

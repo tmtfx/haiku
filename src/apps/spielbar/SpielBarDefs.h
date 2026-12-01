@@ -112,7 +112,8 @@ enum {
 	kIconKindApp = 1100,
 	kIconKindPreflet = 1110,
 	kIconKindFile = 1120,
-	kIconKindFolder = 1130
+	kIconKindFolder = 1130,
+	kIconKindDemo = 1260
 };
 
 #endif	// SPIELBAR_SPIELBARDEFS_H

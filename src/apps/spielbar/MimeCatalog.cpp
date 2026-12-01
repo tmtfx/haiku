@@ -52,6 +52,15 @@ IsUnderPreferences(const entry_ref& ref)
 		|| PathStartsWith(path.Path(), Paths().userPrefs);
 }
 
+bool
+IsUnderDemos(const entry_ref& ref)
+{
+	BPath path(&ref);
+	if (path.InitCheck() != B_OK)
+		return false;
+	return PathStartsWith(path.Path(), Paths().demos);
+}
+
 uint32
 ClassifyEntry(const entry_ref& ref, bool prefletHint, BString* signatureOut)
 {
@@ -74,7 +83,11 @@ ClassifyEntry(const entry_ref& ref, bool prefletHint, BString* signatureOut)
 				*signatureOut = sig;
 			bool preflet = prefletHint || IsUnderPreferences(ref)
 				|| IsUnderPreferences(target);
-			return preflet ? kKindPreflet : kKindApp;
+			if (preflet)
+				return kKindPreflet;
+			if (IsUnderDemos(ref) || IsUnderDemos(target))
+				return kKindDemo;
+			return kKindApp;
 		}
 	}
 	return kKindFile;
