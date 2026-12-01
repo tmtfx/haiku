@@ -1919,6 +1919,24 @@ ScreenWindow::_LoadEDID(const entry_ref* ref)
 }
 
 
+/*!	See GPUSettingsView::_DisplayedWorkspace() -- same 'gdws' query,
+	factored per-window since ScreenWindow's own tab doesn't share a
+	class with GPUSettingsView's secondary-GPU tabs.
+*/
+int32
+ScreenWindow::_DisplayedWorkspace() const
+{
+	BMessenger msgr("application/x-vnd.haiku-app_server");
+	BMessage request('gdws');
+	request.AddInt32("screen", fScreenIndex);
+	BMessage reply;
+	int32 workspace = -1;
+	if (msgr.IsValid() && msgr.SendMessage(&request, &reply, 200000) == B_OK)
+		reply.FindInt32("workspace", &workspace);
+	return workspace;
+}
+
+
 /*!	See GPUSettingsView::_QueryHasEDID() -- same 'hedi' query, factored
 	per-window since ScreenWindow's own tab doesn't share a class with
 	GPUSettingsView's secondary-GPU tabs.
@@ -2278,14 +2296,31 @@ ScreenWindow::_Apply()
 	// make checkpoint, so we can undo these changes
 	fUndoScreenMode.UpdateOriginalModes();
 
-	status_t status = fScreenMode.Set(fSelected);
+	// Multi-GPU: when not applying to "All workspaces", target this
+	// screen's own currently-displayed workspace (Screen::
+	// DisplayedWorkspace(), via _DisplayedWorkspace()) instead of the
+	// caller's globally-focused current_workspace() -- the user may be
+	// adjusting this screen's settings while physically sitting on a
+	// different screen's own workspace, and the implicit
+	// current_workspace() default would silently store the change under
+	// the wrong workspace's per-screen configuration record, making it
+	// look like the change reverted the next time this screen's own
+	// workspace is switched to.
+	int32 targetWorkspace = ~0;
+	if (!fAllWorkspacesItem->IsMarked()) {
+		int32 displayed = _DisplayedWorkspace();
+		if (displayed >= 0)
+			targetWorkspace = displayed;
+	}
+
+	status_t status = fScreenMode.Set(fSelected, targetWorkspace);
 	if (status == B_OK) {
 		// use the mode that has eventually been set and
 		// thus we know to be working; it can differ from
 		// the mode selected by user due to hardware limitation
 		display_mode newMode;
 		BScreen screen(this);
-		screen.GetMode(&newMode);
+		screen.GetMode((uint32)targetWorkspace, &newMode);
 
 		if (fAllWorkspacesItem->IsMarked()) {
 			int32 originatingWorkspace = current_workspace();
@@ -2296,7 +2331,9 @@ ScreenWindow::_Apply()
 			}
 			fBootWorkspaceApplied = true;
 		} else {
-			if (current_workspace() == 0)
+			int32 appliedWorkspace = targetWorkspace == ~0
+				? current_workspace() : targetWorkspace;
+			if (appliedWorkspace == 0)
 				fBootWorkspaceApplied = true;
 		}
 

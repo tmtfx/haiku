@@ -201,6 +201,28 @@ GPUSettingsView::GPUSettingsView(const char* name, BWindow* window,
 }
 
 
+/*!	Which workspace this screen is actually showing right now -- see
+	AppServer.cpp's 'gdws' handler. Resolution get/set must target this,
+	not the caller's globally-focused current_workspace(): the user may
+	well be adjusting a secondary GPU's settings while physically
+	sitting on a different screen's own workspace, and ScreenMode's
+	default (current_workspace()) would silently read/write the wrong
+	workspace's per-screen configuration record.
+*/
+int32
+GPUSettingsView::_DisplayedWorkspace() const
+{
+	BMessenger msgr("application/x-vnd.haiku-app_server");
+	BMessage request('gdws');
+	request.AddInt32("screen", fScreenIndex);
+	BMessage reply;
+	int32 workspace = -1;
+	if (msgr.IsValid() && msgr.SendMessage(&request, &reply, 200000) == B_OK)
+		reply.FindInt32("workspace", &workspace);
+	return workspace;
+}
+
+
 /*!	Whether this screen effectively has a usable EDID right now (driver
 	reports one AND the user hasn't forced it off via "Unset EDID") --
 	see AppServer.cpp's 'hedi' handler.
@@ -311,8 +333,10 @@ GPUSettingsView::_PopulateResolutionMenu()
 {
 	int32 fullModeCount = fScreenMode.CountModes();
 	uint16 previousWidth = 0, previousHeight = 0;
+	uint16 maxWidth = 0, maxHeight = 0;
 	screen_mode current;
-	fScreenMode.Get(current);
+	int32 workspace = _DisplayedWorkspace();
+	fScreenMode.Get(current, workspace >= 0 ? workspace : ~0);
 
 	BMenuItem* selected = NULL;
 	for (int32 i = 0; i < fullModeCount; i++) {
@@ -321,6 +345,10 @@ GPUSettingsView::_PopulateResolutionMenu()
 			continue;
 		previousWidth = mode.width;
 		previousHeight = mode.height;
+		if (maxWidth < mode.width)
+			maxWidth = mode.width;
+		if (maxHeight < mode.height)
+			maxHeight = mode.height;
 
 		BMessage* message = new BMessage(POP_RESOLUTION_MSG);
 		message->AddInt32("width", mode.width);
@@ -339,6 +367,14 @@ GPUSettingsView::_PopulateResolutionMenu()
 
 	if (selected != NULL)
 		selected->SetMarked(true);
+
+	// Without this, fMonitorView keeps its construction-time default
+	// (1920x1200) as the bounds its monitor silhouette scales against --
+	// unlike ScreenWindow's own tab, which sets this from its own mode
+	// scan, this view never did, so the secondary's monitor preview
+	// never looked right relative to its actual supported resolutions.
+	if (maxWidth > 0 && maxHeight > 0)
+		fMonitorView->SetMaxResolution(maxWidth, maxHeight);
 }
 
 
@@ -381,11 +417,14 @@ GPUSettingsView::MessageReceived(BMessage* message)
 			int32 width, height;
 			if (message->FindInt32("width", &width) == B_OK
 				&& message->FindInt32("height", &height) == B_OK) {
+				int32 workspace = _DisplayedWorkspace();
+				int32 effectiveWorkspace = workspace >= 0 ? workspace : ~0;
+
 				screen_mode mode;
-				fScreenMode.Get(mode);
+				fScreenMode.Get(mode, effectiveWorkspace);
 				mode.width = width;
 				mode.height = height;
-				status_t status = fScreenMode.Set(mode);
+				status_t status = fScreenMode.Set(mode, effectiveWorkspace);
 				if (status != B_OK) {
 					BAlert* alert = new BAlert(B_TRANSLATE("Error"),
 						strerror(status), B_TRANSLATE("OK"), NULL, NULL,

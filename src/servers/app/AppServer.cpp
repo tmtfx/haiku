@@ -634,6 +634,38 @@ AppServer::MessageReceived(BMessage* message)
 			break;
 		}
 
+		case 'gdws':
+		{
+			// Multi-GPU: which workspace this screen is CURRENTLY
+			// showing live (Screen::DisplayedWorkspace()) -- used
+			// instead of the caller's globally-focused
+			// current_workspace() when applying a resolution change for
+			// a specific GPU, since the user may well be adjusting a
+			// secondary GPU's settings while physically sitting on a
+			// different screen's own workspace. Without this, a
+			// resolution change gets stored under the wrong workspace's
+			// per-screen configuration record and appears to silently
+			// revert the next time that screen's own workspace is
+			// switched to. -1 if not currently assigned a row (not in
+			// Desktop::ActiveGpuScreens()).
+			int32 screenIndex = 0;
+			message->FindInt32("screen", &screenIndex);
+
+			int32 workspace = -1;
+			BAutolock locker(gScreenManager);
+			if (gScreenManager && screenIndex >= 0
+				&& screenIndex < gScreenManager->CountScreens()) {
+				Screen* s = gScreenManager->ScreenAt(screenIndex);
+				if (s != NULL)
+					workspace = s->DisplayedWorkspace();
+			}
+
+			BMessage reply;
+			reply.AddInt32("workspace", workspace);
+			message->SendReply(&reply);
+			break;
+		}
+
 		default:
 			// We don't allow application scripting
 			STRACE(("AppServer received unexpected code %" B_PRId32 "\n",

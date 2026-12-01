@@ -57,6 +57,12 @@ private:
 			void			_OfferToSaveStableEdid(const edid1_info& edid);
 			void			_SetEdidUnset(bool unset);
 			void			_UpdateMonitor();
+			// Which workspace this screen is actually showing right now
+			// (Screen::DisplayedWorkspace(), via the 'gdws' message) --
+			// -1 if unavailable/not assigned a row, meaning "fall back to
+			// the caller's globally-focused workspace" (ScreenMode's own
+			// default).
+			int32			_DisplayedWorkspace() const;
 
 			BWindow*		fWindow;
 			int32			fScreenIndex;

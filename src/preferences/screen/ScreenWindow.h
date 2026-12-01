@@ -82,6 +82,11 @@ private:
 			bool			_QueryHasEDID(int32 screenIndex) const;
 			void			_RefreshEdidGatedControls();
 			bool			_AllActiveGpusHaveHardwareCursor() const;
+			// Which workspace this screen is actually showing right now
+			// (Screen::DisplayedWorkspace(), via the 'gdws' message) --
+			// -1 if unavailable, meaning "fall back to the caller's
+			// globally-focused workspace".
+			int32			_DisplayedWorkspace() const;
 
 			status_t		_WriteVesaModeFile(const screen_mode& mode) const;
 			bool			_IsVesa() const { return fIsVesa; }
