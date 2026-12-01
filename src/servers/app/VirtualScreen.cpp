@@ -255,10 +255,26 @@ VirtualScreen::ScreenAt(int32 index) const
 Screen*
 VirtualScreen::ScreenByID(int32 id) const
 {
+	// Multi-GPU: this used to also match any lookup where
+	// id == B_MAIN_SCREEN_ID.id regardless of the actual screen found --
+	// silently returning whichever screen this loop happened to be
+	// visiting (i.e. whatever's last in fScreenList) instead of the one
+	// whose own ID is actually 0. Plain, unconditional exact matching is
+	// now correct (and simpler) because ScreenManager::
+	// _ReorderForPrimary() guarantees the real primary GPU's Screen::ID()
+	// is always 0 -- B_MAIN_SCREEN_ID (wire value 0) and "the primary"
+	// are the same screen by construction, so there is nothing left to
+	// special-case here. Do NOT reintroduce a B_MAIN_SCREEN_ID shortcut
+	// in this function -- it cannot work: the system's own window->screen
+	// round trip (AS_GET_SCREEN_ID_FROM_WINDOW) returns this same raw,
+	// unshifted id for ANY window, so a shortcut here would make id==0
+	// ambiguous again for every ordinary BScreen(window) call, not just
+	// B_MAIN_SCREEN_ID ones -- see MULTIGPU_PLAN.md's "Screen::ID()
+	// stability" section.
 	for (int32 i = fScreenList.CountItems(); i-- > 0;) {
 		screen_item* item = fScreenList.ItemAt(i);
 
-		if (item->screen->ID() == id || id == B_MAIN_SCREEN_ID.id)
+		if (item->screen->ID() == id)
 			return item->screen;
 	}
 

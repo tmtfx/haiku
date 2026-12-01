@@ -31,6 +31,14 @@ public:
 			void				Shutdown();
 
 			int32				ID() const { return fID; }
+			// ScreenManager-internal only: reassigns this screen's ID
+			// once, at startup, before any Screen::ID() is ever observed
+			// outside ScreenManager -- see ScreenManager::
+			// _ReorderForPrimary(). Never call this after
+			// ScreenManager::Run() has started; nothing else in the
+			// system expects a Screen's ID to change during its
+			// lifetime.
+			void				SetID(int32 id) { fID = id; }
 			status_t			GetMonitorInfo(monitor_info& info) const;
 
 			status_t			SetMode(const display_mode& mode);

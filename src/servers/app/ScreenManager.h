@@ -63,6 +63,7 @@ class ScreenManager : public BLooper {
 
 		void			_ScanDrivers();
 		screen_item*	_AddHWInterface(HWInterface* interface);
+		void			_ReorderForPrimary();
 
 		BObjectList<screen_item, true>	fScreenList;
 };
