@@ -42,6 +42,8 @@ public:
 
 	virtual	void				ModifiersChanged(int32 modifiers);
 
+	virtual	void				ResetMouseTracking();
+
 protected:
 	virtual bool				AlterDeltaForSnap(Window* window, BPoint& delta,
 									bigtime_t now);

@@ -962,6 +962,19 @@ DefaultWindowBehaviour::MouseUp(BMessage* message, BPoint where)
 
 
 void
+DefaultWindowBehaviour::ResetMouseTracking()
+{
+	// Multi-GPU: same effect as a real MouseUp reaching MouseTrackingState
+	// (exits the current state, which -- for DragState/ResizeState/etc --
+	// also releases Desktop's mouse event window if it's still us), but
+	// unconditional: a real MouseUp would no-op here if the message still
+	// reports the tracked button held down, which is exactly the stale
+	// state this exists to clear.
+	_NextState(NULL);
+}
+
+
+void
 DefaultWindowBehaviour::MouseMoved(BMessage* message, BPoint where, bool isFake)
 {
 	if (fState.IsSet()) {

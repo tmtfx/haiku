@@ -256,6 +256,7 @@ public:
 
 			bool				IsDragging() const;
 			bool				IsResizing() const;
+			void				ResetMouseTracking();
 
 			void				SetSizeLimits(int32 minWidth, int32 maxWidth,
 									int32 minHeight, int32 maxHeight);

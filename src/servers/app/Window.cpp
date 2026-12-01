@@ -1452,6 +1452,14 @@ Window::IsResizing() const
 
 
 void
+Window::ResetMouseTracking()
+{
+	if (fWindowBehaviour.IsSet())
+		fWindowBehaviour->ResetMouseTracking();
+}
+
+
+void
 Window::SetSizeLimits(int32 minWidth, int32 maxWidth, int32 minHeight,
 	int32 maxHeight)
 {

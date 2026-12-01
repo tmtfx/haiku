@@ -1041,6 +1041,154 @@ if already on) every time the target screen changes.
 
 Not yet real-hardware retested.
 
+## Thirteenth finding (2026-11-28) — the fleeing-window bug from the Twelfth finding's fix, root-caused and fixed
+
+Clearing `Desktop::fMouseEventWindow`/`fViewUnderMouse` (Twelfth finding) stopped
+clicks/drag-feedback from reaching the abandoned window across a screen switch,
+but introduced a new, reproducible, genuinely funny-looking bug: after a blocked
+cross-screen drag, returning to the window's own screen and approaching it with
+the mouse made it visibly flee a few pixels every time the cursor got close,
+eventually off-screen and unrecoverable.
+
+Root cause, found by reading the actual state machine, not guessed:
+`DefaultWindowBehaviour` tracks an in-progress drag via a `DragState` object
+(`fState`) that remembers `fLastMousePosition` and computes `delta = where -
+fLastMousePosition` on every `MouseMoved()` to reposition the window. Clearing
+`Desktop`'s own bookkeeping never touched this -- the window still believed it
+was mid-drag. The next time it was legitimately hit by the mouse again (back on
+its own screen), the stale `fLastMousePosition` (frozen at wherever the drag was
+interrupted) produced a huge delta against the real, current cursor position,
+jumping the window away -- repeatedly, since each new approach recomputed the
+same kind of stale delta. Worse: the *normal* way to end this state,
+`MouseTrackingState::MouseUp()`, silently no-ops if the message still reports the
+tracked button held down -- so simply synthesizing a fake MouseUp wouldn't have
+reliably cleared it either.
+
+**Fixed and build-verified**: new `WindowBehaviour::ResetMouseTracking()` (pure
+virtual, one subclass: `DefaultWindowBehaviour`), implemented as `_NextState(NULL)`
+-- unconditionally exits the current tracking state (which already, as a side
+effect, releases `Desktop`'s mouse event window if it's still this one) without
+depending on button state. New `Window::ResetMouseTracking()` wrapper (same
+`fWindowBehaviour.IsSet()` guard pattern as the existing `IsDragging()`/
+`IsResizing()`). `Desktop::_SetWorkspace()`'s guard now calls
+`movedWindow->ResetMouseTracking()` before releasing `Desktop`'s own
+`MouseEventWindow()`/`ViewUnderMouse()` state.
+
+Not yet real-hardware retested.
+
+## Fourteenth finding (2026-11-28) — real-hardware retest of the Thirteenth finding's fix, plus a bug triage list
+
+**Confirmed fixed**: cross-GPU drag is now glitch-free (no fleeing window, no
+redraw corruption) when switching screens mid-drag and back. The
+`ResetMouseTracking()` fix holds.
+
+**New bug list surfaced by the same test round** -- deliberately not fixed yet,
+per the user's own request to triage before continuing. Ordered roughly by
+severity/blast-radius, with what's confirmed vs. suspected:
+
+1. **[Severity: high, primary-screen correctness] Non-Tracker windows snap to
+   (0,0) of their content view (not the decorator) when returning to the
+   primary's workspace after a cross-screen excursion.** Tracker's own windows
+   are NOT affected -- only "every other application." Not yet root-caused.
+   Leading suspect: `Desktop::_SetWorkspace()`'s "show windows entering the new
+   workspace" loop reads `window->Anchor(index).position` to decide whether/how
+   far to move a returning window -- and the *leaving*-workspace bookkeeping
+   that normally keeps `Anchor(index).position` up to date
+   (`window->Anchor(previousIndex).position = window->Frame().LeftTop();`) is
+   gated to same-screen switches only (by design, see the Ninth/Eleventh
+   findings) and never runs for a cross-screen departure. If some windows'
+   anchors were never otherwise kept current, a stale/zeroed anchor read back
+   on return would explain a jump to a fixed point -- but doesn't yet explain
+   why Tracker is immune. Needs actual tracing (anchor values logged before/
+   after the round trip), not another guess.
+2. **[Severity: medium, likely architectural, ties into the "Cerberus"/
+   SimplifiedDeskbar direction] SpielBar (the launcher app) exits immediately
+   after launching on a secondary screen's workspace.** User's own suspicion
+   (plausible, not confirmed): it may depend on Deskbar being present/reachable,
+   which it isn't there. Worth checking with ProcessController/`top` whether it
+   launches and dies, or never launches at all, before assuming the cause.
+3. **[Severity: medium, secondary-screen UX, several sub-issues from one test]
+   Launching an ordinary app on a secondary's workspace**:
+   - its background never invalidates/redraws on resize or on the app closing
+     -- expected, given the Seventh finding's boot-time seed is a flat color
+     fill with no real invalidation tracking tied to actual window content (not
+     a regression, a known limitation of that minimal fix).
+   - the mouse cursor still never appears on that screen -- the Twelfth
+     finding's `SetCursorVisible(true)` fix apparently did not resolve this (or
+     this was tested on a card where it was never going to help, e.g. ATI/S3,
+     not Kyro specifically -- needs clarifying which card this was on).
+   - clicks/selection only ever reach Desktop (Tracker's `B_ALL_WORKSPACES`
+     window) -- **confirmed** by the user directly, answering the open question
+     from the Thirteenth finding: not a bug, exactly the documented
+     B_ALL_WORKSPACES behavior, consistent with everything reasoned through so
+     far.
+4. **[Severity: high but not yet reproducible on demand] A sneaky corruption**:
+   after rendering something on the secondary's workspace, the *primary's* own
+   windows lost their decorators and background color, and Deskbar disappeared
+   entirely. User is not sure of the exact trigger sequence and has offered to
+   reproduce it deliberately. This is the one to get a precise repro for before
+   attempting any fix -- matches the shape of the already-known B_ALL_WORKSPACES
+   clipping-contamination bug class (Eleventh finding), but that one was
+   supposedly fixed; could be a related, not-yet-covered variant, or something
+   new entirely.
+
+**Not yet decided**: fix order. Proposed next step is to ask the user which of
+these to chase first -- (1) and (4) are the two with real primary-screen
+correctness impact and should probably come before anything else, with (4)
+needing a clean repro first since it's the least understood.
+
+## Fifteenth finding (2026-11-28) — cursor shape was only ever set on the primary; live compositor experiment confirms Phase 3 compositing design is sound
+
+Before continuing the bug-4 investigation, the user ran a live experiment:
+deliberately enabling the 2D compositor (never touched before -- ruling it out
+as the original bug 4 trigger). Result: Deskbar's content actually appeared on
+the secondary screen for the first time, confirming the compositor path really
+does let a `B_ALL_WORKSPACES` window's backing-store bitmap get composited onto
+every active screen correctly -- validating the Phase 3 `CompositeDirtyRegion()`
+design. But the result was "total chaos": Desktop's icons disappeared from the
+primary (showed up on the secondary instead), and clicking a Deskbar element
+showed the gray selection highlight on one screen while its menu popped up on
+the other -- almost certainly the same shared-per-window-state contamination
+class as the Eleventh finding, but in the compositing path, not yet investigated
+further since the user redirected priority (see below) before digging in.
+Compositor-related B_ALL_WORKSPACES rendering is parked as its own, separate,
+not-yet-started thread -- deliberately not chased this round.
+
+User's redirected priority, verbatim: compositor is a separate, optional
+feature (not guaranteed available on every card) -- focus on default,
+no-compositor behavior; the most important thing right now is making the mouse
+cursor actually appear on the focused screen and properly hide on the one
+losing focus; then move to bug 4 (decorator corruption).
+
+**Root cause found for "cursor never appears on a secondary screen that
+genuinely has signal" (first raised in the Twelfth finding; the
+`SetCursorVisible(true)` fix from that round was necessary but not
+sufficient)**: `Desktop::SetCursor()`/`SetManagementCursor()` -- the calls that
+set the cursor's actual *shape/bitmap*, as opposed to just its visibility --
+only ever called `HWInterface()->SetCursor(...)`, the single, primary-pinned
+legacy interface (see the Desktop.h blast-radius note). A secondary screen's own
+`AccelerantHWInterface` never received a cursor bitmap at all, so
+`SetCursorVisible(true)` on it had nothing to actually draw -- confirmed
+correct per `HWInterface::SetCursorVisible()`'s own guard (`if (fCursorVisible
+!= visible)`), which should otherwise have worked fine on a freshly-constructed
+interface.
+
+**Fixed and build-verified**: new `Desktop::_SetCursorOnAllScreens(ServerCursor*)`
+applies the shape to every screen in `ActiveGpuScreens()`, not just the primary;
+`SetCursor()`/`SetManagementCursor()` now call it instead of going through
+`HWInterface()` directly.
+
+**Also fixed (the explicit-hide half of the user's ask)**: `_SetWorkspace()`
+only ever turned the cursor *on* for the newly-focused screen -- the screen
+being left behind just stopped receiving `MoveCursorTo()` calls, leaving it
+frozen in place rather than actually hidden. Now explicitly calls
+`previousScreen->HWInterface()->SetCursorVisible(false)` whenever the switch
+actually crosses screens (`previousScreen != targetScreen`).
+
+Not yet real-hardware retested -- the user ran a live, uncommitted compositor
+experiment this round, so a reboot before the next test is warranted for a
+clean baseline.
+
 ## Design direction (2026-11-28) — "Cerberus" model, SimplifiedDeskbar per GPU row (not yet implemented)
 
 User's own framing, worth keeping verbatim because it clarifies intent better

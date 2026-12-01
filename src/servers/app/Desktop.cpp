@@ -787,7 +787,7 @@ Desktop::SetCursor(ServerCursor* newCursor)
 	fCursor.SetTo(newCursor, false);
 
 	if (!fManagementCursor.IsSet())
-		HWInterface()->SetCursor(newCursor);
+		_SetCursorOnAllScreens(newCursor);
 }
 
 
@@ -808,7 +808,29 @@ Desktop::SetManagementCursor(ServerCursor* newCursor)
 
 	fManagementCursor.SetTo(newCursor, false);
 
-	HWInterface()->SetCursor(newCursor != NULL ? newCursor : fCursor.Get());
+	_SetCursorOnAllScreens(newCursor != NULL ? newCursor : fCursor.Get());
+}
+
+
+/*!	Multi-GPU: Desktop::HWInterface() (used directly here until this fix) is
+	the single, stable, not-focus-resolved interface every unrelated caller
+	depends on (see its own comment) -- it only ever points at the primary.
+	The cursor *shape* (as opposed to just visibility, handled separately in
+	_SetWorkspace()) was therefore only ever being set on the primary's own
+	HWInterface; a secondary screen's interface never received a cursor
+	bitmap at all, so SetCursorVisible(true) there had nothing to actually
+	draw. Apply the shape to every active screen's interface instead, so
+	whichever one becomes the focus target later already has the right
+	cursor ready to show.
+*/
+void
+Desktop::_SetCursorOnAllScreens(ServerCursor* cursor)
+{
+	for (int32 i = 0; i < fActiveGpuScreens.CountItems(); i++) {
+		::HWInterface* interface = fActiveGpuScreens.ItemAt(i)->HWInterface();
+		if (interface != NULL)
+			interface->SetCursor(cursor);
+	}
 }
 
 
@@ -2359,8 +2381,24 @@ Desktop::SetCompositor2DEnabled(bool enable)
 
 	UnlockAllWindows();
 
-	BRegion dirty(fVirtualScreen.Frame());
-	MarkDirty(dirty);
+	// Multi-GPU: same bug class as Desktop::Redraw() (see that function's
+	// own comment) -- fVirtualScreen.Frame() is the combined, summed-width
+	// span of every discovered screen, not any one screen's own local
+	// geometry. Every window on every active screen just had its backing
+	// store allocated or freed above (the compositor's rendering model
+	// just changed for all of them at once), so every active screen needs
+	// its own correctly-sized dirty region against its own workspace, not
+	// one oversized region fed to whichever screen fCurrentWorkspace
+	// happens to resolve to.
+	for (int32 i = 0; i < fActiveGpuScreens.CountItems(); i++) {
+		Screen* screen = fActiveGpuScreens.ItemAt(i);
+		int32 workspace = screen->DisplayedWorkspace();
+		if (workspace < 0)
+			workspace = fCurrentWorkspace;
+
+		BRegion dirty(screen->Frame());
+		MarkDirty(dirty, workspace);
+	}
 }
 
 
@@ -4957,6 +4995,17 @@ Desktop::_SetWorkspace(int32 index, bool moveFocusWindow)
 		// the grab -- the window stays exactly where it was, but the
 		// drag/click gesture itself ends here, same as letting go of the
 		// mouse button would.
+		//
+		// ResetMouseTracking() is the important part: it also clears the
+		// window's OWN internal drag-delta tracking (DefaultWindowBehaviour's
+		// DragState), which SetMouseEventWindow(NULL) alone does not touch.
+		// Without it, the window still believed it was mid-drag the next
+		// time the mouse legitimately hit it again (e.g. after returning to
+		// its own screen) -- confirmed on real hardware: the stale
+		// fLastMousePosition made it compute a huge delta against the new,
+		// unrelated cursor position and jump away, repeatedly, every time
+		// the mouse approached it.
+		movedWindow->ResetMouseTracking();
 		SetMouseEventWindow(NULL);
 		SetViewUnderMouse(NULL, B_NULL_TOKEN);
 		movedWindow = NULL;
@@ -5021,7 +5070,8 @@ Desktop::_SetWorkspace(int32 index, bool moveFocusWindow)
 	// previousIndex and index actually share the same screen (including
 	// the ordinary single-GPU case, where they always do).
 	Screen* targetScreen = ScreenForWorkspace(index);
-	if (ScreenForWorkspace(previousIndex) == targetScreen) {
+	Screen* previousScreen = ScreenForWorkspace(previousIndex);
+	if (previousScreen == targetScreen) {
 		for (Window* window = CurrentWindows().FirstWindow();
 				window != NULL; window = window->NextWindow(previousIndex)) {
 			// store current position in Workspace anchor
@@ -5065,6 +5115,16 @@ Desktop::_SetWorkspace(int32 index, bool moveFocusWindow)
 	// already visible.
 	if (targetScreen->HWInterface() != NULL)
 		targetScreen->HWInterface()->SetCursorVisible(true);
+
+	// Multi-GPU: explicitly hide the cursor on the screen being left
+	// behind, instead of just letting it go stale (MoveCursorTo() simply
+	// stops being called there once EventDispatcher's interface changes
+	// above, which leaves the cursor frozen in place, still drawn, rather
+	// than actually hidden).
+	if (previousScreen != NULL && previousScreen != targetScreen
+		&& previousScreen->HWInterface() != NULL) {
+		previousScreen->HWInterface()->SetCursorVisible(false);
+	}
 
 	// Change the display modes, if needed
 	_SetCurrentWorkspaceConfiguration();

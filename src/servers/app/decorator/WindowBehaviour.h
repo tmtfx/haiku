@@ -36,6 +36,18 @@ public:
 			bool				IsDragging() const { return fIsDragging; }
 			bool				IsResizing() const { return fIsResizing; }
 
+	// Multi-GPU: forces any in-progress mouse tracking (drag, resize,
+	// tab-slide, ...) back to the idle state unconditionally, without a
+	// real MouseUp message -- needed when Desktop itself revokes the
+	// mouse grab (e.g. a cross-GPU workspace switch blocking a window
+	// from following), since the normal MouseUp path silently no-ops if
+	// the message still reports the button held (see
+	// MouseTrackingState::MouseUp() in DefaultWindowBehaviour.cpp), which
+	// left stale drag-delta tracking active and caused the window to
+	// jump by a stale offset the next time it was legitimately hit by the
+	// mouse.
+	virtual	void				ResetMouseTracking() = 0;
+
 protected:
 	/*! The window is going to be moved by delta. This hook should be used to
 	implement the magnetic screen border, i.e. alter the delta accordantly.

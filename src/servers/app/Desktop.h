@@ -370,6 +370,7 @@ private:
 									uint32 oldWorkspaces, uint32 newWorkspaces);
 			uint32				_ClampWorkspacesToWindowScreen(
 									Window* window, uint32 workspaces) const;
+			void				_SetCursorOnAllScreens(ServerCursor* cursor);
 			void				_BringWindowsToFront(WindowList& windows,
 									int32 list, bool wereVisible);
 			Window*				_LastFocusSubsetWindow(Window* window);
