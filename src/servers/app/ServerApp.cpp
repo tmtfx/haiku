@@ -741,10 +741,18 @@ ServerApp::_DispatchMessage(int32 code, BPrivate::LinkReceiver& link)
 			link.Read<uint32>(&flags);
 			link.Read<int32>(&bytesPerRow);
 			if (link.Read<int32>(&screenID) == B_OK) {
-				// TODO: choose the right HWInterface with regards to the
-				// screenID
+				// Multi-GPU: this used to always pass the primary's own
+				// HWInterface regardless of screenID (the original,
+				// pre-existing TODO here) -- only matters for overlay
+				// bitmaps (B_BITMAP_WILL_OVERLAY), which check/allocate
+				// their hardware overlay channel against whichever
+				// interface is passed in.
+				Screen* targetScreen
+					= fDesktop->VirtualScreen().ScreenByID(screenID);
+				::HWInterface* interface = targetScreen != NULL
+					? targetScreen->HWInterface() : fDesktop->HWInterface();
 				bitmap.SetTo(gBitmapManager->CreateBitmap(fMemoryAllocator,
-					*fDesktop->HWInterface(), frame, colorSpace, flags,
+					*interface, frame, colorSpace, flags,
 					bytesPerRow, screenID, &allocationFlags), true);
 			}
 
@@ -3200,8 +3208,15 @@ ServerApp::_DispatchMessage(int32 code, BPrivate::LinkReceiver& link)
 			link.Read<display_mode>(&target);
 			link.Read<display_mode>(&low);
 			link.Read<display_mode>(&high);
-			status_t status = fDesktop->HWInterface()->ProposeMode(&target,
-				&low, &high);
+
+			// Multi-GPU: this used to ignore the screen id entirely and
+			// always propose against the primary's own HWInterface --
+			// same bug class as AS_GET_MODE_LIST right below, just missed
+			// in that earlier sweep.
+			Screen* targetScreen = fDesktop->VirtualScreen().ScreenByID(id);
+			::HWInterface* interface = targetScreen != NULL
+				? targetScreen->HWInterface() : fDesktop->HWInterface();
+			status_t status = interface->ProposeMode(&target, &low, &high);
 
 			// ProposeMode() returns B_BAD_VALUE to hint that the candidate is
 			// not within the given limits (but is supported)
@@ -3497,8 +3512,17 @@ ServerApp::_DispatchMessage(int32 code, BPrivate::LinkReceiver& link)
 			int32 id;
 			link.Read<int32>(&id);
 
+			// Multi-GPU: AS_SCREEN_SET_BRIGHTNESS above already resolves
+			// the target screen via Desktop::SetBrightness(id, ...) --
+			// GET never got the matching fix, so it always reported the
+			// primary's own brightness regardless of which screen was
+			// asked about.
+			Screen* targetScreen = fDesktop->VirtualScreen().ScreenByID(id);
+			::HWInterface* interface = targetScreen != NULL
+				? targetScreen->HWInterface() : fDesktop->HWInterface();
+
 			float brightness;
-			status_t result = fDesktop->HWInterface()->GetBrightness(&brightness);
+			status_t result = interface->GetBrightness(&brightness);
 			fLink.StartMessage(result);
 			if (result == B_OK)
 				fLink.Attach<float>(brightness);
@@ -3524,10 +3548,17 @@ ServerApp::_DispatchMessage(int32 code, BPrivate::LinkReceiver& link)
 
 			BReference<ServerBitmap> bitmap(GetBitmap(token), true);
 			if (bitmap != NULL) {
-				if (fDesktop->GetDrawingEngine()->LockExclusiveAccess()) {
-					success = fDesktop->GetDrawingEngine()->ReadBitmap(bitmap,
-						drawCursor, bounds) == B_OK;
-					fDesktop->GetDrawingEngine()->UnlockExclusiveAccess();
+				// Multi-GPU: this ignored its own screen id and always
+				// captured from the primary's own DrawingEngine -- a
+				// screenshot requested for a secondary screen would
+				// silently come back showing the primary instead.
+				Screen* targetScreen = fDesktop->VirtualScreen().ScreenByID(id);
+				DrawingEngine* engine = targetScreen != NULL
+					? targetScreen->GetDrawingEngine() : fDesktop->GetDrawingEngine();
+				if (engine != NULL && engine->LockExclusiveAccess()) {
+					success = engine->ReadBitmap(bitmap, drawCursor, bounds)
+						== B_OK;
+					engine->UnlockExclusiveAccess();
 				}
 			}
 
@@ -3545,8 +3576,15 @@ ServerApp::_DispatchMessage(int32 code, BPrivate::LinkReceiver& link)
 			int32 id;
 			fLink.Read<int32>(&id);
 
+			// Multi-GPU: ignored its own screen id, always reporting the
+			// primary's own accelerant regardless of which screen was
+			// asked about.
+			Screen* targetScreen = fDesktop->VirtualScreen().ScreenByID(id);
+			::HWInterface* interface = targetScreen != NULL
+				? targetScreen->HWInterface() : fDesktop->HWInterface();
+
 			BString path;
-			status_t status = fDesktop->HWInterface()->GetAccelerantPath(path);
+			status_t status = interface->GetAccelerantPath(path);
 			fLink.StartMessage(status);
 			if (status == B_OK)
 				fLink.AttachString(path.String());
@@ -3560,8 +3598,12 @@ ServerApp::_DispatchMessage(int32 code, BPrivate::LinkReceiver& link)
 			int32 id;
 			fLink.Read<int32>(&id);
 
+			Screen* targetScreen = fDesktop->VirtualScreen().ScreenByID(id);
+			::HWInterface* interface = targetScreen != NULL
+				? targetScreen->HWInterface() : fDesktop->HWInterface();
+
 			BString path;
-			status_t status = fDesktop->HWInterface()->GetDriverPath(path);
+			status_t status = interface->GetDriverPath(path);
 			fLink.StartMessage(status);
 			if (status == B_OK)
 				fLink.AttachString(path.String());

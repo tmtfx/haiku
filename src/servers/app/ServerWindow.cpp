@@ -4606,9 +4606,16 @@ ServerWindow::HandleDirectConnection(int32 bufferState, int32 driverState)
 	STRACE(("HandleDirectConnection(bufferState = %" B_PRId32 ", driverState = "
 		"%" B_PRId32 ")\n", bufferState, driverState));
 
+	// Multi-GPU: use this window's own screen's front buffer, not the
+	// Desktop-wide one pinned to the primary -- a B_DIRECT_WINDOW on a
+	// secondary screen would otherwise get direct access to the
+	// PRIMARY's framebuffer instead of its own.
+	const Screen* windowScreen = fWindow->Screen();
+	::HWInterface* interface = windowScreen != NULL
+		? windowScreen->HWInterface() : fDesktop->HWInterface();
 	status_t status = fDirectWindowInfo->SetState(
 		(direct_buffer_state)bufferState, (direct_driver_state)driverState,
-		fDesktop->HWInterface()->FrontBuffer(), fWindow->Frame(),
+		interface->FrontBuffer(), fWindow->Frame(),
 		fWindow->VisibleContentRegion());
 
 	if (status != B_OK) {
@@ -4772,7 +4779,12 @@ ServerWindow::_EnableDirectWindowMode()
 		return B_ERROR;
 	}
 
-	if (fDesktop->HWInterface()->FrontBuffer() == NULL) {
+	// Multi-GPU: check this window's own screen, not the Desktop-wide
+	// front buffer pinned to the primary.
+	const Screen* windowScreen = fWindow->Screen();
+	::HWInterface* interface = windowScreen != NULL
+		? windowScreen->HWInterface() : fDesktop->HWInterface();
+	if (interface->FrontBuffer() == NULL) {
 		// direct window mode not supported
 		return B_UNSUPPORTED;
 	}
