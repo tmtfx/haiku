@@ -1,0 +1,33 @@
+/*
+ * Multi-GPU: surrogate Desktop window for a secondary GPU's own workspace
+ * row -- see MULTIGPU_PLAN.md's "Phase 2 -- surrogate Desktop app".
+ */
+#ifndef SURROGATE_DESKTOP_WINDOW_H
+#define SURROGATE_DESKTOP_WINDOW_H
+
+
+#include <String.h>
+#include <Window.h>
+
+
+class BShelf;
+class BView;
+
+
+class SurrogateDesktopWindow : public BWindow {
+public:
+								SurrogateDesktopWindow(int32 screenIndex);
+	virtual						~SurrogateDesktopWindow();
+
+private:
+	static		BRect				_ScreenFrame(int32 screenIndex);
+			BString				_QueryBdf(int32 screenIndex) const;
+			void				_InitShelf();
+
+			int32				fScreenIndex;
+			BView*				fBackgroundView;
+			BShelf*				fShelf;
+};
+
+
+#endif	// SURROGATE_DESKTOP_WINDOW_H

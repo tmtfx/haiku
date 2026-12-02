@@ -17,6 +17,16 @@ target desktop {
 		on initial_volumes_mounted
 	}
 
+	# Multi-GPU: fans out one surrogate Desktop per active secondary GPU
+	# (skipping the primary, which already has the real Tracker desktop
+	# above) and exits -- see MULTIGPU_PLAN.md's "Phase 2 -- surrogate
+	# Desktop app". A job, not a service: it's a one-shot launcher, not
+	# a long-running process to supervise.
+	job x-vnd.Haiku-GPUDesktop {
+		launch /system/apps/GPUDesktop
+		on initial_volumes_mounted
+	}
+
 	job x-vnd.Haiku-LaunchBox {
 		launch /system/apps/LaunchBox
 		if setting ~/config/settings/LaunchBox/main_settings autostart

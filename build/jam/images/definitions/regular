@@ -36,6 +36,7 @@ SYSTEM_APPS += [ FFilterByBuildFeatures
 	AutoRaise
 	CodyCam
 	GLInfo@mesa
+	GPUDesktop
 	HaikuDepot
 	Icon-O-Matic@expat
 	IntegrityChecker
