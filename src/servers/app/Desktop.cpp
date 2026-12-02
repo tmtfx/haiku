@@ -1889,7 +1889,10 @@ Desktop::AddWindow(Window *window)
 			window->SetWorkspaces(workspace_to_workspaces(CurrentWorkspace()));
 	} else {
 		// subset windows are visible on all workspaces their subset is on
-		window->SetWorkspaces(window->SubsetWorkspaces());
+		// (Multi-GPU: clamped to this window's own screen -- see
+		// _ClampWorkspacesToWindowScreen()'s comment)
+		window->SetWorkspaces(
+			_ClampWorkspacesToWindowScreen(window, window->SubsetWorkspaces()));
 	}
 
 	_ChangeWindowWorkspaces(window, 0, window->Workspaces());
@@ -1931,7 +1934,7 @@ Desktop::AddWindowToSubset(Window* subset, Window* window)
 		return false;
 
 	_ChangeWindowWorkspaces(subset, subset->Workspaces(),
-		subset->SubsetWorkspaces());
+		_ClampWorkspacesToWindowScreen(subset, subset->SubsetWorkspaces()));
 	return true;
 }
 
@@ -1941,7 +1944,7 @@ Desktop::RemoveWindowFromSubset(Window* subset, Window* window)
 {
 	subset->RemoveFromSubset(window);
 	_ChangeWindowWorkspaces(subset, subset->Workspaces(),
-		subset->SubsetWorkspaces());
+		_ClampWorkspacesToWindowScreen(subset, subset->SubsetWorkspaces()));
 }
 
 
@@ -2026,7 +2029,7 @@ Desktop::SetWindowFeel(Window* window, window_feel newFeel)
 
 	if (!window->IsNormal()) {
 		_ChangeWindowWorkspaces(window, window->Workspaces(),
-			window->SubsetWorkspaces());
+			_ClampWorkspacesToWindowScreen(window, window->SubsetWorkspaces()));
 	}
 
 	// make sure the window has the correct position in the window lists
@@ -4046,6 +4049,21 @@ Desktop::_ChangeWindowWorkspaces(Window* window, uint32 oldWorkspaces,
 }
 
 
+uint32
+Desktop::WorkspacesForScreen(const Screen* screen) const
+{
+	if (screen == NULL)
+		return 0;
+
+	uint32 allowed = 0;
+	for (int32 i = 0; i < kMaxWorkspaces; i++) {
+		if (ScreenForWorkspace(i) == screen)
+			allowed |= (1UL << i);
+	}
+	return allowed;
+}
+
+
 /*!	Multi-GPU: a window's DrawingEngine is bound to the screen it was
 	created on for its whole lifetime and is deliberately never rebound
 	(rebinding deadlocked real hardware in the predecessor project) -- so
@@ -4058,29 +4076,31 @@ Desktop::_ChangeWindowWorkspaces(Window* window, uint32 oldWorkspaces,
 	the primary's own idea of "what's currently displayed" never changed
 	to match. Strips just the offending bits; a window not yet bound to
 	any screen (Screen() == NULL, e.g. before its first clipping pass) is
-	left untouched, and B_ALL_WORKSPACES is deliberately exempt (that is
-	the one documented exception to "a window lives on exactly one
-	screen" -- rejecting its bits here would make it stop being "all",
-	not fix anything).
+	left untouched.
+
+	B_ALL_WORKSPACES is deliberately NOT exempt here (it used to be,
+	before "all workspaces" was redefined to mean "all of this window's
+	own screen's workspaces" instead of literally every workspace in the
+	system -- see MULTIGPU_PLAN.md): intersecting 0xffffffff with
+	WorkspacesForScreen(windowScreen) correctly yields exactly that
+	screen's own bits, which is now the right answer for
+	B_ALL_WORKSPACES too, not a special case.
 */
 uint32
 Desktop::_ClampWorkspacesToWindowScreen(Window* window, uint32 workspaces) const
 {
-	if (workspaces == B_ALL_WORKSPACES)
-		return workspaces;
-
 	const Screen* windowScreen = window->Screen();
+	if (windowScreen == NULL) {
+		// Not yet through its first clipping pass (eg. still being added
+		// to the Desktop, or a subset/floating-all window that never gets
+		// one of its own) -- fall back to the same screen MakeWindow()
+		// already used for this window's DrawingEngine binding.
+		windowScreen = ScreenForWorkspace(fCurrentWorkspace);
+	}
 	if (windowScreen == NULL)
 		return workspaces;
 
-	uint32 allowed = 0;
-	for (int32 i = 0; i < kMaxWorkspaces; i++) {
-		if ((workspaces & (1UL << i)) == 0)
-			continue;
-		if (ScreenForWorkspace(i) == windowScreen)
-			allowed |= (1UL << i);
-	}
-	return allowed;
+	return workspaces & WorkspacesForScreen(windowScreen);
 }
 
 

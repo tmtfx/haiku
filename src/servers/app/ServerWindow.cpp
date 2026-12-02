@@ -4565,8 +4565,27 @@ ServerWindow::MakeWindow(BRect frame, const char* name,
 	// screen). Never rebound after this: see Window::AllocateBackingStore()/
 	// FreeBackingStore() for the one safe, unrelated exception (a
 	// temporary offscreen bitmap swap for the 2D compositor).
-	::HWInterface* targetInterface = fDesktop->ScreenForWorkspace(
-		fDesktop->CurrentWorkspace())->HWInterface();
+	Screen* targetScreen = fDesktop->ScreenForWorkspace(
+		fDesktop->CurrentWorkspace());
+	::HWInterface* targetInterface = targetScreen->HWInterface();
+
+	// Multi-GPU: B_ALL_WORKSPACES must mean "every workspace belonging to
+	// THIS window's own screen", not literally every workspace in the
+	// system -- a window's DrawingEngine is bound to one screen for its
+	// whole life, so membership in a different screen's workspace is
+	// meaningless (the window can never actually render there) and is
+	// exactly the root of the cross-GPU decorator/background corruption
+	// this fork hit repeatedly on real hardware. Substituting the
+	// concrete, screen-scoped bitmask here -- before the Window (and
+	// hence its per-workspace list membership) is created -- means it is
+	// never even briefly a member of a foreign screen's workspace list.
+	// Desktop::_ClampWorkspacesToWindowScreen() enforces the same rule
+	// for any later SetWorkspaces() call. With a single active screen
+	// this is a no-op: WorkspacesForScreen() returns every workspace,
+	// same as B_ALL_WORKSPACES itself.
+	if (workspace == B_ALL_WORKSPACES)
+		workspace = fDesktop->WorkspacesForScreen(targetScreen);
+
 	::Window* window = new(std::nothrow) ::Window(frame, name, look, feel, flags,
 		workspace, this, targetInterface->CreateDrawingEngine());
 	if (window != NULL && fDesktop->Compositor2DEnabled())

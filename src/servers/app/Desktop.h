@@ -179,6 +179,19 @@ public:
 			// identical to today's behavior.
 			Screen*				ScreenForWorkspace(int32 workspace) const;
 
+				// Multi-GPU: the inverse of ScreenForWorkspace() -- every
+				// workspace index belonging to \a screen, as a bitmask
+				// (same encoding as Window::Workspaces()/B_ALL_WORKSPACES).
+				// NULL returns 0. Used both to clamp an ordinary window's
+				// requested workspaces to its own screen
+				// (_ClampWorkspacesToWindowScreen()) and to substitute a
+				// concrete, screen-scoped bitmask whenever a new window is
+				// created with B_ALL_WORKSPACES (ServerWindow::MakeWindow())
+				// -- see MULTIGPU_PLAN.md's "B_ALL_WORKSPACES scoped per
+				// screen" section for why this must happen at creation time,
+				// not just when a client later calls SetWorkspaces().
+			uint32				WorkspacesForScreen(const Screen* screen) const;
+
 			// Call after anything that can change which screens belong
 			// in ActiveGpuScreens() or their order: a screen's EDID
 			// changing at runtime (the Screen preflet's Load/Unset EDID
