@@ -1677,9 +1677,21 @@ Desktop::MoveWindowBy(Window* window, float x, float y, int32 workspace)
 
 		// NOTE: Having all windows locked should prevent any
 		// problems with locking the drawing engine here.
-		if (GetDrawingEngine()->LockParallelAccess()) {
-			GetDrawingEngine()->CopyRegion(&copyRegion, (int32)x, (int32)y);
-			GetDrawingEngine()->UnlockParallelAccess();
+		//
+		// Multi-GPU: use the WINDOW's own DrawingEngine, not
+		// Desktop::GetDrawingEngine() (the single Desktop-wide cache,
+		// pinned to the primary GPU) -- this blit-move optimization only
+		// happens to look correct today because every tested drag so far
+		// was on the primary itself. A window being dragged on a
+		// secondary's own currently-focused workspace would otherwise
+		// have its move blitted through the PRIMARY's engine instead of
+		// its own, corrupting whichever screen actually holds that
+		// pointer's framebuffer while leaving the window's real screen
+		// never actually redrawn at its new position.
+		DrawingEngine* windowEngine = window->GetDrawingEngine();
+		if (windowEngine != NULL && windowEngine->LockParallelAccess()) {
+			windowEngine->CopyRegion(&copyRegion, (int32)x, (int32)y);
+			windowEngine->UnlockParallelAccess();
 		}
 
 		// in the dirty region, exclude the parts that we
