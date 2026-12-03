@@ -1,0 +1,23 @@
+
+resource app_signature "application/x-vnd.Haiku-SurrogateDeskbar";
+
+resource app_name_catalog_entry "x-vnd.Haiku-SurrogateDeskbar:System name:Surrogate Deskbar";
+
+resource app_version
+{
+	major      = 0,
+	middle     = 1,
+	minor      = 0,
+	variety    = B_APPV_DEVELOPMENT,
+	internal   = 0,
+	short_info = "Surrogate Deskbar",
+	long_info  = "Multi-GPU surrogate Deskbar (c) 2026, Haiku, Inc."
+};
+
+// Multi-GPU: launched once per active secondary GPU, each under its own
+// runtime-constructed signature (see SurrogateDeskbarApp.cpp) -- the
+// registrar must never refuse a second launch of this same on-disk
+// signature as "already running". B_BACKGROUND_APP keeps it (like the
+// real Deskbar itself) out of the real Deskbar's own running-
+// applications list.
+resource app_flags B_MULTIPLE_LAUNCH | B_BACKGROUND_APP;

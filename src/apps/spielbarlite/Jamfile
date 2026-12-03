@@ -1,0 +1,9 @@
+SubDir HAIKU_TOP src apps spielbarlite ;
+
+UsePrivateHeaders app ;
+
+Application SpielBarLite :
+	SpielBarLiteApp.cpp
+	: be localestub [ TargetLibsupc++ ]
+	: SpielBarLite.rdef
+	;

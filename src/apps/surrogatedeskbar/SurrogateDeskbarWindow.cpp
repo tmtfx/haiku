@@ -1,0 +1,338 @@
+/*
+ * Multi-GPU: surrogate Deskbar window for a secondary GPU's own workspace
+ * row -- see MULTIGPU_PLAN.md's "Phase 3 -- surrogate Deskbar" discussion.
+ *
+ * Deliberately NOT a replicant tray: the user asked for a clock only, no
+ * icon hosting -- so no BShelf here at all, unlike GPUDesktop's own
+ * background window.
+ */
+
+#include "SurrogateDeskbarWindow.h"
+
+#include <new>
+
+#include <Button.h>
+#include <DateTime.h>
+#include <ListView.h>
+#include <Message.h>
+#include <MessageRunner.h>
+#include <Messenger.h>
+#include <Rect.h>
+#include <Roster.h>
+#include <Screen.h>
+#include <ScrollView.h>
+#include <StringItem.h>
+#include <StringView.h>
+#include <String.h>
+#include <View.h>
+
+#include <WindowInfo.h>
+
+#include <stdio.h>
+#include <stdlib.h>
+
+
+static const uint32 kMsgLaunchSpielBarLite = 'lsbl';
+static const uint32 kMsgRefreshWindowList = 'rfwl';
+static const uint32 kMsgUpdateClock = 'updc';
+static const uint32 kMsgActivateWindow = 'actw';
+
+static const bigtime_t kRefreshInterval = 1500000;	// 1.5s
+static const bigtime_t kClockInterval = 30000000;	// 30s
+
+
+namespace {
+
+// One entry in the window list -- just remembers which real window
+// (by its app_server token) this row represents, so a double-click can
+// activate the right one.
+class WindowListItem : public BStringItem {
+public:
+	WindowListItem(const char* title, int32 token)
+		:
+		BStringItem(title),
+		fToken(token)
+	{
+	}
+
+	int32 Token() const { return fToken; }
+
+private:
+	int32 fToken;
+};
+
+}	// namespace
+
+
+BRect
+SurrogateDeskbarWindow::_InitialFrame(int32 screenIndex)
+{
+	screen_id id;
+	id.id = screenIndex;
+	BScreen screen(id);
+	BRect screenFrame = screen.Frame();
+	if (!screenFrame.IsValid())
+		screenFrame = BRect(0, 0, 1023, 767);
+
+	// Multi-GPU: flush against the top-right corner of this screen, same
+	// corner and same zero-gap docking the real Deskbar defaults to -- not
+	// an attempt to replicate its drag-to-dock/resize behavior, just its
+	// default resting position.
+	const float width = 200;
+	const float height = 320;
+	BRect frame(0, 0, width - 1, height - 1);
+	frame.OffsetTo(screenFrame.right - width + 1, screenFrame.top);
+	return frame;
+}
+
+
+uint32
+SurrogateDeskbarWindow::_TargetWorkspaces(int32 screenIndex)
+{
+	// Multi-GPU: same fix as GPUDesktop's own SurrogateDesktopWindow --
+	// ServerWindow::MakeWindow() binds a new window to whichever screen
+	// owns Desktop's CURRENTLY FOCUSED workspace unless this window asks
+	// for one or more SPECIFIC workspaces instead of
+	// B_ALL_WORKSPACES/B_CURRENT_WORKSPACE. This app is launched at boot
+	// by its own coordinator, when focus is always the primary's own,
+	// regardless of which GPU --gpu= asked for.
+	BMessenger appServer("application/x-vnd.haiku-app_server");
+	if (!appServer.IsValid())
+		return B_CURRENT_WORKSPACE;
+
+	BMessage request('wkfs');
+	request.AddInt32("screen", screenIndex);
+
+	BMessage reply;
+	uint32 workspaces = 0;
+	if (appServer.SendMessage(&request, &reply) == B_OK)
+		reply.FindUInt32("workspaces", &workspaces);
+
+	return workspaces != 0 ? workspaces : (uint32)B_CURRENT_WORKSPACE;
+}
+
+
+SurrogateDeskbarWindow::SurrogateDeskbarWindow(int32 screenIndex)
+	:
+	BWindow(_InitialFrame(screenIndex), "Deskbar", B_BORDERED_WINDOW_LOOK,
+		B_FLOATING_ALL_WINDOW_FEEL,
+		B_WILL_ACCEPT_FIRST_CLICK | B_NOT_ZOOMABLE | B_NOT_CLOSABLE
+			| B_NOT_MINIMIZABLE | B_NOT_MOVABLE | B_NOT_RESIZABLE
+			| B_AVOID_FRONT | B_ASYNCHRONOUS_CONTROLS,
+		_TargetWorkspaces(screenIndex)),
+	fScreenIndex(screenIndex),
+	fClockView(NULL),
+	fLauncherButton(NULL),
+	fWindowList(NULL),
+	fClockRunner(NULL),
+	fRefreshRunner(NULL)
+{
+	BView* topView = new BView(Bounds(), "top", B_FOLLOW_ALL,
+		B_WILL_DRAW | B_FRAME_EVENTS);
+	topView->SetViewColor(ui_color(B_PANEL_BACKGROUND_COLOR));
+	AddChild(topView);
+
+	BRect bounds = topView->Bounds();
+
+	fClockView = new BStringView(BRect(5, 5, bounds.right - 5, 22), "clock",
+		"--:--", B_FOLLOW_LEFT_RIGHT | B_FOLLOW_TOP);
+	fClockView->SetAlignment(B_ALIGN_CENTER);
+	topView->AddChild(fClockView);
+
+	fLauncherButton = new BButton(BRect(5, 28, bounds.right - 5, 52),
+		"launcher", "Applications" B_UTF8_ELLIPSIS,
+		new BMessage(kMsgLaunchSpielBarLite));
+	fLauncherButton->SetResizingMode(B_FOLLOW_LEFT_RIGHT | B_FOLLOW_TOP);
+	topView->AddChild(fLauncherButton);
+
+	fWindowList = new BListView(BRect(5, 60, bounds.right - 5 - B_V_SCROLL_BAR_WIDTH,
+		bounds.bottom - 5), "windows", B_SINGLE_SELECTION_LIST,
+		B_FOLLOW_ALL);
+	fWindowList->SetInvocationMessage(new BMessage(kMsgActivateWindow));
+
+	BScrollView* scrollView = new BScrollView("windows_scroll", fWindowList,
+		B_FOLLOW_ALL, 0, false, true);
+	topView->AddChild(scrollView);
+
+	fLauncherButton->SetTarget(this);
+	fWindowList->SetTarget(this);
+
+	_UpdateClock();
+	_RefreshWindowList();
+
+	fClockRunner = new(std::nothrow) BMessageRunner(BMessenger(this),
+		new BMessage(kMsgUpdateClock), kClockInterval);
+	fRefreshRunner = new(std::nothrow) BMessageRunner(BMessenger(this),
+		new BMessage(kMsgRefreshWindowList), kRefreshInterval);
+}
+
+
+SurrogateDeskbarWindow::~SurrogateDeskbarWindow()
+{
+	delete fClockRunner;
+	delete fRefreshRunner;
+}
+
+
+void
+SurrogateDeskbarWindow::MessageReceived(BMessage* message)
+{
+	switch (message->what) {
+		case kMsgUpdateClock:
+			_UpdateClock();
+			break;
+
+		case kMsgRefreshWindowList:
+			_RefreshWindowList();
+			break;
+
+		case kMsgActivateWindow:
+			_ActivateSelectedWindow();
+			break;
+
+		case kMsgLaunchSpielBarLite:
+			_LaunchSpielBarLite();
+			break;
+
+		default:
+			BWindow::MessageReceived(message);
+			break;
+	}
+}
+
+
+uint32
+SurrogateDeskbarWindow::_WorkspaceMask() const
+{
+	BMessenger appServer("application/x-vnd.haiku-app_server");
+	if (!appServer.IsValid())
+		return 0;
+
+	BMessage request('wkfs');
+	request.AddInt32("screen", fScreenIndex);
+	BMessage reply;
+	uint32 workspaces = 0;
+	if (appServer.SendMessage(&request, &reply) == B_OK)
+		reply.FindUInt32("workspaces", &workspaces);
+
+	return workspaces;
+}
+
+
+void
+SurrogateDeskbarWindow::_UpdateClock()
+{
+	if (fClockView == NULL)
+		return;
+
+	BDateTime now;
+	now.SetTime_t(time(NULL));
+
+	char text[16];
+	snprintf(text, sizeof(text), "%02d:%02d", now.Time().Hour(),
+		now.Time().Minute());
+	fClockView->SetText(text);
+}
+
+
+void
+SurrogateDeskbarWindow::_RefreshWindowList()
+{
+	if (fWindowList == NULL)
+		return;
+
+	// Keep track of which window (if any) was selected, so a refresh
+	// mid-browse doesn't visibly reset the user's selection.
+	int32 selectedToken = -1;
+	WindowListItem* selectedItem
+		= static_cast<WindowListItem*>(fWindowList->ItemAt(
+			fWindowList->CurrentSelection()));
+	if (selectedItem != NULL)
+		selectedToken = selectedItem->Token();
+
+	fWindowList->MakeEmpty();
+
+	// Multi-GPU: every window belonging to THIS screen's own workspaces
+	// -- not just the one currently displayed -- same private protocol
+	// Deskbar's own Switcher.cpp uses (get_token_list()/get_window_info()),
+	// filtered client-side by each window's own workspaces bitmask
+	// against this screen's row (Desktop::WorkspacesForScreen(), queried
+	// via the already-existing 'wkfs' message). This is safe to do
+	// client-side only because Phase 1 already guarantees server-side
+	// that an ordinary window's workspaces bitmask never spans more than
+	// one screen's own row.
+	uint32 myWorkspaces = _WorkspaceMask();
+	if (myWorkspaces == 0)
+		return;
+
+	int32 tokenCount;
+	int32* tokens = get_token_list(-1, &tokenCount);
+	if (tokens == NULL)
+		return;
+
+	for (int32 i = 0; i < tokenCount; i++) {
+		client_window_info* info = get_window_info(tokens[i]);
+		if (info == NULL)
+			continue;
+
+		// layer > 2: an ordinary, visible window -- excludes the desktop
+		// background window (layer == 2) and hidden/non-workspace-
+		// visible windows (layer < 2), same filter Switcher.cpp uses.
+		if (info->layer > 2 && (info->workspaces & myWorkspaces) != 0
+			&& info->name[0] != '\0') {
+			WindowListItem* item = new WindowListItem(info->name,
+				info->server_token);
+			fWindowList->AddItem(item);
+
+			if (info->server_token == selectedToken)
+				fWindowList->Select(fWindowList->CountItems() - 1);
+		}
+
+		free(info);
+	}
+
+	free(tokens);
+}
+
+
+void
+SurrogateDeskbarWindow::_ActivateSelectedWindow()
+{
+	WindowListItem* item = static_cast<WindowListItem*>(
+		fWindowList->ItemAt(fWindowList->CurrentSelection()));
+	if (item == NULL)
+		return;
+
+	// Multi-GPU: this already correctly moves focus to the window's own
+	// screen/workspace -- confirmed working today from the real
+	// Deskbar's own window list, same underlying mechanism.
+	do_window_action(item->Token(), B_BRING_TO_FRONT, BRect(0, 0, 0, 0),
+		false);
+}
+
+
+void
+SurrogateDeskbarWindow::_LaunchSpielBarLite()
+{
+	// Multi-GPU: a private, per-screen instance -- not the single shared
+	// one a second Launch() would just re-activate wherever it already
+	// lives (possibly a different screen, stealing focus there). Same
+	// signature-per-GPU idiom as GPUDesktop/SurrogateDeskbar themselves
+	// -- SpielBarLite's own main() builds this exact string from --gpu=.
+	BString signature("application/x-vnd.Haiku-SpielBarLite-gpu");
+	signature << fScreenIndex;
+
+	// Already running on this screen -- re-activate it instead of
+	// launching (by the base signature below) a second instance that
+	// would fail to register under the same per-GPU signature anyway.
+	BMessenger existing(signature.String());
+	if (existing.IsValid()) {
+		existing.SendMessage(B_SILENT_RELAUNCH);
+		return;
+	}
+
+	BString arg;
+	arg << "--gpu=" << fScreenIndex;
+	const char* args[] = { arg.String() };
+	be_roster->Launch("application/x-vnd.Haiku-SpielBarLite", 1, args);
+}

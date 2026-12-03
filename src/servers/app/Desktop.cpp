@@ -4105,10 +4105,27 @@ Desktop::_ClampWorkspacesToWindowScreen(Window* window, uint32 workspaces) const
 	if (windowScreen == NULL) {
 		// Not yet through its first clipping pass (eg. still being added
 		// to the Desktop, or a subset/floating-all window that never gets
-		// one of its own) -- fall back to the same screen MakeWindow()
-		// already used for this window's DrawingEngine binding.
-		windowScreen = ScreenForWorkspace(fCurrentWorkspace);
+		// one of its own). Mirror ServerWindow::MakeWindow()'s own
+		// resolution exactly: a window constructed with a SPECIFIC
+		// workspace bitmask (fWorkspaces != 0 -- B_CURRENT_WORKSPACE is 0
+		// and is left unresolved at construction, the only case that
+		// still needs the fCurrentWorkspace fallback below) must clamp
+		// against THAT bitmask's own screen, not whichever workspace
+		// currently has focus. Without this, a B_FLOATING_ALL_WINDOW_FEEL/
+		// B_MODAL_ALL_WINDOW_FEEL window created for one GPU's own row
+		// (eg. the surrogate Deskbar, boot-launched while focus is always
+		// on the primary) got clamped here against the PRIMARY's row
+		// instead -- confirmed on real hardware: it became a real member
+		// of the primary's own workspace too, drawing a ghost rectangle
+		// over the real Deskbar there and stealing its clicks.
+		uint32 ownWorkspaces = window->Workspaces();
+		for (int32 i = 0; i < 32 && windowScreen == NULL; i++) {
+			if ((ownWorkspaces & (1UL << i)) != 0)
+				windowScreen = ScreenForWorkspace(i);
+		}
 	}
+	if (windowScreen == NULL)
+		windowScreen = ScreenForWorkspace(fCurrentWorkspace);
 	if (windowScreen == NULL)
 		return workspaces;
 

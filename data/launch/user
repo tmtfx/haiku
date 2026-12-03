@@ -27,6 +27,13 @@ target desktop {
 		on initial_volumes_mounted
 	}
 
+	# Multi-GPU: same fan-out, one surrogate Deskbar per active secondary
+	# GPU -- see MULTIGPU_PLAN.md's "Phase 3 -- surrogate Deskbar".
+	job x-vnd.Haiku-SurrogateDeskbar {
+		launch /system/apps/SurrogateDeskbar
+		on initial_volumes_mounted
+	}
+
 	job x-vnd.Haiku-LaunchBox {
 		launch /system/apps/LaunchBox
 		if setting ~/config/settings/LaunchBox/main_settings autostart

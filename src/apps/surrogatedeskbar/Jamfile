@@ -1,0 +1,10 @@
+SubDir HAIKU_TOP src apps surrogatedeskbar ;
+
+UsePrivateHeaders interface shared ;
+
+Application SurrogateDeskbar :
+	SurrogateDeskbarApp.cpp
+	SurrogateDeskbarWindow.cpp
+	: be [ TargetLibsupc++ ]
+	: SurrogateDeskbar.rdef
+	;
