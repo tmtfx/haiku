@@ -32,6 +32,8 @@
 #include <Roster.h>
 #include <String.h>
 
+#include <be_apps/Tracker/Background.h>
+
 #include <stdlib.h>
 #include <string.h>
 
@@ -45,13 +47,30 @@ class SurrogateDesktopApp : public BApplication {
 public:
 	SurrogateDesktopApp(const char* signature, int32 screenIndex)
 		:
-		BApplication(signature)
+		BApplication(signature),
+		fWindow(NULL)
 	{
-		SurrogateDesktopWindow* window
-			= new(std::nothrow) SurrogateDesktopWindow(screenIndex);
-		if (window != NULL)
-			window->Show();
+		fWindow = new(std::nothrow) SurrogateDesktopWindow(screenIndex);
+		if (fWindow != NULL)
+			fWindow->Show();
 	}
+
+	virtual void MessageReceived(BMessage* message)
+	{
+		// Multi-GPU: a message sent to this app's own signature (eg. by
+		// the Backgrounds preflet's per-GPU tab) reaches BApplication's
+		// handler, not the window directly -- forward the one message
+		// the window actually needs to react to.
+		if (message->what == B_RESTORE_BACKGROUND_IMAGE && fWindow != NULL) {
+			BMessenger(fWindow).SendMessage(message);
+			return;
+		}
+
+		BApplication::MessageReceived(message);
+	}
+
+private:
+	SurrogateDesktopWindow* fWindow;
 };
 
 

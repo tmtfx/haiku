@@ -12,10 +12,15 @@
 #include <Catalog.h>
 #include <LayoutBuilder.h>
 #include <Locale.h>
+#include <Message.h>
+#include <Messenger.h>
+#include <String.h>
+#include <TabView.h>
 #include <TrackerAddOnAppLaunch.h>
 #include <Window.h>
 
 #include "BackgroundsView.h"
+#include "GPUBackgroundView.h"
 
 
 #undef B_TRANSLATION_CONTEXT
@@ -23,6 +28,26 @@
 
 
 static const char* kSignature = "application/x-vnd.Haiku-Backgrounds";
+
+
+// Multi-GPU: same helper as the Screen preflet's own gpu_device_name() --
+// a human-recognizable label for a GPU's own tab, falling back to a
+// generic "GPU <n>" if the device has no reported name.
+static BString
+gpu_device_name(BMessenger& appServerMessenger, int32 index)
+{
+	BMessage request('devn');
+	request.AddInt32("screen", index);
+	BMessage reply;
+	BString name;
+	if (appServerMessenger.IsValid()
+		&& appServerMessenger.SendMessage(&request, &reply, 200000) == B_OK) {
+		reply.FindString("name", &name);
+	}
+	if (name.IsEmpty())
+		name.SetToFormat(B_TRANSLATE("GPU %" B_PRId32), index);
+	return name;
+}
 
 
 class BackgroundsWindow : public BWindow {
@@ -37,6 +62,7 @@ protected:
 								bool active);
 
 			BackgroundsView*	fBackgroundsView;
+			BTabView*			fTabView;
 };
 
 
@@ -102,15 +128,63 @@ BackgroundsWindow::BackgroundsWindow()
 	BWindow(BRect(0, 0, 0, 0), B_TRANSLATE_SYSTEM_NAME("Backgrounds"),
 		B_TITLED_WINDOW, B_NOT_RESIZABLE | B_NOT_ZOOMABLE
 			| B_AUTO_UPDATE_SIZE_LIMITS,
-		B_ALL_WORKSPACES)
+		B_ALL_WORKSPACES),
+	fTabView(NULL)
 {
 	fBackgroundsView = new BackgroundsView();
 
-	BLayoutBuilder::Group<>(this)
-		.AddGroup(B_HORIZONTAL, 0)
-			.Add(fBackgroundsView)
-			.End()
-		.End();
+	BMessenger appServerMessenger("application/x-vnd.haiku-app_server");
+
+	// Multi-GPU: every active secondary GPU (besides the primary, which
+	// already has the full-featured tab above -- image placement, folder
+	// targets, etc.) gets a simpler GPUBackgroundView tab, same pattern
+	// as the Screen preflet's own per-GPU tabs.
+	BMessage orderRequest('aord');
+	BMessage orderReply;
+	bool gotOrder = appServerMessenger.IsValid()
+		&& appServerMessenger.SendMessage(&orderRequest, &orderReply,
+			200000) == B_OK;
+
+	int32 activeScreenCount = 0;
+	if (gotOrder) {
+		type_code type;
+		orderReply.GetInfo("index", &type, &activeScreenCount);
+	}
+	bool hasSecondaries = activeScreenCount > 1;
+
+	if (hasSecondaries) {
+		fTabView = new BTabView("tabs", B_WIDTH_FROM_WIDEST);
+
+		// BTab::SetLabel() is a no-op until the tab has a view -- see
+		// ScreenWindow.cpp's own identical comment.
+		BTab* desktopTab = new BTab();
+		fTabView->AddTab(fBackgroundsView, desktopTab);
+		desktopTab->SetLabel(gpu_device_name(appServerMessenger, 0));
+
+		int32 gpuIndex;
+		for (int32 i = 0; orderReply.FindInt32("index", i, &gpuIndex)
+				== B_OK; i++) {
+			if (i == 0)
+				continue;
+
+			BString name = gpu_device_name(appServerMessenger, gpuIndex);
+			GPUBackgroundView* gpuView = new GPUBackgroundView(name,
+				gpuIndex);
+			BTab* tab = new BTab();
+			fTabView->AddTab(gpuView, tab);
+			tab->SetLabel(name);
+		}
+
+		BLayoutBuilder::Group<>(this)
+			.Add(fTabView)
+			.End();
+	} else {
+		BLayoutBuilder::Group<>(this)
+			.AddGroup(B_HORIZONTAL, 0)
+				.Add(fBackgroundsView)
+				.End()
+			.End();
+	}
 
 	if (!fBackgroundsView->FoundPositionSetting())
 		CenterOnScreen();

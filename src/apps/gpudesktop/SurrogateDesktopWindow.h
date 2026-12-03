@@ -19,11 +19,15 @@ public:
 								SurrogateDesktopWindow(int32 screenIndex);
 	virtual						~SurrogateDesktopWindow();
 
+	virtual	void				MessageReceived(BMessage* message);
+
 private:
 	static		BRect				_ScreenFrame(int32 screenIndex);
 	static		uint32				_TargetWorkspaces(int32 screenIndex);
+			int32				_DisplayedWorkspace() const;
 			BString				_QueryBdf(int32 screenIndex) const;
 			void				_InitShelf();
+			void				_ApplyBackgroundColor();
 
 			int32				fScreenIndex;
 			BView*				fBackgroundView;

@@ -25,6 +25,8 @@
 
 #include <WindowPrivate.h>
 
+#include <be_apps/Tracker/Background.h>
+
 #include <fcntl.h>
 #include <unistd.h>
 
@@ -36,11 +38,11 @@ public:
 		BView(frame, "SurrogateDesktopBackground", B_FOLLOW_ALL,
 			B_WILL_DRAW | B_FRAME_EVENTS)
 	{
-		// Multi-GPU: a fixed system color for now -- the Backgrounds
-		// preflet's own multi-GPU tab support (MULTIGPU_PLAN.md's Phase 2
-		// note) is what will let the user actually choose a color/bitmap
-		// per GPU; this view already accepts any replicant dropped onto
-		// it regardless.
+		// A plain placeholder until SurrogateDesktopWindow's constructor
+		// applies the real, per-screen color (_ApplyBackgroundColor()) --
+		// this view already accepts any replicant dropped onto it
+		// regardless of color. No bitmap-background support yet -- see
+		// MULTIGPU_PLAN.md's Phase 2 note.
 		SetViewColor(ui_color(B_DESKTOP_COLOR));
 		SetLowColor(ui_color(B_DESKTOP_COLOR));
 	}
@@ -123,6 +125,7 @@ SurrogateDesktopWindow::SurrogateDesktopWindow(int32 screenIndex)
 	if (fBackgroundView != NULL)
 		AddChild(fBackgroundView);
 
+	_ApplyBackgroundColor();
 	_InitShelf();
 }
 
@@ -130,6 +133,72 @@ SurrogateDesktopWindow::SurrogateDesktopWindow(int32 screenIndex)
 SurrogateDesktopWindow::~SurrogateDesktopWindow()
 {
 	delete fShelf;
+}
+
+
+void
+SurrogateDesktopWindow::MessageReceived(BMessage* message)
+{
+	switch (message->what) {
+		case B_RESTORE_BACKGROUND_IMAGE:
+			// Multi-GPU: the Backgrounds preflet's own notification after
+			// changing a workspace's color via the stock BScreen::
+			// SetDesktopColor() -- same message, same meaning Tracker's
+			// real BDeskWindow already gives it (see DeskWindow.cpp's own
+			// B_RESTORE_BACKGROUND_IMAGE handler), just re-aimed at this
+			// surrogate's own signature instead of kTrackerSignature.
+			_ApplyBackgroundColor();
+			break;
+
+		default:
+			BWindow::MessageReceived(message);
+			break;
+	}
+}
+
+
+int32
+SurrogateDesktopWindow::_DisplayedWorkspace() const
+{
+	BMessenger appServer("application/x-vnd.haiku-app_server");
+	if (!appServer.IsValid())
+		return -1;
+
+	BMessage request('gdws');
+	request.AddInt32("screen", fScreenIndex);
+
+	BMessage reply;
+	int32 workspace = -1;
+	if (appServer.SendMessage(&request, &reply) == B_OK)
+		reply.FindInt32("workspace", &workspace);
+
+	return workspace;
+}
+
+
+void
+SurrogateDesktopWindow::_ApplyBackgroundColor()
+{
+	if (fBackgroundView == NULL)
+		return;
+
+	// Multi-GPU: BScreen::DesktopColor(workspace)/SetDesktopColor() is a
+	// stock, already-persisted (Workspace::StoreConfiguration(), the
+	// existing per-workspace settings file) per-WORKSPACE color store,
+	// with no notion of "screen" at the wire protocol level at all (see
+	// ServerApp.cpp's AS_GET/SET_DESKTOP_COLOR -- purely a workspace
+	// index) -- reused as-is instead of inventing a parallel, separately-
+	// persisted color store just for this surrogate. One color for the
+	// whole screen: read via whichever of this screen's own workspaces
+	// is currently displayed, same simplification the real Desktop's own
+	// "all workspaces" option already makes.
+	int32 workspace = _DisplayedWorkspace();
+	rgb_color color = workspace >= 0
+		? BScreen().DesktopColor((uint32)workspace) : BScreen().DesktopColor();
+
+	fBackgroundView->SetViewColor(color);
+	fBackgroundView->SetLowColor(color);
+	fBackgroundView->Invalidate();
 }
 
 
