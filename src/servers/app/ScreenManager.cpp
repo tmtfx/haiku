@@ -366,6 +366,8 @@ ScreenManager::_ReorderForPrimary()
 ScreenManager::screen_item*
 ScreenManager::_AddHWInterface(HWInterface* interface)
 {
+	interface->LockExclusiveAccess();
+
 	ObjectDeleter<Screen> screen(
 		new(nothrow) Screen(interface, fScreenList.CountItems()));
 	if (!screen.IsSet()) {
@@ -385,8 +387,10 @@ ScreenManager::_AddHWInterface(HWInterface* interface)
 				new(nothrow) ScreenChangeListener(*this, item->screen.Get()));
 			if (item->listener.IsSet()
 				&& interface->AddListener(item->listener.Get())) {
-				if (fScreenList.AddItem(item))
+				if (fScreenList.AddItem(item)) {
+					interface->UnlockExclusiveAccess();
 					return item;
+				}
 
 				interface->RemoveListener(item->listener.Get());
 			}
@@ -395,6 +399,7 @@ ScreenManager::_AddHWInterface(HWInterface* interface)
 		}
 	}
 
+	interface->UnlockExclusiveAccess();
 	return NULL;
 }
 
