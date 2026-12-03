@@ -5,6 +5,6 @@ UsePrivateHeaders interface shared ;
 Application GPUDesktop :
 	SurrogateDesktopApp.cpp
 	SurrogateDesktopWindow.cpp
-	: be
+	: be translation [ TargetLibsupc++ ]
 	: GPUDesktop.rdef
 	;

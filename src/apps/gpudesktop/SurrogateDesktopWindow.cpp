@@ -14,13 +14,16 @@
 
 #include <new>
 
+#include <Bitmap.h>
 #include <Entry.h>
+#include <File.h>
 #include <FindDirectory.h>
 #include <Message.h>
 #include <Messenger.h>
 #include <Path.h>
 #include <Screen.h>
 #include <Shelf.h>
+#include <TranslationUtils.h>
 #include <View.h>
 
 #include <WindowPrivate.h>
@@ -36,16 +39,45 @@ public:
 	BackgroundView(BRect frame)
 		:
 		BView(frame, "SurrogateDesktopBackground", B_FOLLOW_ALL,
-			B_WILL_DRAW | B_FRAME_EVENTS)
+			B_WILL_DRAW | B_FRAME_EVENTS),
+		fImage(NULL)
 	{
 		// A plain placeholder until SurrogateDesktopWindow's constructor
 		// applies the real, per-screen color (_ApplyBackgroundColor()) --
 		// this view already accepts any replicant dropped onto it
-		// regardless of color. No bitmap-background support yet -- see
-		// MULTIGPU_PLAN.md's Phase 2 note.
+		// regardless of color.
 		SetViewColor(ui_color(B_DESKTOP_COLOR));
 		SetLowColor(ui_color(B_DESKTOP_COLOR));
 	}
+
+	~BackgroundView()
+	{
+		delete fImage;
+	}
+
+	void SetImage(BBitmap* bitmap)
+	{
+		delete fImage;
+		fImage = bitmap;
+		Invalidate();
+	}
+
+	virtual void Draw(BRect updateRect)
+	{
+		// Multi-GPU: scaled-to-fill only for now -- no centered/tiled/
+		// at-offset placement modes like the real Desktop's full
+		// BackgroundImage machinery supports (BackgroundImage.h is
+		// tightly coupled to the Backgrounds preflet's own
+		// BackgroundsView, not reusable standalone in this separate
+		// process). The view's own color (set by
+		// _ApplyBackgroundColor()) already shows through wherever
+		// there's no image.
+		if (fImage != NULL)
+			DrawBitmapAsync(fImage, fImage->Bounds(), Bounds());
+	}
+
+private:
+	BBitmap* fImage;
 };
 
 
@@ -126,6 +158,7 @@ SurrogateDesktopWindow::SurrogateDesktopWindow(int32 screenIndex)
 		AddChild(fBackgroundView);
 
 	_ApplyBackgroundColor();
+	_LoadPersistedImage();
 	_InitShelf();
 }
 
@@ -149,6 +182,16 @@ SurrogateDesktopWindow::MessageReceived(BMessage* message)
 			// surrogate's own signature instead of kTrackerSignature.
 			_ApplyBackgroundColor();
 			break;
+
+		case kSetBackgroundImage:
+		{
+			entry_ref ref;
+			if (message->FindRef("ref", &ref) == B_OK)
+				_SetBackgroundImage(&ref);
+			else
+				_SetBackgroundImage(NULL);
+			break;
+		}
 
 		default:
 			BWindow::MessageReceived(message);
@@ -222,33 +265,110 @@ SurrogateDesktopWindow::_QueryBdf(int32 screenIndex) const
 }
 
 
-void
-SurrogateDesktopWindow::_InitShelf()
+BString
+SurrogateDesktopWindow::_SettingsPath(const char* baseName) const
 {
-	if (fBackgroundView == NULL)
-		return;
-
 	BPath path;
 	if (find_directory(B_USER_SETTINGS_DIRECTORY, &path) != B_OK)
-		return;
+		return BString();
 
 	// Multi-GPU: keyed by this screen's own PCI BDF, not its raw discovery
 	// index (which can legitimately change between boots) -- falls back
 	// to the index only if this card doesn't expose a BDF (eg. vesa).
+	// Shared by both the replicant shelf and the background-image
+	// settings file, each under its own baseName.
 	BString bdf = _QueryBdf(fScreenIndex);
 
-	BString fileName("gpu_desktop_shelf_");
+	BString fileName(baseName);
 	if (bdf.Length() > 0)
 		fileName << bdf;
 	else
 		fileName << fScreenIndex;
 
 	path.Append(fileName.String());
+	return BString(path.Path());
+}
 
-	close(open(path.Path(), O_RDONLY | O_CREAT, S_IRUSR | S_IWUSR
+
+void
+SurrogateDesktopWindow::_InitShelf()
+{
+	if (fBackgroundView == NULL)
+		return;
+
+	BString pathString = _SettingsPath("gpu_desktop_shelf_");
+	if (pathString.Length() == 0)
+		return;
+
+	close(open(pathString.String(), O_RDONLY | O_CREAT, S_IRUSR | S_IWUSR
 		| S_IRGRP | S_IROTH));
 
 	entry_ref ref;
-	if (get_ref_for_path(path.Path(), &ref) == B_OK)
+	if (get_ref_for_path(pathString.String(), &ref) == B_OK)
 		fShelf = new(std::nothrow) BShelf(&ref, fBackgroundView);
+}
+
+
+void
+SurrogateDesktopWindow::_SetBackgroundImage(entry_ref* ref)
+{
+	if (fBackgroundView == NULL)
+		return;
+
+	BString settingsPath = _SettingsPath("gpu_desktop_bg_image_");
+
+	if (ref == NULL) {
+		fBackgroundView->SetImage(NULL);
+		if (settingsPath.Length() > 0)
+			unlink(settingsPath.String());
+		return;
+	}
+
+	BBitmap* bitmap = BTranslationUtils::GetBitmap(ref);
+	if (bitmap == NULL)
+		return;
+
+	fBackgroundView->SetImage(bitmap);
+
+	if (settingsPath.Length() == 0)
+		return;
+
+	BEntry entry(ref);
+	BPath imagePath;
+	if (entry.GetPath(&imagePath) != B_OK)
+		return;
+
+	BFile file(settingsPath.String(), B_WRITE_ONLY | B_CREATE_FILE
+		| B_ERASE_FILE);
+	if (file.InitCheck() != B_OK)
+		return;
+
+	BMessage settings;
+	settings.AddString("path", imagePath.Path());
+	settings.Flatten(&file);
+}
+
+
+void
+SurrogateDesktopWindow::_LoadPersistedImage()
+{
+	BString settingsPath = _SettingsPath("gpu_desktop_bg_image_");
+	if (settingsPath.Length() == 0)
+		return;
+
+	BFile file(settingsPath.String(), B_READ_ONLY);
+	if (file.InitCheck() != B_OK)
+		return;
+
+	BMessage settings;
+	if (settings.Unflatten(&file) != B_OK)
+		return;
+
+	BString path;
+	if (settings.FindString("path", &path) != B_OK)
+		return;
+
+	entry_ref ref;
+	if (get_ref_for_path(path.String(), &ref) == B_OK)
+		_SetBackgroundImage(&ref);
 }
