@@ -11,19 +11,18 @@
  */
 
 #include "SurrogateDesktopWindow.h"
+#include "SurrogateBackgroundImage.h"
 
 #include <new>
 
-#include <Bitmap.h>
 #include <Entry.h>
-#include <File.h>
 #include <FindDirectory.h>
 #include <Message.h>
 #include <Messenger.h>
+#include <Node.h>
 #include <Path.h>
 #include <Screen.h>
 #include <Shelf.h>
-#include <TranslationUtils.h>
 #include <View.h>
 
 #include <WindowPrivate.h>
@@ -39,45 +38,17 @@ public:
 	BackgroundView(BRect frame)
 		:
 		BView(frame, "SurrogateDesktopBackground", B_FOLLOW_ALL,
-			B_WILL_DRAW | B_FRAME_EVENTS),
-		fImage(NULL)
+			B_WILL_DRAW | B_FRAME_EVENTS)
 	{
 		// A plain placeholder until SurrogateDesktopWindow's constructor
 		// applies the real, per-screen color (_ApplyBackgroundColor()) --
 		// this view already accepts any replicant dropped onto it
-		// regardless of color.
+		// regardless of color. A background image, if one is set
+		// (_LoadBackgroundImage()), is applied via SetViewBitmap() by
+		// SurrogateBackgroundImage -- no Draw() override needed here.
 		SetViewColor(ui_color(B_DESKTOP_COLOR));
 		SetLowColor(ui_color(B_DESKTOP_COLOR));
 	}
-
-	~BackgroundView()
-	{
-		delete fImage;
-	}
-
-	void SetImage(BBitmap* bitmap)
-	{
-		delete fImage;
-		fImage = bitmap;
-		Invalidate();
-	}
-
-	virtual void Draw(BRect updateRect)
-	{
-		// Multi-GPU: scaled-to-fill only for now -- no centered/tiled/
-		// at-offset placement modes like the real Desktop's full
-		// BackgroundImage machinery supports (BackgroundImage.h is
-		// tightly coupled to the Backgrounds preflet's own
-		// BackgroundsView, not reusable standalone in this separate
-		// process). The view's own color (set by
-		// _ApplyBackgroundColor()) already shows through wherever
-		// there's no image.
-		if (fImage != NULL)
-			DrawBitmapAsync(fImage, fImage->Bounds(), Bounds());
-	}
-
-private:
-	BBitmap* fImage;
 };
 
 
@@ -151,20 +122,22 @@ SurrogateDesktopWindow::SurrogateDesktopWindow(int32 screenIndex)
 		_TargetWorkspaces(screenIndex)),
 	fScreenIndex(screenIndex),
 	fBackgroundView(NULL),
-	fShelf(NULL)
+	fShelf(NULL),
+	fBackgroundImage(NULL)
 {
 	fBackgroundView = new(std::nothrow) BackgroundView(Bounds());
 	if (fBackgroundView != NULL)
 		AddChild(fBackgroundView);
 
 	_ApplyBackgroundColor();
-	_LoadPersistedImage();
+	_LoadBackgroundImage();
 	_InitShelf();
 }
 
 
 SurrogateDesktopWindow::~SurrogateDesktopWindow()
 {
+	delete fBackgroundImage;
 	delete fShelf;
 }
 
@@ -175,23 +148,13 @@ SurrogateDesktopWindow::MessageReceived(BMessage* message)
 	switch (message->what) {
 		case B_RESTORE_BACKGROUND_IMAGE:
 			// Multi-GPU: the Backgrounds preflet's own notification after
-			// changing a workspace's color via the stock BScreen::
-			// SetDesktopColor() -- same message, same meaning Tracker's
-			// real BDeskWindow already gives it (see DeskWindow.cpp's own
-			// B_RESTORE_BACKGROUND_IMAGE handler), just re-aimed at this
-			// surrogate's own signature instead of kTrackerSignature.
+			// applying a change (color and/or image) -- same message,
+			// same meaning Tracker's real BDeskWindow already reacts to,
+			// just re-aimed at this surrogate's own signature instead of
+			// kTrackerSignature.
 			_ApplyBackgroundColor();
+			_LoadBackgroundImage();
 			break;
-
-		case kSetBackgroundImage:
-		{
-			entry_ref ref;
-			if (message->FindRef("ref", &ref) == B_OK)
-				_SetBackgroundImage(&ref);
-			else
-				_SetBackgroundImage(NULL);
-			break;
-		}
 
 		default:
 			BWindow::MessageReceived(message);
@@ -275,8 +238,10 @@ SurrogateDesktopWindow::_SettingsPath(const char* baseName) const
 	// Multi-GPU: keyed by this screen's own PCI BDF, not its raw discovery
 	// index (which can legitimately change between boots) -- falls back
 	// to the index only if this card doesn't expose a BDF (eg. vesa).
-	// Shared by both the replicant shelf and the background-image
-	// settings file, each under its own baseName.
+	// Shared by both the replicant shelf and the background-image node
+	// (gpu_desktop_bg_<bdf>, the exact same file -- and exact same
+	// attribute format -- the Backgrounds preflet's BackgroundsView
+	// writes to for a GPU tab), each under its own baseName.
 	BString bdf = _QueryBdf(fScreenIndex);
 
 	BString fileName(baseName);
@@ -310,65 +275,32 @@ SurrogateDesktopWindow::_InitShelf()
 
 
 void
-SurrogateDesktopWindow::_SetBackgroundImage(entry_ref* ref)
+SurrogateDesktopWindow::_LoadBackgroundImage()
 {
+	delete fBackgroundImage;
+	fBackgroundImage = NULL;
+
 	if (fBackgroundView == NULL)
 		return;
 
-	BString settingsPath = _SettingsPath("gpu_desktop_bg_image_");
-
-	if (ref == NULL) {
-		fBackgroundView->SetImage(NULL);
-		if (settingsPath.Length() > 0)
-			unlink(settingsPath.String());
-		return;
-	}
-
-	BBitmap* bitmap = BTranslationUtils::GetBitmap(ref);
-	if (bitmap == NULL)
+	BString pathString = _SettingsPath("gpu_desktop_bg_");
+	if (pathString.Length() == 0)
 		return;
 
-	fBackgroundView->SetImage(bitmap);
+	// Multi-GPU: the preflet's BackgroundsView already created this file
+	// (same _SettingsPath()-equivalent naming) before ever writing to it,
+	// but a fresh GPU that's never had its background touched yet
+	// wouldn't have it -- create it here too so a plain BNode(path) below
+	// doesn't fail outright (an empty/attribute-less node just means
+	// SurrogateBackgroundImage::Get() returns NULL, same as "no image").
+	close(open(pathString.String(), O_RDONLY | O_CREAT, S_IRUSR | S_IWUSR
+		| S_IRGRP | S_IROTH));
 
-	if (settingsPath.Length() == 0)
+	BNode node(pathString.String());
+	if (node.InitCheck() != B_OK)
 		return;
 
-	BEntry entry(ref);
-	BPath imagePath;
-	if (entry.GetPath(&imagePath) != B_OK)
-		return;
-
-	BFile file(settingsPath.String(), B_WRITE_ONLY | B_CREATE_FILE
-		| B_ERASE_FILE);
-	if (file.InitCheck() != B_OK)
-		return;
-
-	BMessage settings;
-	settings.AddString("path", imagePath.Path());
-	settings.Flatten(&file);
-}
-
-
-void
-SurrogateDesktopWindow::_LoadPersistedImage()
-{
-	BString settingsPath = _SettingsPath("gpu_desktop_bg_image_");
-	if (settingsPath.Length() == 0)
-		return;
-
-	BFile file(settingsPath.String(), B_READ_ONLY);
-	if (file.InitCheck() != B_OK)
-		return;
-
-	BMessage settings;
-	if (settings.Unflatten(&file) != B_OK)
-		return;
-
-	BString path;
-	if (settings.FindString("path", &path) != B_OK)
-		return;
-
-	entry_ref ref;
-	if (get_ref_for_path(path.String(), &ref) == B_OK)
-		_SetBackgroundImage(&ref);
+	fBackgroundImage = SurrogateBackgroundImage::Get(&node);
+	if (fBackgroundImage != NULL)
+		fBackgroundImage->Show(fBackgroundView, _DisplayedWorkspace());
 }

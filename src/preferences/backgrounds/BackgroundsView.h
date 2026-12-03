@@ -80,7 +80,7 @@ private:
 
 class Preview : public BControl {
 public:
-								Preview();
+								Preview(int32 gpuScreenIndex = -1);
 
 			BPoint				fPoint;
 			BRect				fImageBounds;
@@ -96,12 +96,27 @@ protected:
 			float				fXRatio;
 			float				fYRatio;
 			display_mode		fMode;
+
+			// Multi-GPU: -1 (default) means the real primary screen.
+			int32				fGpuScreenIndex;
 };
 
 
 class BackgroundsView : public BBox {
 public:
-								BackgroundsView();
+	// Multi-GPU: gpuScreenIndex < 0 (the default) means this instance is
+	// the real, primary-Desktop-and-Tracker-folders tab -- byte-identical
+	// behavior to before this parameter existed. gpuScreenIndex >= 0
+	// means this instance is a secondary GPU's own tab: it always acts
+	// in "Desktop" mode (no folder-background options), persists to that
+	// screen's own substitute "desktop node" settings file instead of
+	// the real ~/Desktop directory, scopes "all workspaces"/"current
+	// workspace" to that screen's own row instead of the whole system,
+	// and notifies notifySignature (that GPU's own surrogate) instead of
+	// kTrackerSignature.
+								BackgroundsView(
+									const char* notifySignature = NULL,
+									int32 gpuScreenIndex = -1);
 								~BackgroundsView();
 
 			void				AllAttached();
@@ -141,6 +156,11 @@ protected:
 
 			BackgroundImage::Mode	_FindPlacementMode();
 
+			// Multi-GPU: see the constructor's own comment.
+			int32				_EffectiveWorkspace() const;
+			uint32				_TargetWorkspaceMask() const;
+			BString				_GpuDesktopNodePath() const;
+
 			BColorControl*		fPicker;
 			BButton*			fApply;
 			BButton*			fRevert;
@@ -176,6 +196,10 @@ protected:
 			FramePart*			fBottomRight;
 
 			bool				fFoundPositionSetting;
+
+			// Multi-GPU: see the constructor's own comment.
+			BString				fNotifySignature;
+			int32				fGpuScreenIndex;
 };
 
 #endif	// BACKGROUNDS_VIEW_H

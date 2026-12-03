@@ -20,7 +20,6 @@
 #include <Window.h>
 
 #include "BackgroundsView.h"
-#include "GPUBackgroundView.h"
 
 
 #undef B_TRANSLATION_CONTEXT
@@ -135,10 +134,13 @@ BackgroundsWindow::BackgroundsWindow()
 
 	BMessenger appServerMessenger("application/x-vnd.haiku-app_server");
 
-	// Multi-GPU: every active secondary GPU (besides the primary, which
-	// already has the full-featured tab above -- image placement, folder
-	// targets, etc.) gets a simpler GPUBackgroundView tab, same pattern
-	// as the Screen preflet's own per-GPU tabs.
+	// Multi-GPU: every active secondary GPU gets its own tab, using the
+	// exact same BackgroundsView as the primary (image placement, the
+	// live preview, position/size controls, everything) -- just
+	// parameterized to notify that GPU's own surrogate instead of
+	// Tracker and to persist to that screen's own substitute "desktop
+	// node" instead of the real ~/Desktop folder. See BackgroundsView's
+	// own constructor comment.
 	BMessage orderRequest('aord');
 	BMessage orderReply;
 	bool gotOrder = appServerMessenger.IsValid()
@@ -168,8 +170,12 @@ BackgroundsWindow::BackgroundsWindow()
 				continue;
 
 			BString name = gpu_device_name(appServerMessenger, gpuIndex);
-			GPUBackgroundView* gpuView = new GPUBackgroundView(name,
-				gpuIndex);
+
+			BString surrogateSignature("application/x-vnd.Haiku-GPUDesktop-gpu");
+			surrogateSignature << gpuIndex;
+
+			BackgroundsView* gpuView = new BackgroundsView(
+				surrogateSignature.String(), gpuIndex);
 			BTab* tab = new BTab();
 			fTabView->AddTab(gpuView, tab);
 			tab->SetLabel(name);

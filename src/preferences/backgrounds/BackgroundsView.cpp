@@ -69,7 +69,25 @@ static const uint32 kMsgImagePlacement = 'xypl';
 static const uint32 kMsgUpdatePreviewPlacement = 'pvpl';
 
 
-BackgroundsView::BackgroundsView()
+// Multi-GPU: gpuScreenIndex < 0 means the real primary screen -- plain
+// BScreen(), byte-identical to before this helper existed. >= 0 targets
+// that specific GPU via the public BScreen(screen_id) API (already
+// load-bearing elsewhere in this project -- eg. ScreenMode::_Screen() in
+// the Screen preflet).
+static BScreen
+effective_screen(int32 gpuScreenIndex)
+{
+	if (gpuScreenIndex < 0)
+		return BScreen();
+
+	screen_id id;
+	id.id = gpuScreenIndex;
+	return BScreen(id);
+}
+
+
+BackgroundsView::BackgroundsView(const char* notifySignature,
+	int32 gpuScreenIndex)
 	:
 	BBox("BackgroundsView"),
 	fCurrent(NULL),
@@ -78,14 +96,17 @@ BackgroundsView::BackgroundsView()
 	fRecentFoldersLimit(10),
 	fPathList(1),
 	fImageList(1),
-	fFoundPositionSetting(false)
+	fFoundPositionSetting(false),
+	fNotifySignature(notifySignature != NULL ? notifySignature
+		: kTrackerSignature),
+	fGpuScreenIndex(gpuScreenIndex)
 {
 	SetBorder(B_NO_BORDER);
 
 	BBox* previewBox = new BBox("preview");
 	previewBox->SetLabel(B_TRANSLATE("Preview"));
 
-	fPreview = new Preview();
+	fPreview = new Preview(fGpuScreenIndex);
 
 	fTopLeft = new FramePart(FRAME_TOP_LEFT);
 	fTop = new FramePart(FRAME_TOP);
@@ -157,12 +178,17 @@ BackgroundsView::BackgroundsView()
 		B_TRANSLATE("Current workspace"),
 		new BMessage(kMsgCurrentWorkspace)));
 	menuItem->SetMarked(true);
-	fWorkspaceMenu->AddSeparatorItem();
-	fWorkspaceMenu->AddItem(new BMenuItem(B_TRANSLATE("Default folder"),
-		new BMessage(kMsgDefaultFolder)));
-	fWorkspaceMenu->AddItem(new BMenuItem(
-		B_TRANSLATE("Other folder" B_UTF8_ELLIPSIS),
-		new BMessage(kMsgOtherFolder)));
+
+	// Multi-GPU: a folder has no meaningful equivalent for a whole
+	// screen's own background -- only the real primary tab gets these.
+	if (fGpuScreenIndex < 0) {
+		fWorkspaceMenu->AddSeparatorItem();
+		fWorkspaceMenu->AddItem(new BMenuItem(B_TRANSLATE("Default folder"),
+			new BMessage(kMsgDefaultFolder)));
+		fWorkspaceMenu->AddItem(new BMenuItem(
+			B_TRANSLATE("Other folder" B_UTF8_ELLIPSIS),
+			new BMessage(kMsgOtherFolder)));
+	}
 
 	BMenuField* workspaceMenuField = new BMenuField("workspaceMenuField",
 		NULL, fWorkspaceMenu);
@@ -197,6 +223,14 @@ BackgroundsView::BackgroundsView()
 	fIconLabelOutline = new BCheckBox(B_TRANSLATE("Icon label outline"),
 		new BMessage(kMsgIconLabelOutline));
 	fIconLabelOutline->SetValue(B_CONTROL_OFF);
+
+	// Multi-GPU: a secondary's surrogate Desktop has no icons/pose view at
+	// all, so this control has nothing to apply to there -- hidden rather
+	// than removed from the layout, since every _Value() read elsewhere
+	// (building a BackgroundImageInfo, the "has changed" check, ...) stays
+	// perfectly safe reading a hidden control's stable, unchanging value.
+	if (fGpuScreenIndex >= 0)
+		fIconLabelOutline->Hide();
 
 	fPicker = new BColorControl(BPoint(0, 0), B_CELLS_32x8, 8.0, "Picker",
 		new BMessage(kMsgUpdateColor));
@@ -442,6 +476,31 @@ BackgroundsView::MessageReceived(BMessage* message)
 void
 BackgroundsView::_LoadDesktopFolder()
 {
+	// Multi-GPU: a secondary GPU's surrogate Desktop has no real folder
+	// of its own -- substitute its own settings file, created if it
+	// doesn't exist yet, read/written via the exact same node-attribute
+	// format (be:bgndimginfo and siblings) the real ~/Desktop directory
+	// uses, so SurrogateDesktopWindow's own SurrogateBackgroundImage
+	// (a trimmed port of Tracker's internal BackgroundImage, since that
+	// one isn't exported outside src/kits/tracker/) reads it correctly.
+	if (fGpuScreenIndex >= 0) {
+		BString pathString = _GpuDesktopNodePath();
+		if (pathString.Length() == 0) {
+			printf("error in LoadDesktopSettings (no settings dir)\n");
+			return;
+		}
+
+		BFile file(pathString.String(), B_READ_WRITE | B_CREATE_FILE);
+		if (file.InitCheck() != B_OK)
+			printf("error in LoadDesktopSettings\n");
+
+		if (get_ref_for_path(pathString.String(), &fCurrentRef) != B_OK)
+			printf("error in LoadDesktopSettings\n");
+
+		_LoadFolder(true);
+		return;
+	}
+
 	BPath path;
 	if (find_directory(B_DESKTOP_DIRECTORY, &path) == B_OK) {
 		status_t error = get_ref_for_path(path.Path(), &fCurrentRef);
@@ -449,6 +508,85 @@ BackgroundsView::_LoadDesktopFolder()
 			printf("error in LoadDesktopSettings\n");
 		_LoadFolder(true);
 	}
+}
+
+
+BString
+BackgroundsView::_GpuDesktopNodePath() const
+{
+	BPath path;
+	if (find_directory(B_USER_SETTINGS_DIRECTORY, &path) != B_OK)
+		return BString();
+
+	// Multi-GPU: same BDF-keyed naming convention
+	// SurrogateDesktopWindow::_SettingsPath() uses for this exact file,
+	// so both processes agree on it without sharing a header.
+	BString bdf;
+	BMessenger appServer("application/x-vnd.haiku-app_server");
+	if (appServer.IsValid()) {
+		BMessage request('gbdf');
+		request.AddInt32("screen", fGpuScreenIndex);
+		BMessage reply;
+		if (appServer.SendMessage(&request, &reply) == B_OK)
+			reply.FindString("bdf", &bdf);
+	}
+
+	BString fileName("gpu_desktop_bg_");
+	if (bdf.Length() > 0)
+		fileName << bdf;
+	else
+		fileName << fGpuScreenIndex;
+
+	path.Append(fileName.String());
+	return BString(path.Path());
+}
+
+
+int32
+BackgroundsView::_EffectiveWorkspace() const
+{
+	if (fGpuScreenIndex < 0)
+		return current_workspace();
+
+	BMessenger appServer("application/x-vnd.haiku-app_server");
+	if (!appServer.IsValid())
+		return current_workspace();
+
+	BMessage request('gdws');
+	request.AddInt32("screen", fGpuScreenIndex);
+	BMessage reply;
+	int32 workspace = -1;
+	if (appServer.SendMessage(&request, &reply) == B_OK)
+		reply.FindInt32("workspace", &workspace);
+
+	return workspace >= 0 ? workspace : current_workspace();
+}
+
+
+uint32
+BackgroundsView::_TargetWorkspaceMask() const
+{
+	// Multi-GPU: "all workspaces" scoped to just this screen's own row
+	// instead of literally every system workspace -- the same bitmask
+	// ServerWindow::MakeWindow() and Desktop::_ClampWorkspacesToWindowScreen()
+	// already use server-side (Desktop::WorkspacesForScreen()).
+	if (fGpuScreenIndex < 0) {
+		int32 count = count_workspaces();
+		return count >= 32 ? 0xffffffff : (1UL << count) - 1;
+	}
+
+	BMessenger appServer("application/x-vnd.haiku-app_server");
+	if (!appServer.IsValid())
+		return 0;
+
+	BMessage request('wkfs');
+	request.AddInt32("screen", fGpuScreenIndex);
+	BMessage reply;
+	uint32 workspaces = 0;
+	if (appServer.SendMessage(&request, &reply) == B_OK)
+		reply.FindUInt32("workspaces", &workspaces);
+
+	return workspaces;
 }
 
 
@@ -520,7 +658,7 @@ BackgroundsView::_UpdateWithCurrent(void)
 
 	fImageMenu->SetTargetForItems(this);
 
-	fCurrentInfo = fCurrent->ImageInfoForWorkspace(current_workspace());
+	fCurrentInfo = fCurrent->ImageInfoForWorkspace(_EffectiveWorkspace());
 
 	if (!fCurrentInfo) {
 		fImageMenu->FindItem(kMsgNoImage)->SetMarked(true);
@@ -566,7 +704,7 @@ BackgroundsView::_UpdateWithCurrent(void)
 
 	rgb_color color = {255, 255, 255, 255};
 	if (fCurrent->IsDesktop()) {
-		color = BScreen().DesktopColor();
+		color = BScreen().DesktopColor((uint32)_EffectiveWorkspace());
 		fPicker->SetEnabled(true);
 	} else
 		fPicker->SetEnabled(false);
@@ -600,10 +738,7 @@ BackgroundsView::_Save()
 			fCurrentInfo->fImageIndex = fLastImageIndex;
 		}
 	} else {
-		uint32 workspaceMask = 1;
-		int32 workspace = current_workspace();
-		for (; workspace; workspace--)
-			workspaceMask *= 2;
+		uint32 workspaceMask = 1UL << _EffectiveWorkspace();
 
 		if (fCurrentInfo != NULL) {
 			if (fWorkspaceMenu->FindItem(kMsgCurrentWorkspace)->IsMarked()) {
@@ -649,11 +784,20 @@ BackgroundsView::_Save()
 		}
 
 		if (!fWorkspaceMenu->FindItem(kMsgCurrentWorkspace)->IsMarked()) {
-			for (int32 i = 0; i < count_workspaces(); i++) {
-				BScreen().SetDesktopColor(fPicker->ValueAsColor(), i, true);
+			// Multi-GPU: every workspace belonging to this screen's own
+			// row (just this one screen for the primary tab too, now
+			// that it's expressed the same way -- count_workspaces()
+			// many sequential bits, identical to the previous loop).
+			uint32 targetWorkspaces = _TargetWorkspaceMask();
+			for (int32 i = 0; i < 32; i++) {
+				if ((targetWorkspaces & (1UL << i)) != 0)
+					BScreen().SetDesktopColor(fPicker->ValueAsColor(),
+						(uint32)i, true);
 			}
-		} else
-			BScreen().SetDesktopColor(fPicker->ValueAsColor(), true);
+		} else {
+			BScreen().SetDesktopColor(fPicker->ValueAsColor(),
+				(uint32)_EffectiveWorkspace(), true);
+		}
 	}
 
 	BNode node(&fCurrentRef);
@@ -675,7 +819,12 @@ BackgroundsView::_Save()
 void
 BackgroundsView::_NotifyServer()
 {
-	BMessenger tracker(kTrackerSignature);
+	// Multi-GPU: a GPU tab is always in desktop mode (no folder options
+	// exposed), so only the fCurrent->IsDesktop() branch right below is
+	// ever actually reachable for it -- the folder-scripting branch
+	// keeps targeting kTrackerSignature unconditionally, since it can
+	// only run for the real primary tab anyway.
+	BMessenger tracker(fNotifySignature.String());
 
 	if (fCurrent->IsDesktop()) {
 		tracker.SendMessage(new BMessage(B_RESTORE_BACKGROUND_IMAGE));
@@ -943,7 +1092,8 @@ BackgroundsView::_UpdateButtons()
 {
 	bool hasChanged = false;
 	if (fPicker->IsEnabled()
-		&& fPicker->ValueAsColor() != BScreen().DesktopColor()) {
+		&& fPicker->ValueAsColor()
+			!= BScreen().DesktopColor((uint32)_EffectiveWorkspace())) {
 		hasChanged = true;
 	} else if (fCurrentInfo) {
 		if ((fIconLabelOutline->Value() == B_CONTROL_ON)
@@ -1182,11 +1332,13 @@ BackgroundsView::FoundPositionSetting()
 //	#pragma mark -
 
 
-Preview::Preview()
+Preview::Preview(int32 gpuScreenIndex)
 	:
-	BControl("PreView", NULL, NULL, B_WILL_DRAW | B_SUBPIXEL_PRECISE)
+	BControl("PreView", NULL, NULL, B_WILL_DRAW | B_SUBPIXEL_PRECISE),
+	fGpuScreenIndex(gpuScreenIndex)
 {
-	float aspectRatio = BScreen().Frame().Width() / BScreen().Frame().Height();
+	BRect screenFrame = effective_screen(fGpuScreenIndex).Frame();
+	float aspectRatio = screenFrame.Width() / screenFrame.Height();
 	float previewWidth = be_control_look->DefaultLabelSpacing() * 20.0f;
 	float previewHeight = ceil(previewWidth / aspectRatio);
 
@@ -1214,7 +1366,7 @@ Preview::MouseDown(BPoint point)
 		if (buttons & B_PRIMARY_MOUSE_BUTTON) {
 			fOldPoint = point;
 			SetTracking(true);
-			BScreen().GetMode(&fMode);
+			effective_screen(fGpuScreenIndex).GetMode(&fMode);
 			fXRatio = Bounds().Width() / fMode.virtual_width;
 			fYRatio = Bounds().Height() / fMode.virtual_height;
 			SetMouseEventMask(B_POINTER_EVENTS,

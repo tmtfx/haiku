@@ -59,11 +59,9 @@ public:
 	{
 		// Multi-GPU: a message sent to this app's own signature (eg. by
 		// the Backgrounds preflet's per-GPU tab) reaches BApplication's
-		// handler, not the window directly -- forward the ones the
+		// handler, not the window directly -- forward the one the
 		// window actually needs to react to.
-		if ((message->what == B_RESTORE_BACKGROUND_IMAGE
-				|| message->what == kSetBackgroundImage)
-			&& fWindow != NULL) {
+		if (message->what == B_RESTORE_BACKGROUND_IMAGE && fWindow != NULL) {
 			BMessenger(fWindow).SendMessage(message);
 			return;
 		}
