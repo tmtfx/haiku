@@ -504,6 +504,45 @@ AppServer::MessageReceived(BMessage* message)
 			break;
 		}
 
+		case 'wkfs':
+		{
+			// Multi-GPU: every workspace index belonging to one screen,
+			// as a bitmask (Desktop::WorkspacesForScreen(), the same
+			// primitive ServerWindow::MakeWindow() and
+			// Desktop::_ClampWorkspacesToWindowScreen() already use
+			// server-side). Needed by a background-launched window (eg.
+			// the surrogate Desktop app) that must pass its FULL target
+			// row directly as its BWindow constructor's workspace
+			// argument -- BWindow::SetWorkspaces() is a no-op for any
+			// feel other than B_NORMAL_WINDOW_FEEL (see its own
+			// "TODO: don't forget about Tracker's background window"),
+			// so a kDesktopWindowFeel window can never correct a too-
+			// narrow initial workspace mask after the fact; it must be
+			// right from construction.
+			int32 screenIndex = 0;
+			message->FindInt32("screen", &screenIndex);
+
+			uint32 workspaces = 0;
+			BAutolock locker(fDesktopLock);
+			for (int32 i = 0; i < fDesktops.CountItems(); i++) {
+				Desktop* desktop = fDesktops.ItemAt(i);
+				if (desktop == NULL)
+					continue;
+
+				BAutolock screenLocker(gScreenManager);
+				Screen* screen = gScreenManager != NULL
+					? gScreenManager->ScreenAt(screenIndex) : NULL;
+				if (screen != NULL)
+					workspaces = desktop->WorkspacesForScreen(screen);
+				break;
+			}
+
+			BMessage reply;
+			reply.AddUInt32("workspaces", workspaces);
+			message->SendReply(&reply);
+			break;
+		}
+
 		case 'sgor':
 		{
 			// Multi-GPU: the Screen preflet's GPU-order list, persisted

@@ -63,6 +63,50 @@ SurrogateDesktopWindow::_ScreenFrame(int32 screenIndex)
 }
 
 
+uint32
+SurrogateDesktopWindow::_TargetWorkspaces(int32 screenIndex)
+{
+	// Multi-GPU: two separate problems this must solve at once --
+	//
+	// 1) ServerWindow::MakeWindow() binds a new window's DrawingEngine to
+	//    whichever screen owns Desktop's CURRENTLY FOCUSED workspace,
+	//    unless this window asks for one or more SPECIFIC workspaces
+	//    instead of B_ALL_WORKSPACES/B_CURRENT_WORKSPACE -- needed since
+	//    this app is launched at boot, when the focused workspace is
+	//    always the primary's own, regardless of which GPU --gpu= asked
+	//    for. Confirmed on real hardware: without this, every surrogate
+	//    instance rendered on the primary, on top of the real desktop.
+	//
+	// 2) BWindow::SetWorkspaces() is a no-op for any feel other than
+	//    B_NORMAL_WINDOW_FEEL (its own long-standing "TODO: don't forget
+	//    about Tracker's background window") -- so a kDesktopWindowFeel
+	//    window, like this one, can never widen a too-narrow initial
+	//    workspace mask after construction. Confirmed on real hardware:
+	//    passing just one workspace at construction and calling
+	//    SetWorkspaces(B_ALL_WORKSPACES) afterward left the window
+	//    permanently stuck on that one workspace only -- the call simply
+	//    never reached the server at all.
+	//
+	// The only fix for both is to compute the FULL target row up front
+	// and pass it directly as the constructor's workspace argument.
+	// 'wkfs' mirrors Desktop::WorkspacesForScreen() exactly, so this
+	// never re-derives the row/column formula client-side.
+	BMessenger appServer("application/x-vnd.haiku-app_server");
+	if (!appServer.IsValid())
+		return B_CURRENT_WORKSPACE;
+
+	BMessage request('wkfs');
+	request.AddInt32("screen", screenIndex);
+
+	BMessage reply;
+	uint32 workspaces = 0;
+	if (appServer.SendMessage(&request, &reply) == B_OK)
+		reply.FindUInt32("workspaces", &workspaces);
+
+	return workspaces != 0 ? workspaces : (uint32)B_CURRENT_WORKSPACE;
+}
+
+
 SurrogateDesktopWindow::SurrogateDesktopWindow(int32 screenIndex)
 	:
 	BWindow(_ScreenFrame(screenIndex), "Desktop", kDesktopWindowLook,
@@ -70,7 +114,7 @@ SurrogateDesktopWindow::SurrogateDesktopWindow(int32 screenIndex)
 		B_NOT_MOVABLE | B_WILL_ACCEPT_FIRST_CLICK | B_NOT_ZOOMABLE
 			| B_NOT_CLOSABLE | B_NOT_MINIMIZABLE | B_NOT_RESIZABLE
 			| B_ASYNCHRONOUS_CONTROLS,
-		B_ALL_WORKSPACES),
+		_TargetWorkspaces(screenIndex)),
 	fScreenIndex(screenIndex),
 	fBackgroundView(NULL),
 	fShelf(NULL)

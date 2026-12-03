@@ -17,5 +17,7 @@ resource app_version
 // Multi-GPU: launched once per active secondary GPU, each under its own
 // runtime-constructed signature (see SurrogateDesktopApp.cpp) -- the
 // registrar must never refuse a second launch of this same on-disk
-// signature as "already running".
-resource app_flags B_MULTIPLE_LAUNCH;
+// signature as "already running". B_BACKGROUND_APP keeps it (like the
+// real Desktop/Deskbar) out of Deskbar's own running-applications list --
+// confirmed via BarApp.cpp, which checks exactly this flag.
+resource app_flags B_MULTIPLE_LAUNCH | B_BACKGROUND_APP;

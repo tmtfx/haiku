@@ -21,6 +21,7 @@ public:
 
 private:
 	static		BRect				_ScreenFrame(int32 screenIndex);
+	static		uint32				_TargetWorkspaces(int32 screenIndex);
 			BString				_QueryBdf(int32 screenIndex) const;
 			void				_InitShelf();
 

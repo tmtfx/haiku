@@ -4565,8 +4565,31 @@ ServerWindow::MakeWindow(BRect frame, const char* name,
 	// screen). Never rebound after this: see Window::AllocateBackingStore()/
 	// FreeBackingStore() for the one safe, unrelated exception (a
 	// temporary offscreen bitmap swap for the 2D compositor).
-	Screen* targetScreen = fDesktop->ScreenForWorkspace(
-		fDesktop->CurrentWorkspace());
+	//
+	// Exception: a window that explicitly requests a SPECIFIC workspace
+	// (not B_CURRENT_WORKSPACE, not B_ALL_WORKSPACES) binds to that
+	// workspace's own screen instead, regardless of which workspace
+	// currently has focus. Needed for a window created by a
+	// background/boot-launched process (eg. the surrogate Desktop app,
+	// one instance per secondary GPU) that must land on a specific GPU
+	// independent of wherever the interactive user happens to be
+	// looking right now -- confirmed on real hardware that without this,
+	// such a window was always bound to whichever screen owned
+	// CurrentWorkspace() at boot (always the primary), regardless of
+	// which GPU it actually asked for.
+	Screen* targetScreen = NULL;
+	if (workspace != B_CURRENT_WORKSPACE && workspace != B_ALL_WORKSPACES) {
+		for (int32 i = 0; i < 32; i++) {
+			if ((workspace & (1UL << i)) != 0) {
+				targetScreen = fDesktop->ScreenForWorkspace(i);
+				break;
+			}
+		}
+	}
+	if (targetScreen == NULL) {
+		targetScreen = fDesktop->ScreenForWorkspace(
+			fDesktop->CurrentWorkspace());
+	}
 	::HWInterface* targetInterface = targetScreen->HWInterface();
 
 	// Multi-GPU: B_ALL_WORKSPACES must mean "every workspace belonging to
