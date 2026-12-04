@@ -194,6 +194,21 @@ SurrogateDeskbarWindow::MessageReceived(BMessage* message)
 			_LaunchSpielBarLite();
 			break;
 
+		case 'TASK':
+			// Multi-GPU: forwarded here by the real Deskbar's own
+			// TBarApp::MessageReceived() -- the triggering app's
+			// frontmost window lives on THIS screen, so its TSwitcherWindow
+			// (bound to the primary's own DrawingEngine) could never have
+			// shown anything useful here anyway. No held-key/release
+			// tracking is available over this forwarded message (BWindow::
+			// _Switcher() only ever sends the first key-down, never a
+			// key-up), so this can't reproduce the real switcher's
+			// hold-to-browse popup -- each Ctrl+Tab press instead steps to
+			// the next window in this screen's own list and activates it
+			// immediately, reusing the same list Phase 3 already built.
+			_SwitchToNextWindow();
+			break;
+
 		default:
 			BWindow::MessageReceived(message);
 			break;
@@ -320,6 +335,28 @@ SurrogateDeskbarWindow::_ActivateSelectedWindow()
 	// Deskbar's own window list, same underlying mechanism.
 	do_window_action(item->Token(), B_BRING_TO_FRONT, BRect(0, 0, 0, 0),
 		false);
+}
+
+
+void
+SurrogateDeskbarWindow::_SwitchToNextWindow()
+{
+	// Multi-GPU: re-filter right now rather than trusting the last
+	// periodic refresh -- Ctrl+Tab should always step relative to this
+	// screen's actual current window set, not a snapshot up to
+	// kRefreshInterval stale.
+	_RefreshWindowList();
+
+	int32 count = fWindowList->CountItems();
+	if (count == 0)
+		return;
+
+	int32 next = fWindowList->CurrentSelection() + 1;
+	if (next < 0 || next >= count)
+		next = 0;
+
+	fWindowList->Select(next);
+	_ActivateSelectedWindow();
 }
 
 

@@ -31,6 +31,7 @@ private:
 			void				_RefreshWindowList();
 			void				_ActivateSelectedWindow();
 			void				_LaunchSpielBarLite();
+			void				_SwitchToNextWindow();
 
 			int32				fScreenIndex;
 			BStringView*		fClockView;

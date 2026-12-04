@@ -37,13 +37,31 @@ class SurrogateDeskbarApp : public BApplication {
 public:
 	SurrogateDeskbarApp(const char* signature, int32 screenIndex)
 		:
-		BApplication(signature)
+		BApplication(signature),
+		fWindow(NULL)
 	{
-		SurrogateDeskbarWindow* window
-			= new(std::nothrow) SurrogateDeskbarWindow(screenIndex);
-		if (window != NULL)
-			window->Show();
+		fWindow = new(std::nothrow) SurrogateDeskbarWindow(screenIndex);
+		if (fWindow != NULL)
+			fWindow->Show();
 	}
+
+	virtual void MessageReceived(BMessage* message)
+	{
+		// Multi-GPU: a message sent to this app's own signature (eg. the
+		// real Deskbar forwarding a Ctrl+Tab 'TASK' request, see
+		// BarApp.cpp's own 'TASK' handler) reaches BApplication's
+		// handler, not the window directly -- forward the one the
+		// window actually needs to react to.
+		if (message->what == 'TASK' && fWindow != NULL) {
+			BMessenger(fWindow).SendMessage(message);
+			return;
+		}
+
+		BApplication::MessageReceived(message);
+	}
+
+private:
+	SurrogateDeskbarWindow* fWindow;
 };
 
 

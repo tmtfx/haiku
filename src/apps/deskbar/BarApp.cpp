@@ -73,6 +73,10 @@ All rights reserved.
 
 #include "icons.h"
 
+#include <WindowInfo.h>
+
+#include <stdlib.h>
+
 
 BLocker TBarApp::sSubscriberLock;
 BList TBarApp::sBarTeamInfoList;
@@ -84,6 +88,74 @@ const uint32 kShowDeskbarMenu		= 'BeMn';
 const uint32 kShowTeamMenu			= 'TmMn';
 const uint32 kRaiseBtn				= 'RZBT';
 const uint32 kPressBtn				= 'PRBT';
+
+
+// Multi-GPU: which GPU (gScreenManager discovery index, 0 == the primary
+// by construction -- see MULTIGPU_PLAN.md's "Seventeenth round") a given
+// team's own frontmost window currently lives on. Used by the 'TASK'
+// handler below to route Ctrl+Tab to that screen's own surrogate
+// Deskbar instead of this (the real, primary-only) Deskbar's own
+// TSwitcherWindow, which can never actually render on a different
+// screen's DrawingEngine. Returns 0 (the primary) if nothing can be
+// resolved -- the existing, unchanged local-switcher behavior.
+static int32
+screen_index_for_team(team_id team)
+{
+	int32 tokenCount;
+	int32* tokens = get_token_list(team, &tokenCount);
+	if (tokens == NULL)
+		return 0;
+
+	uint32 windowWorkspaces = 0;
+	bool found = false;
+	for (int32 i = 0; i < tokenCount && !found; i++) {
+		client_window_info* info = get_window_info(tokens[i]);
+		if (info == NULL)
+			continue;
+
+		// layer > 2: an ordinary, visible window -- same filter this
+		// file's own IsVisibleInCurrentWorkspace()-style checks use
+		// elsewhere, and the one SurrogateDeskbarWindow's own window
+		// list uses.
+		if (info->layer > 2 && info->workspaces != 0) {
+			windowWorkspaces = info->workspaces;
+			found = true;
+		}
+		free(info);
+	}
+	free(tokens);
+
+	if (!found)
+		return 0;
+
+	BMessenger appServer("application/x-vnd.haiku-app_server");
+	if (!appServer.IsValid())
+		return 0;
+
+	BMessage countRequest('cnts');
+	BMessage countReply;
+	if (appServer.SendMessage(&countRequest, &countReply) != B_OK)
+		return 0;
+
+	int32 screenCount = 0;
+	countReply.FindInt32("count", &screenCount);
+
+	for (int32 screen = 0; screen < screenCount; screen++) {
+		BMessage request('wkfs');
+		request.AddInt32("screen", screen);
+		BMessage reply;
+		if (appServer.SendMessage(&request, &reply) != B_OK)
+			continue;
+
+		uint32 workspaces = 0;
+		reply.FindUInt32("workspaces", &workspaces);
+		if ((workspaces & windowWorkspaces) != 0)
+			return screen;
+	}
+
+	return 0;
+}
+
 
 int
 main()
@@ -696,8 +768,28 @@ TBarApp::MessageReceived(BMessage* message)
 		}
 
 		case 'TASK':
+		{
+			int32 team;
+			int32 screenIndex = 0;
+			if (message->FindInt32("team", &team) == B_OK)
+				screenIndex = screen_index_for_team(team);
+
+			if (screenIndex > 0) {
+				BString signature(
+					"application/x-vnd.Haiku-SurrogateDeskbar-gpu");
+				signature << screenIndex;
+				BMessenger surrogate(signature.String());
+				if (surrogate.IsValid()) {
+					surrogate.SendMessage(message);
+					break;
+				}
+				// Not reachable for some reason -- fall through to the
+				// local switcher rather than silently doing nothing.
+			}
+
 			fSwitcherMessenger.SendMessage(message);
 			break;
+		}
 
 		case kSuspendSystem:
 			// TODO: Call BRoster?
