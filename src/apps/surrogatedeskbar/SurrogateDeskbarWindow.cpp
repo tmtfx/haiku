@@ -13,7 +13,6 @@
 #include <new>
 
 #include <Button.h>
-#include <DateTime.h>
 #include <InterfaceDefs.h>
 #include <ListView.h>
 #include <Message.h>
@@ -32,6 +31,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <time.h>
 
 #include <utility>
 #include <vector>
@@ -249,12 +249,19 @@ SurrogateDeskbarWindow::_UpdateClock()
 	if (fClockView == NULL)
 		return;
 
-	BDateTime now;
-	now.SetTime_t(time(NULL));
+	// Multi-GPU: BDateTime::SetTime_t() breaks a time_t down as literal
+	// UTC with no timezone conversion at all (confirmed by reading its
+	// own implementation) -- the real Deskbar's own clock (TimeView.cpp)
+	// uses localtime() instead, which is what actually applies the
+	// system's configured timezone. Matching that here instead of
+	// BDateTime is what fixes the surrogate clock reading GMT.
+	time_t now = time(NULL);
+	struct tm localTime;
+	localtime_r(&now, &localTime);
 
 	char text[16];
-	snprintf(text, sizeof(text), "%02d:%02d", now.Time().Hour(),
-		now.Time().Minute());
+	snprintf(text, sizeof(text), "%02d:%02d", localTime.tm_hour,
+		localTime.tm_min);
 	fClockView->SetText(text);
 }
 
