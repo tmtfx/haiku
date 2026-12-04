@@ -1638,8 +1638,27 @@ Desktop::MoveWindowBy(Window* window, float x, float y, int32 workspace)
 
 	if (workspace == -1)
 		workspace = fCurrentWorkspace;
-	if (!window->IsVisible() || workspace != fCurrentWorkspace) {
-		if (workspace != fCurrentWorkspace) {
+
+	// Multi-GPU: whether "workspace" is actually being displayed live
+	// right now, on ITS OWN screen -- not whether it's the one with
+	// global focus. A window being moved on a secondary screen's own
+	// currently-displayed workspace is genuinely visible there in real
+	// time and must actually move on screen (the branch below); only a
+	// workspace that isn't being shown anywhere should fall back to
+	// anchor-only bookkeeping. Without this, moving a window on a
+	// secondary screen while the primary had focus never actually moved
+	// it -- only its workspace anchor silently drifted away from its
+	// real, unchanged on-screen position, by the exact move delta, every
+	// single time. The next cross-screen switch back to that workspace
+	// then "caught up" by snapping the window to that drifted anchor,
+	// which is what made it look like it jumped to an arbitrary fixed
+	// point.
+	Screen* workspaceScreen = ScreenForWorkspace(workspace);
+	bool workspaceIsDisplayed = workspaceScreen != NULL
+		&& workspaceScreen->DisplayedWorkspace() == workspace;
+
+	if (!window->IsVisible() || !workspaceIsDisplayed) {
+		if (!workspaceIsDisplayed) {
 			WindowStack* stack = window->GetWindowStack();
 			if (stack != NULL) {
 				for (int32 s = 0; s < stack->CountWindows(); s++) {
@@ -1676,8 +1695,22 @@ Desktop::MoveWindowBy(Window* window, float x, float y, int32 workspace)
 
 	window->MoveBy((int32)x, (int32)y);
 
+	// Multi-GPU: keep this workspace's own anchor for the window in sync
+	// with its real new position right away, instead of relying solely
+	// on the "leaving workspace" bookkeeping in _SetWorkspace() to
+	// refresh it -- that bookkeeping is deliberately skipped for a
+	// cross-screen departure (a screen that isn't being left at all has
+	// no reason to touch its own windows), so a window that's only ever
+	// left by jumping to a DIFFERENT screen would otherwise never get
+	// its anchor refreshed again after this point. Confirmed on real
+	// hardware: without this, a window on a secondary screen snapped
+	// back to a stale, no-longer-accurate position every time that
+	// screen's workspace was re-entered, regardless of how many times
+	// it had actually (and correctly) been moved since.
+	window->Anchor(workspace).position = window->Frame().LeftTop();
+
 	BRegion background;
-	_RebuildClippingForAllWindows(background);
+	_RebuildClippingForAllWindows(background, workspace);
 
 	if ((window->Flags() & kWindowAlphaCompositingFlag) == 0) {
 		// construct the region that is possible to be blitted
@@ -1726,11 +1759,11 @@ Desktop::MoveWindowBy(Window* window, float x, float y, int32 workspace)
 	}
 
 	if (fCompositor2DEnabled) {
-		CompositeDirtyRegion(newDirtyRegion);
+		CompositeDirtyRegion(newDirtyRegion, workspace);
 	} else {
-		MarkDirty(newDirtyRegion);
+		MarkDirty(newDirtyRegion, workspace);
 	}
-	_SetBackground(background);
+	_SetBackground(background, workspaceScreen);
 	_WindowChanged(window);
 
 	// resume direct frame buffer access
