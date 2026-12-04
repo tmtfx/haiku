@@ -13,11 +13,16 @@
 #include <new>
 
 #include <Button.h>
+#include <File.h>
+#include <FindDirectory.h>
 #include <InterfaceDefs.h>
+#include <LayoutBuilder.h>
 #include <ListView.h>
 #include <Message.h>
 #include <MessageRunner.h>
 #include <Messenger.h>
+#include <Path.h>
+#include <RadioButton.h>
 #include <Rect.h>
 #include <Roster.h>
 #include <Screen.h>
@@ -41,6 +46,9 @@ static const uint32 kMsgLaunchSpielBarLite = 'lsbl';
 static const uint32 kMsgRefreshWindowList = 'rfwl';
 static const uint32 kMsgUpdateClock = 'updc';
 static const uint32 kMsgActivateWindow = 'actw';
+static const uint32 kMsgModeBackground = 'MdBg';
+static const uint32 kMsgModeAutoRaise = 'MdAr';
+static const uint32 kMsgConfigClosed = 'CfgC';
 
 static const bigtime_t kRefreshInterval = 1500000;	// 1.5s
 static const bigtime_t kClockInterval = 30000000;	// 30s
@@ -64,6 +72,122 @@ public:
 
 private:
 	int32 fToken;
+};
+
+
+// Multi-GPU: tracks the mouse the same way the real Deskbar's own
+// TBarView does (BarView.cpp) -- B_POINTER_EVENTS/B_NO_POINTER_HISTORY
+// (enabled only in auto-raise mode, see SurrogateDeskbarWindow::SetMode())
+// delivers MouseMoved() even while the cursor is outside this view's own
+// bounds, which is what lets "mouse approaches from outside" be detected
+// at all without a separate polling thread (c.f. the much heavier,
+// general-purpose src/apps/autoraise/ mechanism, not used here).
+class TopView : public BView {
+public:
+	TopView(BRect frame, SurrogateDeskbarWindow* owner)
+		:
+		BView(frame, "top", B_FOLLOW_ALL, B_WILL_DRAW | B_FRAME_EVENTS),
+		fOwner(owner)
+	{
+	}
+
+	virtual void MouseDown(BPoint where)
+	{
+		fOwner->HandleMouseDown();
+		BView::MouseDown(where);
+	}
+
+	virtual void MouseMoved(BPoint where, uint32 transit,
+		const BMessage* dragMessage)
+	{
+		// Multi-GPU: same trick TBarView::MouseMoved() uses -- while the
+		// mouse is outside this view's own bounds, "where" (view-local)
+		// is clamped/stale; the real screen position is only available
+		// from the message itself.
+		BMessage* currentMessage = Window()->CurrentMessage();
+		BPoint whereScreen = currentMessage != NULL
+			? currentMessage->GetPoint("screen_where", ConvertToScreen(where))
+			: ConvertToScreen(where);
+
+		fOwner->HandleMouseMoved(whereScreen);
+		BView::MouseMoved(where, transit, dragMessage);
+	}
+
+private:
+	SurrogateDeskbarWindow* fOwner;
+};
+
+
+// Multi-GPU: the config popup SpielBarLite's new settings button asks
+// this screen's own SurrogateDeskbar to show (see kMsgShowDeskbarConfig)
+// -- just the background/auto-raise choice, applied immediately on
+// selection.
+class ConfigWindow : public BWindow {
+public:
+	ConfigWindow(SurrogateDeskbarWindow* owner, DeskbarRaiseMode currentMode)
+		:
+		BWindow(BRect(100, 100, 420, 210), "SurrogateDeskbar settings",
+			B_TITLED_WINDOW_LOOK, B_NORMAL_WINDOW_FEEL,
+			B_NOT_ZOOMABLE | B_NOT_RESIZABLE | B_AUTO_UPDATE_SIZE_LIMITS
+				| B_CLOSE_ON_ESCAPE),
+		fOwner(owner)
+	{
+		BRadioButton* backgroundRadio = new BRadioButton("background",
+			"Background (click the clock to bring it forward)",
+			new BMessage(kMsgModeBackground));
+		BRadioButton* autoRaiseRadio = new BRadioButton("autoraise",
+			"Auto-raise when the mouse approaches",
+			new BMessage(kMsgModeAutoRaise));
+
+		if (currentMode == kDeskbarModeAutoRaise)
+			autoRaiseRadio->SetValue(B_CONTROL_ON);
+		else
+			backgroundRadio->SetValue(B_CONTROL_ON);
+
+		BButton* closeButton = new BButton("close", "Close",
+			new BMessage(B_QUIT_REQUESTED));
+
+		BLayoutBuilder::Group<>(this, B_VERTICAL, 10)
+			.SetInsets(10)
+			.Add(backgroundRadio)
+			.Add(autoRaiseRadio)
+			.AddGlue()
+			.AddGroup(B_HORIZONTAL)
+				.AddGlue()
+				.Add(closeButton)
+			.End()
+			.End();
+
+		backgroundRadio->SetTarget(this);
+		autoRaiseRadio->SetTarget(this);
+		closeButton->SetTarget(this);
+	}
+
+	virtual void MessageReceived(BMessage* message)
+	{
+		switch (message->what) {
+			case kMsgModeBackground:
+				fOwner->SetMode(kDeskbarModeBackground);
+				break;
+
+			case kMsgModeAutoRaise:
+				fOwner->SetMode(kDeskbarModeAutoRaise);
+				break;
+
+			default:
+				BWindow::MessageReceived(message);
+				break;
+		}
+	}
+
+	virtual bool QuitRequested()
+	{
+		BMessenger(fOwner).SendMessage(kMsgConfigClosed);
+		return true;
+	}
+
+private:
+	SurrogateDeskbarWindow* fOwner;
 };
 
 }	// namespace
@@ -119,24 +243,34 @@ SurrogateDeskbarWindow::_TargetWorkspaces(int32 screenIndex)
 
 SurrogateDeskbarWindow::SurrogateDeskbarWindow(int32 screenIndex)
 	:
+	// Multi-GPU: B_NORMAL_WINDOW_FEEL, not B_FLOATING_ALL_WINDOW_FEEL --
+	// the old hardcoded "always on top" made a maximized window on a
+	// secondary screen permanently unusable, covered by this panel. Both
+	// of the two modes below (see DeskbarRaiseMode) share this same base
+	// feel; auto-raise only ever *temporarily* switches to floating (see
+	// _RaiseDeskbar()), mirroring the real Deskbar's own mechanism.
 	BWindow(_InitialFrame(screenIndex), "Deskbar", B_BORDERED_WINDOW_LOOK,
-		B_FLOATING_ALL_WINDOW_FEEL,
+		B_NORMAL_WINDOW_FEEL,
 		B_WILL_ACCEPT_FIRST_CLICK | B_NOT_ZOOMABLE | B_NOT_CLOSABLE
 			| B_NOT_MINIMIZABLE | B_NOT_MOVABLE | B_NOT_RESIZABLE
 			| B_AVOID_FRONT | B_ASYNCHRONOUS_CONTROLS,
 		_TargetWorkspaces(screenIndex)),
 	fScreenIndex(screenIndex),
+	fTopView(NULL),
 	fClockView(NULL),
 	fLauncherButton(NULL),
 	fWindowList(NULL),
 	fClockRunner(NULL),
 	fRefreshRunner(NULL),
-	fToaster(NULL)
+	fToaster(NULL),
+	fMode(kDeskbarModeBackground),
+	fIsRaised(false),
+	fConfigWindow(NULL)
 {
-	BView* topView = new BView(Bounds(), "top", B_FOLLOW_ALL,
-		B_WILL_DRAW | B_FRAME_EVENTS);
+	TopView* topView = new TopView(Bounds(), this);
 	topView->SetViewColor(ui_color(B_PANEL_BACKGROUND_COLOR));
 	AddChild(topView);
+	fTopView = topView;
 
 	BRect bounds = topView->Bounds();
 
@@ -163,6 +297,10 @@ SurrogateDeskbarWindow::SurrogateDeskbarWindow(int32 screenIndex)
 	fLauncherButton->SetTarget(this);
 	fWindowList->SetTarget(this);
 
+	_LoadMode();
+	if (fMode == kDeskbarModeAutoRaise)
+		fTopView->SetEventMask(B_POINTER_EVENTS, B_NO_POINTER_HISTORY);
+
 	_UpdateClock();
 	_RefreshWindowList();
 
@@ -180,6 +318,9 @@ SurrogateDeskbarWindow::~SurrogateDeskbarWindow()
 
 	if (fToaster != NULL)
 		fToaster->PostMessage(B_QUIT_REQUESTED);
+
+	if (fConfigWindow != NULL)
+		fConfigWindow->PostMessage(B_QUIT_REQUESTED);
 }
 
 
@@ -216,6 +357,18 @@ SurrogateDeskbarWindow::MessageReceived(BMessage* message)
 			// The toaster already posted its own B_QUIT_REQUESTED; just
 			// drop our now-stale pointer to it.
 			fToaster = NULL;
+			break;
+
+		case kMsgShowDeskbarConfig:
+			// Multi-GPU: sent by SpielBarLite's own settings button (same
+			// screen, same per-GPU signature it already knows).
+			_ShowConfigWindow();
+			break;
+
+		case kMsgConfigClosed:
+			// The config window already posted its own B_QUIT_REQUESTED;
+			// just drop our now-stale pointer to it.
+			fConfigWindow = NULL;
 			break;
 
 		default:
@@ -497,4 +650,174 @@ SurrogateDeskbarWindow::_LaunchSpielBarLite()
 	topArg << "--anchor-top=" << (int32)myFrame.top;
 	const char* args[] = { gpuArg.String(), leftArg.String(), topArg.String() };
 	be_roster->Launch("application/x-vnd.Haiku-SpielBarLite", 3, args);
+}
+
+
+BString
+SurrogateDeskbarWindow::_QueryBdf() const
+{
+	BString bdf;
+
+	BMessenger appServer("application/x-vnd.haiku-app_server");
+	if (!appServer.IsValid())
+		return bdf;
+
+	BMessage request('gbdf');
+	request.AddInt32("screen", fScreenIndex);
+
+	BMessage reply;
+	if (appServer.SendMessage(&request, &reply) == B_OK)
+		reply.FindString("bdf", &bdf);
+
+	return bdf;
+}
+
+
+BString
+SurrogateDeskbarWindow::_SettingsPath() const
+{
+	BPath path;
+	if (find_directory(B_USER_SETTINGS_DIRECTORY, &path) != B_OK)
+		return BString();
+
+	// Multi-GPU: same BDF-keyed naming convention as GPUDesktop's own
+	// per-screen settings files -- falls back to the raw discovery index
+	// only if this card doesn't expose a PCI BDF.
+	BString bdf = _QueryBdf();
+
+	BString fileName("surrogate_deskbar_mode_");
+	if (bdf.Length() > 0)
+		fileName << bdf;
+	else
+		fileName << fScreenIndex;
+
+	path.Append(fileName.String());
+	return BString(path.Path());
+}
+
+
+void
+SurrogateDeskbarWindow::_LoadMode()
+{
+	fMode = kDeskbarModeBackground;
+
+	BString pathString = _SettingsPath();
+	if (pathString.Length() == 0)
+		return;
+
+	BFile file(pathString.String(), B_READ_ONLY);
+	if (file.InitCheck() != B_OK)
+		return;
+
+	BMessage settings;
+	if (settings.Unflatten(&file) != B_OK)
+		return;
+
+	int32 mode = kDeskbarModeBackground;
+	if (settings.FindInt32("mode", &mode) == B_OK
+		&& mode == kDeskbarModeAutoRaise) {
+		fMode = kDeskbarModeAutoRaise;
+	}
+}
+
+
+void
+SurrogateDeskbarWindow::_SaveMode()
+{
+	BString pathString = _SettingsPath();
+	if (pathString.Length() == 0)
+		return;
+
+	BFile file(pathString.String(),
+		B_WRITE_ONLY | B_CREATE_FILE | B_ERASE_FILE);
+	if (file.InitCheck() != B_OK)
+		return;
+
+	BMessage settings;
+	settings.AddInt32("mode", (int32)fMode);
+	settings.Flatten(&file);
+}
+
+
+void
+SurrogateDeskbarWindow::SetMode(DeskbarRaiseMode mode)
+{
+	if (fMode == mode)
+		return;
+
+	fMode = mode;
+
+	if (fMode == kDeskbarModeAutoRaise) {
+		fTopView->SetEventMask(B_POINTER_EVENTS, B_NO_POINTER_HISTORY);
+	} else {
+		fTopView->SetEventMask(0);
+		if (fIsRaised)
+			_RaiseDeskbar(false);
+	}
+
+	_SaveMode();
+}
+
+
+void
+SurrogateDeskbarWindow::HandleMouseMoved(BPoint screenWhere)
+{
+	if (fMode != kDeskbarModeAutoRaise)
+		return;
+
+	if (Frame().Contains(screenWhere)) {
+		if (!fIsRaised)
+			_RaiseDeskbar(true);
+	} else {
+		if (fIsRaised)
+			_RaiseDeskbar(false);
+	}
+}
+
+
+void
+SurrogateDeskbarWindow::HandleMouseDown()
+{
+	// Multi-GPU: mirrors TBarView::MouseDown()'s own condition exactly --
+	// only the "background" mode needs an explicit Activate() to come
+	// forward on click (B_AVOID_FRONT otherwise suppresses the usual
+	// click-to-front behavior). Auto-raise mode already brings itself
+	// forward via proximity, so a click there shouldn't also fight over
+	// system-wide activation.
+	if (fMode == kDeskbarModeBackground)
+		Activate(true);
+}
+
+
+void
+SurrogateDeskbarWindow::_RaiseDeskbar(bool raise)
+{
+	fIsRaised = raise;
+
+	// Multi-GPU: identical trick to the real Deskbar's own TBarView::
+	// RaiseDeskbar() -- briefly switching to B_FLOATING_ALL_WINDOW_FEEL
+	// moves this window to the front of the stacking order, then
+	// immediately reverting to B_NORMAL_WINDOW_FEEL leaves it there
+	// without making it permanently float above everything (which is
+	// exactly the "always on top" behavior this whole feature exists to
+	// avoid).
+	if (raise) {
+		SetFeel(B_FLOATING_ALL_WINDOW_FEEL);
+		SetFeel(B_NORMAL_WINDOW_FEEL);
+	} else
+		SendBehind(this);
+}
+
+
+void
+SurrogateDeskbarWindow::_ShowConfigWindow()
+{
+	if (fConfigWindow != NULL) {
+		fConfigWindow->Activate(true);
+		return;
+	}
+
+	fConfigWindow = new(std::nothrow) ConfigWindow(this, fMode);
+	if (fConfigWindow != NULL)
+		fConfigWindow->Show();
 }

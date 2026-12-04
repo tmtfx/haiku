@@ -68,6 +68,7 @@ enum {
 	kMsgApplyFilter = '_AFI',
 	kMsgDeleteFilter = '_DFI',
 	kMsgDelayedClose = '_DCL',
+	kMsgConfigureDeskbar = 'CfgD',
 
 	kShowApps = 'ShAp',
 	kShowDemos = 'ShDe',
@@ -88,7 +89,8 @@ enum {
 	kIconRecentDocs = 1070,
 	kIconFavorites = 1090,
 	kIconPreferences = 1130,
-	kIconDemos = 1140
+	kIconDemos = 1140,
+	kIconConfig = 1150
 };
 
 // -------------------------------------------------------------
@@ -937,12 +939,15 @@ public:
 		fActionStrip = new ButtonStripView("action_strip", false);
 
 		ShutdownButton* shutdownBtn = new ShutdownButton("shutdown", kIconShutdown);
+		IconButton* configBtn = new IconButton("config", kIconConfig, new BMessage(kMsgConfigureDeskbar));
 		IconButton* aboutBtn = new IconButton("about", kIconAbout, new BMessage(kMsgAbout));
 
 		shutdownBtn->SetToolTip(B_TRANSLATE("Shutdown"));
+		configBtn->SetToolTip(B_TRANSLATE("SurrogateDeskbar settings"));
 		aboutBtn->SetToolTip(B_TRANSLATE("About"));
 
 		fActionStrip->AddButton(shutdownBtn);
+		fActionStrip->AddButton(configBtn);
 		fActionStrip->AddButton(aboutBtn);
 		
 		fMainList = new UnifiedListView("main_list");
@@ -1140,7 +1145,22 @@ public:
 				fActionStrip->SetActiveButton(fActionStrip->IndexOfButton(kMsgAbout));
 
 				break;
-				
+
+			case kMsgConfigureDeskbar: {
+				// Multi-GPU: ask THIS screen's own SurrogateDeskbar to show
+				// its background/auto-raise config popup -- forwarded via
+				// SurrogateDeskbarApp::MessageReceived(), same pattern as
+				// the 'TASK' Ctrl+Tab routing.
+				BString signature(
+					"application/x-vnd.Haiku-SurrogateDeskbar-gpu");
+				signature << fScreenIndex;
+				BMessenger surrogate(signature.String());
+				if (surrogate.IsValid())
+					surrogate.SendMessage('SDCF');
+				break;
+			}
+
+
 			case kMsgShutDown: {
 				BRoster r;
 				BRoster::Private rp(r);
