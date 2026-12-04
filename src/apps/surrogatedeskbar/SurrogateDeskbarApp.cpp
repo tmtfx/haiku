@@ -52,7 +52,8 @@ public:
 		// BarApp.cpp's own 'TASK' handler) reaches BApplication's
 		// handler, not the window directly -- forward the one the
 		// window actually needs to react to.
-		if ((message->what == 'TASK' || message->what == kMsgShowDeskbarConfig)
+		if ((message->what == 'TASK' || message->what == kMsgShowDeskbarConfig
+				|| message->what == kMsgSpielBarLiteQuit)
 			&& fWindow != NULL) {
 			BMessenger(fWindow).SendMessage(message);
 			return;

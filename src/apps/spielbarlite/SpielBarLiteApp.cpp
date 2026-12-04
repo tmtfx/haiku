@@ -69,6 +69,7 @@ enum {
 	kMsgDeleteFilter = '_DFI',
 	kMsgDelayedClose = '_DCL',
 	kMsgConfigureDeskbar = 'CfgD',
+	kMsgSpielBarLiteQuit = 'SBLQ',
 
 	kShowApps = 'ShAp',
 	kShowDemos = 'ShDe',
@@ -1002,6 +1003,16 @@ public:
 	~DeskbarWindow() {
 		delete fDebounceRunner;
 		delete fCloseRunner;
+
+		// Multi-GPU: let this screen's own SurrogateDeskbar know right
+		// away that its launcher button should un-press, instead of
+		// waiting for its own periodic (up to 1.5s) liveness check to
+		// notice we're gone.
+		BString signature("application/x-vnd.Haiku-SurrogateDeskbar-gpu");
+		signature << fScreenIndex;
+		BMessenger surrogate(signature.String());
+		if (surrogate.IsValid())
+			surrogate.SendMessage(kMsgSpielBarLiteQuit);
 	}
 	
 	void WindowActivated(bool active) override {

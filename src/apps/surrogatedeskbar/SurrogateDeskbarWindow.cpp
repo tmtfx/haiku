@@ -283,6 +283,12 @@ SurrogateDeskbarWindow::SurrogateDeskbarWindow(int32 screenIndex)
 		"launcher", "Launch" B_UTF8_ELLIPSIS,
 		new BMessage(kMsgLaunchSpielBarLite));
 	fLauncherButton->SetResizingMode(B_FOLLOW_LEFT_RIGHT | B_FOLLOW_TOP);
+	// Multi-GPU: stays visually pressed for as long as this screen's own
+	// SpielBarLite instance is alive (kept in sync by _RefreshWindowList(),
+	// which already queries its existence for the window-list exclusion
+	// above) -- B_TOGGLE_BEHAVIOR is what makes SetValue() actually show
+	// as a sunken/pressed look instead of just a momentary click flash.
+	fLauncherButton->SetBehavior(BButton::B_TOGGLE_BEHAVIOR);
 	topView->AddChild(fLauncherButton);
 
 	fWindowList = new BListView(BRect(5, 60, bounds.right - 5 - B_V_SCROLL_BAR_WIDTH,
@@ -369,6 +375,13 @@ SurrogateDeskbarWindow::MessageReceived(BMessage* message)
 			// The config window already posted its own B_QUIT_REQUESTED;
 			// just drop our now-stale pointer to it.
 			fConfigWindow = NULL;
+			break;
+
+		case kMsgSpielBarLiteQuit:
+			// Multi-GPU: immediate un-press instead of waiting for the
+			// next periodic liveness check in _RefreshWindowList().
+			if (fLauncherButton != NULL)
+				fLauncherButton->SetValue(B_CONTROL_OFF);
 			break;
 
 		default:
@@ -460,6 +473,15 @@ SurrogateDeskbarWindow::_RefreshWindowList()
 	BMessenger spielBarLite(spielBarLiteSignature.String());
 	if (spielBarLite.IsValid())
 		spielBarLiteTeam = spielBarLite.Team();
+
+	// Multi-GPU: keep the launcher button looking pressed for exactly as
+	// long as this screen's own SpielBarLite instance is actually alive
+	// -- reuses the same existence check just made above for the window-
+	// list exclusion, no extra querying needed.
+	if (fLauncherButton != NULL) {
+		fLauncherButton->SetValue(
+			spielBarLite.IsValid() ? B_CONTROL_ON : B_CONTROL_OFF);
+	}
 
 	// Multi-GPU: this window's own team -- excludes not just this very
 	// window itself (its title is literally "Deskbar", which is why it
@@ -634,6 +656,8 @@ SurrogateDeskbarWindow::_LaunchSpielBarLite()
 	BMessenger existing(signature.String());
 	if (existing.IsValid()) {
 		existing.SendMessage(B_SILENT_RELAUNCH);
+		if (fLauncherButton != NULL)
+			fLauncherButton->SetValue(B_CONTROL_ON);
 		return;
 	}
 
@@ -650,6 +674,9 @@ SurrogateDeskbarWindow::_LaunchSpielBarLite()
 	topArg << "--anchor-top=" << (int32)myFrame.top;
 	const char* args[] = { gpuArg.String(), leftArg.String(), topArg.String() };
 	be_roster->Launch("application/x-vnd.Haiku-SpielBarLite", 3, args);
+
+	if (fLauncherButton != NULL)
+		fLauncherButton->SetValue(B_CONTROL_ON);
 }
 
 

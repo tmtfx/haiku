@@ -35,6 +35,11 @@ enum DeskbarRaiseMode {
 // SurrogateDeskbar, asking it to show its config popup.
 static const uint32 kMsgShowDeskbarConfig = 'SDCF';
 
+// Sent by SpielBarLite's own DeskbarWindow destructor to this screen's
+// own SurrogateDeskbar, so the launcher button un-presses immediately
+// instead of waiting for the next periodic liveness check.
+static const uint32 kMsgSpielBarLiteQuit = 'SBLQ';
+
 
 class SurrogateDeskbarWindow : public BWindow {
 public:
