@@ -1501,14 +1501,29 @@ Desktop::ShowWindow(Window* window)
 	window->SetHidden(false);
 	fFocusList.AddWindow(window);
 
-	// If the window is on the current workspace, we'll show it. Special
-	// handling for floating windows, as they can only be shown if their
-	// subset is.
-	if (window->InWorkspace(fCurrentWorkspace)
+	// Multi-GPU: show it if ANY of its own workspaces is the one its own
+	// screen is currently displaying right now -- not just whether it's
+	// on the globally-focused CurrentWorkspace(). A window created on a
+	// secondary screen's own currently-displayed workspace (eg. the
+	// surrogate Desktop app, launched at boot while the primary has
+	// focus) must appear there right away instead of staying invisible
+	// until some later, unrelated workspace switch. Special handling for
+	// floating windows, as they can only be shown if their subset is.
+	int32 displayedWorkspace = _DisplayedWorkspaceFor(window);
+
+	if (displayedWorkspace >= 0
 		|| (window->IsFloating() && _LastFocusSubsetWindow(window) != NULL)) {
-		_ShowWindow(window, true);
+		_ShowWindow(window, true, displayedWorkspace);
 		_UpdateSubsetWorkspaces(window);
-		ActivateWindow(window);
+
+		// Only steal system-wide input focus if this is actually
+		// appearing on the globally-focused screen -- a window popping
+		// up on a different, non-focused screen (or the floating-subset
+		// case above, which is itself tied to the focused screen's own
+		// subset owner) has no business grabbing focus away from
+		// whatever the user is doing elsewhere.
+		if (displayedWorkspace < 0 || displayedWorkspace == fCurrentWorkspace)
+			ActivateWindow(window);
 	} else {
 		// then we don't need to send the fake mouse event either
 		_WindowChanged(window);
@@ -1555,9 +1570,10 @@ Desktop::HideWindow(Window* window, bool fromMinimize)
 		fLockedFocusWindow = NULL;
 	}
 
-	if (window->InWorkspace(fCurrentWorkspace)) {
+	int32 displayedWorkspace = _DisplayedWorkspaceFor(window);
+	if (displayedWorkspace >= 0) {
 		_UpdateSubsetWorkspaces(window);
-		_HideWindow(window);
+		_HideWindow(window, displayedWorkspace);
 		_UpdateFronts();
 	} else
 		_WindowChanged(window);
@@ -3983,6 +3999,32 @@ Desktop::_UpdateSubsetWorkspaces(Window* window, int32 previousIndex,
 			SetWindowWorkspaces(subset, subset->SubsetWorkspaces());
 		}
 	}
+}
+
+
+/*!	Multi-GPU: which of this window's own workspaces (it may belong to
+	more than one, eg. a B_ALL_WORKSPACES window scoped to its own
+	screen's row) is the one its own screen is currently displaying right
+	now, if any -- used instead of a plain InWorkspace(fCurrentWorkspace)
+	check so showing/hiding a window actually reflects a secondary
+	screen's own displayed workspace, not just whichever screen is
+	globally focused. Returns -1 if none of this window's workspaces are
+	currently displayed anywhere.
+*/
+int32
+Desktop::_DisplayedWorkspaceFor(Window* window) const
+{
+	uint32 workspaces = window->Workspaces();
+	for (int32 i = 0; i < kMaxWorkspaces; i++) {
+		if (!workspace_in_workspaces(i, workspaces))
+			continue;
+
+		Screen* screen = ScreenForWorkspace(i);
+		if (screen != NULL && screen->DisplayedWorkspace() == i)
+			return i;
+	}
+
+	return -1;
 }
 
 

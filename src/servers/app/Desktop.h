@@ -386,6 +386,9 @@ private:
 			void				_HideWindow(Window* window,
 									int32 workspace = -1);
 
+			int32				_DisplayedWorkspaceFor(
+									Window* window) const;
+
 			void				_UpdateSubsetWorkspaces(Window* window,
 									int32 previousIndex = -1,
 									int32 newIndex = -1);
