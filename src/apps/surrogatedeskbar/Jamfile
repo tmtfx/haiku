@@ -5,6 +5,7 @@ UsePrivateHeaders interface shared ;
 Application SurrogateDeskbar :
 	SurrogateDeskbarApp.cpp
 	SurrogateDeskbarWindow.cpp
+	SurrogateToaster.cpp
 	: be [ TargetLibsupc++ ]
 	: SurrogateDeskbar.rdef
 	;

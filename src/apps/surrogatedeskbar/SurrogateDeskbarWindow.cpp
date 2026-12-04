@@ -8,11 +8,13 @@
  */
 
 #include "SurrogateDeskbarWindow.h"
+#include "SurrogateToaster.h"
 
 #include <new>
 
 #include <Button.h>
 #include <DateTime.h>
+#include <InterfaceDefs.h>
 #include <ListView.h>
 #include <Message.h>
 #include <MessageRunner.h>
@@ -30,6 +32,9 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+
+#include <utility>
+#include <vector>
 
 
 static const uint32 kMsgLaunchSpielBarLite = 'lsbl';
@@ -125,7 +130,8 @@ SurrogateDeskbarWindow::SurrogateDeskbarWindow(int32 screenIndex)
 	fLauncherButton(NULL),
 	fWindowList(NULL),
 	fClockRunner(NULL),
-	fRefreshRunner(NULL)
+	fRefreshRunner(NULL),
+	fToaster(NULL)
 {
 	BView* topView = new BView(Bounds(), "top", B_FOLLOW_ALL,
 		B_WILL_DRAW | B_FRAME_EVENTS);
@@ -171,6 +177,9 @@ SurrogateDeskbarWindow::~SurrogateDeskbarWindow()
 {
 	delete fClockRunner;
 	delete fRefreshRunner;
+
+	if (fToaster != NULL)
+		fToaster->PostMessage(B_QUIT_REQUESTED);
 }
 
 
@@ -197,16 +206,16 @@ SurrogateDeskbarWindow::MessageReceived(BMessage* message)
 		case 'TASK':
 			// Multi-GPU: forwarded here by the real Deskbar's own
 			// TBarApp::MessageReceived() -- the triggering app's
-			// frontmost window lives on THIS screen, so its TSwitcherWindow
-			// (bound to the primary's own DrawingEngine) could never have
-			// shown anything useful here anyway. No held-key/release
-			// tracking is available over this forwarded message (BWindow::
-			// _Switcher() only ever sends the first key-down, never a
-			// key-up), so this can't reproduce the real switcher's
-			// hold-to-browse popup -- each Ctrl+Tab press instead steps to
-			// the next window in this screen's own list and activates it
-			// immediately, reusing the same list Phase 3 already built.
-			_SwitchToNextWindow();
+			// frontmost window lives on THIS screen, so its
+			// TSwitcherWindow (bound to the primary's own DrawingEngine)
+			// could never have shown anything useful here anyway.
+			_HandleTaskMessage(message);
+			break;
+
+		case kMsgToasterDone:
+			// The toaster already posted its own B_QUIT_REQUESTED; just
+			// drop our now-stale pointer to it.
+			fToaster = NULL;
 			break;
 
 		default:
@@ -357,6 +366,86 @@ SurrogateDeskbarWindow::_SwitchToNextWindow()
 
 	fWindowList->Select(next);
 	_ActivateSelectedWindow();
+}
+
+
+// Multi-GPU: same check the real Switcher.cpp's own IsKeyDown() uses --
+// a plain, universally-available libbe call (get_key_info()), nothing
+// Deskbar-private.
+bool
+SurrogateDeskbarWindow::_IsKeyDown(int32 key)
+{
+	key_info keyInfo;
+	get_key_info(&keyInfo);
+	return (keyInfo.key_states[key >> 3] & (1 << ((7 - key) & 7))) != 0;
+}
+
+
+void
+SurrogateDeskbarWindow::_HandleTaskMessage(BMessage* message)
+{
+	int32 modifiersValue = 0;
+	message->FindInt32("modifiers", &modifiersValue);
+	bool forward = (modifiersValue & B_SHIFT_KEY) == 0;
+
+	if (fToaster != NULL) {
+		// Already mid-session (the hold delay below already elapsed once
+		// for this Ctrl+Tab gesture) -- every subsequent tap just steps,
+		// same as the real Switcher's own "first message calls MainEntry,
+		// subsequent ones call Process()" split.
+		fToaster->Advance(forward);
+		return;
+	}
+
+	// Multi-GPU: same "hair trigger" delay the real Switcher.cpp's own
+	// TSwitchManager::MainEntry() uses (180ms, polled every 20ms) -- a
+	// quick tap switches immediately with no popup; only a Ctrl+Tab held
+	// past this delay shows one. Built from the same plain, universally-
+	// available libbe calls (get_key_info()/modifiers()) that function
+	// uses, nothing Deskbar-private, so it reproduces the primary's own
+	// feel exactly instead of inventing a different threshold.
+	int32 key = 0;
+	message->FindInt32("key", &key);
+
+	bigtime_t timeout = system_time() + 180000;
+	bool quick = false;
+	while (system_time() < timeout) {
+		if (!_IsKeyDown(key) || (modifiers() & B_CONTROL_KEY) == 0) {
+			quick = true;
+			break;
+		}
+		snooze(20000);
+	}
+
+	if (quick) {
+		_SwitchToNextWindow();
+		return;
+	}
+
+	_RefreshWindowList();
+
+	std::vector<std::pair<BString, int32> > windows;
+	for (int32 i = 0; i < fWindowList->CountItems(); i++) {
+		WindowListItem* item
+			= static_cast<WindowListItem*>(fWindowList->ItemAt(i));
+		if (item != NULL)
+			windows.push_back(std::make_pair(BString(item->Text()),
+				item->Token()));
+	}
+
+	if (windows.empty())
+		return;
+
+	int32 startIndex = fWindowList->CurrentSelection();
+	if (startIndex < 0)
+		startIndex = 0;
+
+	fToaster = new(std::nothrow) SurrogateToaster(fScreenIndex,
+		BMessenger(this), windows, startIndex);
+	if (fToaster != NULL) {
+		fToaster->Show();
+		fToaster->Advance(forward);
+	}
 }
 
 

@@ -13,6 +13,7 @@ class BButton;
 class BListView;
 class BMessageRunner;
 class BStringView;
+class SurrogateToaster;
 
 
 class SurrogateDeskbarWindow : public BWindow {
@@ -25,6 +26,7 @@ public:
 private:
 	static		BRect				_InitialFrame(int32 screenIndex);
 	static		uint32				_TargetWorkspaces(int32 screenIndex);
+	static		bool				_IsKeyDown(int32 key);
 
 			uint32				_WorkspaceMask() const;
 			void				_UpdateClock();
@@ -32,6 +34,7 @@ private:
 			void				_ActivateSelectedWindow();
 			void				_LaunchSpielBarLite();
 			void				_SwitchToNextWindow();
+			void				_HandleTaskMessage(BMessage* message);
 
 			int32				fScreenIndex;
 			BStringView*		fClockView;
@@ -39,6 +42,7 @@ private:
 			BListView*			fWindowList;
 			BMessageRunner*		fClockRunner;
 			BMessageRunner*		fRefreshRunner;
+			SurrogateToaster*	fToaster;
 };
 
 
