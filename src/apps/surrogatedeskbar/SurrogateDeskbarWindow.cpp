@@ -301,6 +301,13 @@ SurrogateDeskbarWindow::_RefreshWindowList()
 	if (spielBarLite.IsValid())
 		spielBarLiteTeam = spielBarLite.Team();
 
+	// Multi-GPU: this window's own team -- excludes not just this very
+	// window itself (its title is literally "Deskbar", which is why it
+	// showed up as a same-named entry) but also any other window this
+	// same process owns, eg. the SurrogateToaster popup, the same way
+	// the real Deskbar's own Switcher excludes itself.
+	team_id ownTeam = Team();
+
 	int32 tokenCount;
 	int32* tokens = get_token_list(-1, &tokenCount);
 	if (tokens == NULL)
@@ -315,7 +322,8 @@ SurrogateDeskbarWindow::_RefreshWindowList()
 		// background window (layer == 2) and hidden/non-workspace-
 		// visible windows (layer < 2), same filter Switcher.cpp uses.
 		if (info->layer > 2 && (info->workspaces & myWorkspaces) != 0
-			&& info->name[0] != '\0' && info->team != spielBarLiteTeam) {
+			&& info->name[0] != '\0' && info->team != spielBarLiteTeam
+			&& info->team != ownTeam) {
 			WindowListItem* item = new WindowListItem(info->name,
 				info->server_token);
 			fWindowList->AddItem(item);
