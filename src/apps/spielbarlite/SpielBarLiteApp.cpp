@@ -70,6 +70,7 @@ enum {
 	kMsgDelayedClose = '_DCL',
 
 	kShowApps = 'ShAp',
+	kShowDemos = 'ShDe',
 	kShowRecentApps = 'ShRA',
 	kShowRecentDocs = 'ShRD',
 	kShowPrefs = 'ShPr',
@@ -86,7 +87,8 @@ enum {
 	kIconRecentApps = 1060,
 	kIconRecentDocs = 1070,
 	kIconFavorites = 1090,
-	kIconPreferences = 1130
+	kIconPreferences = 1130,
+	kIconDemos = 1140
 };
 
 // -------------------------------------------------------------
@@ -911,6 +913,7 @@ public:
 		fNavStrip = new ButtonStripView("nav_strip", true);
 
 		IconButton* appsBtn = new IconButton("apps", kIconApps, new BMessage(kShowApps));
+		IconButton* demosBtn = new IconButton("demos", kIconDemos, new BMessage(kShowDemos));
 		IconButton* recentAppsBtn = new IconButton("recent_apps", kIconRecentApps, new BMessage(kShowRecentApps));
 		IconButton* recentDocsBtn = new IconButton("recent_docs", kIconRecentDocs, new BMessage(kShowRecentDocs));
 		IconButton* preferencesBtn = new IconButton("preferences", kIconPreferences, new BMessage(kShowPrefs));
@@ -918,12 +921,14 @@ public:
 
 
 		appsBtn->SetToolTip(B_TRANSLATE("Applications\tCMD+A"));
+		demosBtn->SetToolTip(B_TRANSLATE("Demos\tCMD+D"));
 		recentAppsBtn->SetToolTip(B_TRANSLATE("Recent Applications"));
 		recentDocsBtn->SetToolTip(B_TRANSLATE("Recent Documents"));
 		preferencesBtn->SetToolTip(B_TRANSLATE("Preferences"));
 		favoritesBtn->SetToolTip(B_TRANSLATE("Favorites\tCMD+S"));
 
 		fNavStrip->AddButton(appsBtn);
+		fNavStrip->AddButton(demosBtn);
 		fNavStrip->AddButton(recentAppsBtn);
 		fNavStrip->AddButton(recentDocsBtn);
 		fNavStrip->AddButton(preferencesBtn);
@@ -970,7 +975,8 @@ public:
 			.End();
 		
 		_LoadApplications();
-				
+		_LoadDemos();
+
 		fMainList->SetFlags(fMainList->Flags() & ~B_NAVIGABLE);
 		
 		fFilter->MakeFocus(true);
@@ -982,7 +988,10 @@ public:
 
 		//CenterOnScreen();
 		
-		fNavStrip->InvokeButton(4); //Favorites
+		// Multi-GPU: index 5, not 4 -- the new Demos button occupies slot
+		// 1, shifting every button after it (including Favorites) down
+		// by one.
+		fNavStrip->InvokeButton(5); //Favorites
 	}
 	
 	~DeskbarWindow() {
@@ -1032,7 +1041,15 @@ public:
 				_ApplyFilter("");
 				fNavStrip->SetActiveButton(fNavStrip->IndexOfButton(kShowApps));
 				break;
-			
+
+			case kShowDemos:
+				fCurrentView = kShowDemos;
+				fFilter->SetText("");
+				fFilter->MakeFocus(true);
+				_ApplyFilter("");
+				fNavStrip->SetActiveButton(fNavStrip->IndexOfButton(kShowDemos));
+				break;
+
 			case kShowPrefs:
 				fCurrentView = kShowPrefs;
 				fFilter->SetText("");
@@ -1210,7 +1227,8 @@ private:
 	uint32  fLastViewApplied = 0;
 
 	std::vector<std::pair<BString, UnifiedListItem*>> fAllAppsMaster;
-	
+	std::vector<std::pair<BString, UnifiedListItem*>> fAllDemosMaster;
+
 	void _AddToFavorites(const entry_ref& ref) {
 		BPath userSettings;
 		if (find_directory(B_USER_DESKBAR_DIRECTORY, &userSettings) != B_OK)
@@ -1261,31 +1279,52 @@ private:
 		fMainList->MakeEmpty();
 		fAllAppsMaster.clear();
 		BPath sysPath;
-		
+
 		if (find_directory(B_SYSTEM_APPS_DIRECTORY, &sysPath) == B_OK) {
-			_ScanAppsDirectory(sysPath.Path());
+			_ScanAppsDirectory(sysPath.Path(), fAllAppsMaster);
 		}
-				
+
 		BPath userAppsPath;
 		if (find_directory(B_USER_NONPACKAGED_BIN_DIRECTORY, &userAppsPath) == B_OK) {
-			_ScanAppsDirectory(userAppsPath.Path());
+			_ScanAppsDirectory(userAppsPath.Path(), fAllAppsMaster);
 		}
-		
+
 		if (find_directory(B_USER_APPS_DIRECTORY, &userAppsPath) == B_OK) {
-			_ScanAppsDirectory(userAppsPath.Path());
+			_ScanAppsDirectory(userAppsPath.Path(), fAllAppsMaster);
 		}
-				
+
 		std::sort(fAllAppsMaster.begin(), fAllAppsMaster.end(),
 			[](const auto& a, const auto& b) {
 				return strcasecmp(a.first.String(), b.first.String()) < 0;
 			});
-		
+
 		for (auto& pair : fAllAppsMaster) {
 			fMainList->AddItem(pair.second);
 		}
 	}
-	
-	void _ScanAppsDirectory(const char* dirPath, int depth = 0) {
+
+	void _LoadDemos() {
+		fAllDemosMaster.clear();
+
+		// Multi-GPU: same B_SYSTEM_DIRECTORY + "/demos" path SpielBar v3's
+		// own KnownPaths uses (MimeCatalog.h) -- there's no dedicated
+		// find_directory() constant for it.
+		BPath demosPath;
+		if (find_directory(B_SYSTEM_DIRECTORY, &demosPath) != B_OK)
+			return;
+		demosPath.Append("demos");
+
+		_ScanAppsDirectory(demosPath.Path(), fAllDemosMaster);
+
+		std::sort(fAllDemosMaster.begin(), fAllDemosMaster.end(),
+			[](const auto& a, const auto& b) {
+				return strcasecmp(a.first.String(), b.first.String()) < 0;
+			});
+	}
+
+	void _ScanAppsDirectory(const char* dirPath,
+		std::vector<std::pair<BString, UnifiedListItem*>>& target,
+		int depth = 0) {
 		BDirectory dir(dirPath);
 		if (dir.InitCheck() != B_OK) return;
 
@@ -1297,7 +1336,7 @@ private:
 			if (entry.IsDirectory() && depth < 1) {
 				BPath subPath;
 				if (entry.GetPath(&subPath) == B_OK) {
-					_ScanAppsDirectory(subPath.Path(), depth + 1);
+					_ScanAppsDirectory(subPath.Path(), target, depth + 1);
 				}
 				continue;
 			}
@@ -1315,21 +1354,21 @@ private:
 				BString appName = _GetAppName(signature, ref);
 				BPath path;
 				entry.GetPath(&path);
-				
+
 				BPath parentPath;
 				path.GetParent(&parentPath);
 
 				BBitmap* icon = LoadBestIconForRef(ref, signature, 32);
 
 				UnifiedListItem* item = new UnifiedListItem(
-					appName.String(), 
+					appName.String(),
 					parentPath.Path(),
-					ref, 
-					signature, 
+					ref,
+					signature,
 					icon
 				);
-				
-				fAllAppsMaster.emplace_back(appName, item);
+
+				target.emplace_back(appName, item);
 			}
 		}
 	}
@@ -1396,7 +1435,21 @@ private:
 				}
 				break;
 			}
-			
+
+			case kShowDemos:
+			{
+				for (auto& pair : fAllDemosMaster) {
+					UnifiedListItem* item = pair.second;
+					if (filter.IsEmpty() ||
+						item->Name().IFindFirst(filter) >= 0 ||
+						item->Path().IFindFirst(filter) >= 0) {
+						item->SetUnrelated(false);
+						fMainList->AddItem(item);
+					}
+				}
+				break;
+			}
+
 			case kShowPrefs:
 			{
 				BList temp;
@@ -1995,6 +2048,10 @@ private:
 					switch (bytes[0]) {
 						case 'a': case 'A':
 							PostMessage(kShowApps);
+							return;
+
+						case 'd': case 'D':
+							PostMessage(kShowDemos);
 							return;
 
 						case 's': case 'S':
