@@ -167,11 +167,18 @@ public:
 	{
 		switch (message->what) {
 			case kMsgModeBackground:
-				fOwner->SetMode(kDeskbarModeBackground);
-				break;
-
 			case kMsgModeAutoRaise:
-				fOwner->SetMode(kDeskbarModeAutoRaise);
+				// Multi-GPU: forward to fOwner's own thread instead of
+				// calling SetMode() directly from here -- it touches
+				// fTopView, a BView that belongs to fOwner's window, not
+				// this one. BView::SetEventMask() requires ITS OWN
+				// window to be locked by the calling thread; calling it
+				// from this (ConfigWindow's) thread hit app_server's
+				// "Looper must be locked" debugger() check. A plain
+				// BMessenger send lets fOwner's own MessageReceived()
+				// (running on its own, correctly-locked thread) make the
+				// change safely.
+				BMessenger(fOwner).SendMessage(message->what);
 				break;
 
 			default:
@@ -382,6 +389,17 @@ SurrogateDeskbarWindow::MessageReceived(BMessage* message)
 			// next periodic liveness check in _RefreshWindowList().
 			if (fLauncherButton != NULL)
 				fLauncherButton->SetValue(B_CONTROL_OFF);
+			break;
+
+		case kMsgModeBackground:
+			// Forwarded here by ConfigWindow (a different window/thread)
+			// -- safe to call SetMode() directly now, this is our own,
+			// correctly-locked thread.
+			SetMode(kDeskbarModeBackground);
+			break;
+
+		case kMsgModeAutoRaise:
+			SetMode(kDeskbarModeAutoRaise);
 			break;
 
 		default:
