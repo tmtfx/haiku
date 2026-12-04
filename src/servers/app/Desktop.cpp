@@ -5307,12 +5307,28 @@ Desktop::_SetWorkspace(int32 index, bool moveFocusWindow)
 
 	for (Window* window = _Windows(index).FirstWindow();
 			window != NULL; window = window->NextWindow(index)) {
-		BPoint position = window->Anchor(index).position;
-
 		window->SetCurrentWorkspace(index);
 
 		if (window->IsHidden())
 			continue;
+
+		// Multi-GPU: a cross-screen switch never actually hid this
+		// window at all -- it belongs to targetScreen, which (per the
+		// previousScreen == targetScreen guard above, for the symmetric
+		// "leaving" loop) is left completely untouched by a cross-screen
+		// switch and keeps rendering live the whole time, regardless of
+		// which screen is globally focused. There is nothing to
+		// "restore" here; trust its real, current frame instead of a
+		// workspace anchor that was never meant to track a window that
+		// never actually left -- confirmed on real hardware: without
+		// this, a window's very first cross-screen round trip still
+		// snapped it to a stale anchor once, even though every
+		// subsequent round trip (once the anchor happened to already
+		// match, purely by chance) stayed correct.
+		if (previousScreen != targetScreen)
+			continue;
+
+		BPoint position = window->Anchor(index).position;
 
 		if (position == kInvalidWindowPosition) {
 			// if you enter a workspace for the first time, the position
