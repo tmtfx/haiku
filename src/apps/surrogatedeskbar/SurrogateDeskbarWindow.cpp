@@ -146,7 +146,7 @@ SurrogateDeskbarWindow::SurrogateDeskbarWindow(int32 screenIndex)
 	topView->AddChild(fClockView);
 
 	fLauncherButton = new BButton(BRect(5, 28, bounds.right - 5, 52),
-		"launcher", "Applications" B_UTF8_ELLIPSIS,
+		"launcher", "Launch" B_UTF8_ELLIPSIS,
 		new BMessage(kMsgLaunchSpielBarLite));
 	fLauncherButton->SetResizingMode(B_FOLLOW_LEFT_RIGHT | B_FOLLOW_TOP);
 	topView->AddChild(fLauncherButton);
