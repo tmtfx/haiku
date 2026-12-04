@@ -381,8 +381,10 @@ private:
 			void				_WindowRemoved(Window* window);
 
 			void				_ShowWindow(Window* window,
-									bool affectsOtherWindows = true);
-			void				_HideWindow(Window* window);
+									bool affectsOtherWindows = true,
+									int32 workspace = -1);
+			void				_HideWindow(Window* window,
+									int32 workspace = -1);
 
 			void				_UpdateSubsetWorkspaces(Window* window,
 									int32 previousIndex = -1,

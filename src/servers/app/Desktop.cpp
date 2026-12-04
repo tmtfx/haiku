@@ -3881,11 +3881,13 @@ Desktop::_WindowRemoved(Window* window)
 	Window::IsHidden() state.
 */
 void
-Desktop::_ShowWindow(Window* window, bool affectsOtherWindows)
+Desktop::_ShowWindow(Window* window, bool affectsOtherWindows,
+	int32 workspace)
 {
 	BRegion background;
-	_RebuildClippingForAllWindows(background);
-	_SetBackground(background);
+	_RebuildClippingForAllWindows(background, workspace);
+	_SetBackground(background,
+		workspace >= 0 ? ScreenForWorkspace(workspace) : NULL);
 	_WindowChanged(window);
 
 	BRegion dirty(window->VisibleRegion());
@@ -3900,7 +3902,7 @@ Desktop::_ShowWindow(Window* window, bool affectsOtherWindows)
 		// of the window, and don't have to use MarkDirty()
 		window->ProcessDirtyRegion(dirty);
 	} else
-		MarkDirty(dirty);
+		MarkDirty(dirty, workspace);
 
 	if (window->ServerWindow()->HasDirectFrameBufferAccess()) {
 		window->ServerWindow()->HandleDirectConnection(
@@ -3913,7 +3915,7 @@ Desktop::_ShowWindow(Window* window, bool affectsOtherWindows)
 	Window::IsHidden() state.
 */
 void
-Desktop::_HideWindow(Window* window)
+Desktop::_HideWindow(Window* window, int32 workspace)
 {
 	if (window->ServerWindow()->IsDirectlyAccessing())
 		window->ServerWindow()->HandleDirectConnection(B_DIRECT_STOP);
@@ -3928,8 +3930,9 @@ Desktop::_HideWindow(Window* window)
 	BRegion dirty(window->VisibleRegion());
 
 	BRegion background;
-	_RebuildClippingForAllWindows(background);
-	_SetBackground(background);
+	_RebuildClippingForAllWindows(background, workspace);
+	_SetBackground(background,
+		workspace >= 0 ? ScreenForWorkspace(workspace) : NULL);
 	_WindowChanged(window);
 
 	// MarkDirty() triggers a real client redraw first (_TriggerWindowRedrawing)
@@ -3938,7 +3941,7 @@ Desktop::_HideWindow(Window* window)
 	// already in the exposed windows' backing stores, which may never have
 	// held real content there (e.g. a window that's been fully covered by
 	// this one since before it ever got to draw).
-	MarkDirty(dirty);
+	MarkDirty(dirty, workspace);
 }
 
 
@@ -4000,6 +4003,23 @@ Desktop::_ChangeWindowWorkspaces(Window* window, uint32 oldWorkspaces,
 	// the workspace programmatically.
 
 	for (int32 i = 0; i < kMaxWorkspaces; i++) {
+		// Multi-GPU: whether workspace i is the one ITS OWN screen is
+		// currently displaying -- not whether it's the globally-focused
+		// fCurrentWorkspace (single-GPU: these are always the same thing,
+		// since fCurrentWorkspace's own screen is the only screen there
+		// is). A window being added to (or removed from) a SECONDARY
+		// screen's own currently-displayed workspace must still get shown
+		// (or hidden) there right away, independent of which screen is
+		// globally focused -- confirmed on real hardware: without this, a
+		// window added to a secondary's row while the primary had focus
+		// (eg. the surrogate Desktop app, launched at boot) was correctly
+		// tracked in that workspace's window list but never actually
+		// composited there until a later, unrelated workspace switch
+		// finally gave it its first real clipping/redraw pass.
+		Screen* ownerScreen = ScreenForWorkspace(i);
+		bool isDisplayedOnOwnScreen
+			= ownerScreen != NULL && ownerScreen->DisplayedWorkspace() == i;
+
 		if (workspace_in_workspaces(i, oldWorkspaces)) {
 			// window is on this workspace, is it anymore?
 			if (!workspace_in_workspaces(i, newWorkspaces)) {
@@ -4007,12 +4027,12 @@ Desktop::_ChangeWindowWorkspaces(Window* window, uint32 oldWorkspaces,
 				if (fLastWorkspaceFocus[i] == window)
 					fLastWorkspaceFocus[i] = NULL;
 
-				if (i == CurrentWorkspace()) {
-					// remove its appearance from the current workspace
+				if (isDisplayedOnOwnScreen) {
+					// remove its appearance from the displayed workspace
 					window->SetCurrentWorkspace(-1);
 
 					if (!window->IsHidden())
-						_HideWindow(window);
+						_HideWindow(window, i);
 				}
 			}
 		} else {
@@ -4021,16 +4041,17 @@ Desktop::_ChangeWindowWorkspaces(Window* window, uint32 oldWorkspaces,
 				_Windows(i).AddWindow(window,
 					window->Frontmost(_Windows(i).FirstWindow(), i));
 
-				if (i == CurrentWorkspace()) {
-					// make the window visible in current workspace
-					window->SetCurrentWorkspace(fCurrentWorkspace);
+				if (isDisplayedOnOwnScreen) {
+					// make the window visible in the workspace its own
+					// screen is currently displaying
+					window->SetCurrentWorkspace(i);
 
 					if (!window->IsHidden()) {
 						// This only affects other windows if this window has
 						// floating or modal windows that need to be shown as
 						// well
 						// TODO: take care of this
-						_ShowWindow(window, FrontWindow() == window);
+						_ShowWindow(window, FrontWindow() == window, i);
 					}
 				}
 			}
