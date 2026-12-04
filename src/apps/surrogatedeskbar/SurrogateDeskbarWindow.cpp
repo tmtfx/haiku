@@ -265,6 +265,18 @@ SurrogateDeskbarWindow::_RefreshWindowList()
 	if (myWorkspaces == 0)
 		return;
 
+	// Multi-GPU: this screen's own SpielBarLite instance is the launcher
+	// itself, not something to list and re-activate (the real Deskbar's
+	// own Switcher excludes itself the same way) -- exclude it by team,
+	// the one thing that reliably identifies "that specific instance"
+	// regardless of its window's title.
+	team_id spielBarLiteTeam = -1;
+	BString spielBarLiteSignature("application/x-vnd.Haiku-SpielBarLite-gpu");
+	spielBarLiteSignature << fScreenIndex;
+	BMessenger spielBarLite(spielBarLiteSignature.String());
+	if (spielBarLite.IsValid())
+		spielBarLiteTeam = spielBarLite.Team();
+
 	int32 tokenCount;
 	int32* tokens = get_token_list(-1, &tokenCount);
 	if (tokens == NULL)
@@ -279,7 +291,7 @@ SurrogateDeskbarWindow::_RefreshWindowList()
 		// background window (layer == 2) and hidden/non-workspace-
 		// visible windows (layer < 2), same filter Switcher.cpp uses.
 		if (info->layer > 2 && (info->workspaces & myWorkspaces) != 0
-			&& info->name[0] != '\0') {
+			&& info->name[0] != '\0' && info->team != spielBarLiteTeam) {
 			WindowListItem* item = new WindowListItem(info->name,
 				info->server_token);
 			fWindowList->AddItem(item);
@@ -331,8 +343,17 @@ SurrogateDeskbarWindow::_LaunchSpielBarLite()
 		return;
 	}
 
-	BString arg;
-	arg << "--gpu=" << fScreenIndex;
-	const char* args[] = { arg.String() };
-	be_roster->Launch("application/x-vnd.Haiku-SpielBarLite", 1, args);
+	// Multi-GPU: tell it where THIS window actually is, so it can dock
+	// next to it (to the left, top-aligned) instead of defaulting to the
+	// screen's top-left corner regardless of where SurrogateDeskbar
+	// itself is docked.
+	BRect myFrame = Frame();
+	BString gpuArg;
+	gpuArg << "--gpu=" << fScreenIndex;
+	BString leftArg;
+	leftArg << "--anchor-left=" << (int32)myFrame.left;
+	BString topArg;
+	topArg << "--anchor-top=" << (int32)myFrame.top;
+	const char* args[] = { gpuArg.String(), leftArg.String(), topArg.String() };
+	be_roster->Launch("application/x-vnd.Haiku-SpielBarLite", 3, args);
 }

@@ -249,13 +249,16 @@ static BBitmap* LoadBestIconForRef(const entry_ref& ref, const char* signatureOp
 	return outIcon;
 }
 
-// Multi-GPU: this app is no longer summoned from the real Deskbar's own
-// leaf button (it's launched by a per-GPU SurrogateDeskbar window
-// instead) -- replaces the original's BDeskbar-location-relative
-// positioning with a simple, sensible default near the top-left of
-// whichever screen it was launched for.
-static BPoint
-CalculateAppPosition(BRect windowRect, int32 screenIndex)
+// Multi-GPU: the original v1's fixed 500x600 was sized for whatever
+// screen the primary happened to be -- a secondary GPU's own resolution
+// can be much smaller (or larger). Scale with it instead: height is half
+// the screen's own height, floored at 600 so it's never cramped on a
+// small screen; width is derived from that height using a 300:600
+// proportion (narrower than the original's own 500:600, a deliberate
+// look-and-feel adjustment), floored at 300, and finally corrected to
+// never ask for more than the screen's own width.
+static BRect
+_InitialFrame(int32 screenIndex)
 {
 	screen_id id;
 	id.id = screenIndex;
@@ -264,7 +267,45 @@ CalculateAppPosition(BRect windowRect, int32 screenIndex)
 	if (!screenFrame.IsValid())
 		screenFrame = BScreen().Frame();
 
-	BPoint targetPoint(screenFrame.left + 20, screenFrame.top + 20);
+	float screenWidth = screenFrame.Width() + 1;
+	float screenHeight = screenFrame.Height() + 1;
+
+	float height = screenHeight / 2;
+	if (height < 600)
+		height = 600;
+
+	float width = height * (300.0f / 600.0f);
+	if (width < 300)
+		width = 300;
+	if (width > screenWidth)
+		width = screenWidth;
+
+	// Off-screen until the first WindowActivated() moves it into place
+	// (same convention the original used), just at this computed size
+	// instead of a literal -501,-601,-1,-1.
+	return BRect(-(width + 1), -(height + 1), -1, -1);
+}
+
+
+static BPoint
+CalculateAppPosition(BRect windowRect, int32 screenIndex, bool hasAnchor,
+	float anchorLeft, float anchorTop)
+{
+	screen_id id;
+	id.id = screenIndex;
+	BScreen screen(id);
+	BRect screenFrame = screen.Frame();
+	if (!screenFrame.IsValid())
+		screenFrame = BScreen().Frame();
+
+	BPoint targetPoint;
+	if (hasAnchor) {
+		targetPoint.x = anchorLeft - windowRect.Width() - 5;
+		targetPoint.y = anchorTop + 5;
+	} else {
+		targetPoint.x = screenFrame.left + 20;
+		targetPoint.y = screenFrame.top + 20;
+	}
 
 	if (targetPoint.x + windowRect.Width() > screenFrame.right)
 		targetPoint.x = screenFrame.right - windowRect.Width() - 5;
@@ -479,11 +520,23 @@ public:
 			float x = fButtons.size() > 1 ? (fButtons.size() - 1) * (buttonSize + spacing) : 0;
 			button->MoveTo(x, 0);
 			button->ResizeTo(buttonSize, buttonSize);
-			
+
 			float width = fButtons.size() * (buttonSize + spacing) - spacing;
 			ResizeTo(width, buttonSize);
 			SetExplicitMinSize(BSize(width, buttonSize));
-			SetExplicitMaxSize(BSize(width, buttonSize));
+			// Multi-GPU: a hard max WIDTH here (as the vertical branch
+			// above correctly does for ITS OWN axis) back-propagates
+			// through B_AUTO_UPDATE_SIZE_LIMITS to cap the WHOLE window's
+			// width, since this horizontal strip is a direct top-level
+			// child of the window's own outer group -- confirmed on real
+			// hardware: with only 2 action buttons (Shutdown/About,
+			// ~101px) left after trimming, the entire window got clamped
+			// down to that width. Only the height genuinely needs
+			// capping here; leave width unlimited and align left instead
+			// of letting the view stretch to fill whatever width the
+			// window actually ends up being.
+			SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, buttonSize));
+			SetExplicitAlignment(BAlignment(B_ALIGN_LEFT, B_ALIGN_TOP));
 		}
 	}
 	
@@ -835,11 +888,15 @@ public:
 
 class DeskbarWindow : public BWindow {
 public:
-	DeskbarWindow(int32 screenIndex)
-		: BWindow(BRect(-501, -601, -1, -1), "Deskbar",
+	DeskbarWindow(int32 screenIndex, bool hasAnchor, float anchorLeft,
+		float anchorTop)
+		: BWindow(_InitialFrame(screenIndex), "SpielBarLite",
 			B_BORDERED_WINDOW_LOOK, B_NORMAL_WINDOW_FEEL,
 			B_NOT_H_RESIZABLE | B_QUIT_ON_WINDOW_CLOSE | B_AUTO_UPDATE_SIZE_LIMITS)
 		, fScreenIndex(screenIndex)
+		, fHasAnchor(hasAnchor)
+		, fAnchorLeft(anchorLeft)
+		, fAnchorTop(anchorTop)
 		, fCurrentView(kShowApps)
 		, fCloseRunner(NULL)
 		, fDebounceRunner(nullptr)
@@ -925,9 +982,6 @@ public:
 
 		//CenterOnScreen();
 		
-
-		// Multi-GPU: index 4, not the original's 5 -- Go/Find no longer
-		// occupy slots ahead of Favorites in the trimmed nav strip.
 		fNavStrip->InvokeButton(4); //Favorites
 	}
 	
@@ -944,7 +998,8 @@ public:
 			BMessage closeMsg(kMsgDelayedClose);
 			fCloseRunner = new BMessageRunner(this, &closeMsg, 50000, 1);
 		} else {
-			BPoint targetPoint = CalculateAppPosition(Bounds(), fScreenIndex);
+			BPoint targetPoint = CalculateAppPosition(Bounds(), fScreenIndex,
+				fHasAnchor, fAnchorLeft, fAnchorTop);
 			MoveTo(targetPoint);
 			delete fCloseRunner;
 			fCloseRunner = NULL;
@@ -1139,6 +1194,9 @@ public:
 
 private:
 	int32 fScreenIndex;
+	bool fHasAnchor;
+	float fAnchorLeft;
+	float fAnchorTop;
 	UnifiedListView* fMainList;
 	BTextControl* fFilter;
 	BView* fContentView;
@@ -1821,6 +1879,24 @@ private:
 		if (message->what == B_KEY_DOWN) {
 			const char* bytes;
 			if (message->FindString("bytes", &bytes) == B_OK) {
+				// Multi-GPU: a standalone, on-demand launcher (unlike the
+				// original, summoned-from-Deskbar v1, which only ever
+				// closed via the activate/deactivate timer) needs its own
+				// explicit "dismiss" key, regardless of which control
+				// currently has focus -- standard launcher/popup
+				// convention. First press clears an active filter (same
+				// as before); a second press, or a first press with an
+				// already-empty filter, closes the window.
+				if (bytes[0] == B_ESCAPE) {
+					if (fFilter->Text() != NULL && fFilter->Text()[0] != '\0') {
+						fFilter->SetText("");
+						_ApplyFilter("");
+					} else {
+						PostMessage(B_QUIT_REQUESTED);
+					}
+					return;
+				}
+
 				if (fFilter->TextView()->IsFocus()) {
 					bool handled = false;
 
@@ -1881,13 +1957,6 @@ private:
 								fMainList->Select(count - 1);
 								fMainList->ScrollToSelection();
 							}
-							handled = true;
-							break;
-						}
-
-						case B_ESCAPE: {
-							fFilter->SetText("");
-							_ApplyFilter("");
 							handled = true;
 							break;
 						}
@@ -1975,16 +2044,21 @@ private:
 // B_SILENT_RELAUNCH, handled here by just activating the existing window.
 class DeskbarApp : public BApplication {
 public:
-	DeskbarApp(const char* signature, int32 screenIndex)
+	DeskbarApp(const char* signature, int32 screenIndex, bool hasAnchor,
+		float anchorLeft, float anchorTop)
 		:
 		BApplication(signature),
 		fScreenIndex(screenIndex),
+		fHasAnchor(hasAnchor),
+		fAnchorLeft(anchorLeft),
+		fAnchorTop(anchorTop),
 		fWindow(NULL)
 	{
 	}
 
 	void ReadyToRun() override {
-		fWindow = new DeskbarWindow(fScreenIndex);
+		fWindow = new DeskbarWindow(fScreenIndex, fHasAnchor, fAnchorLeft,
+			fAnchorTop);
 		fWindow->Show();
 	}
 
@@ -1999,16 +2073,27 @@ public:
 
 private:
 	int32 fScreenIndex;
+	bool fHasAnchor;
+	float fAnchorLeft;
+	float fAnchorTop;
 	DeskbarWindow* fWindow;
 };
 
 
 int main(int argc, char** argv) {
 	int32 screenIndex = -1;
+	bool hasAnchor = false;
+	float anchorLeft = 0;
+	float anchorTop = 0;
 	for (int32 i = 1; i < argc; i++) {
 		if (strncmp(argv[i], "--gpu=", 6) == 0) {
 			screenIndex = atol(argv[i] + 6);
-			break;
+		} else if (strncmp(argv[i], "--anchor-left=", 14) == 0) {
+			anchorLeft = atof(argv[i] + 14);
+			hasAnchor = true;
+		} else if (strncmp(argv[i], "--anchor-top=", 13) == 0) {
+			anchorTop = atof(argv[i] + 13);
+			hasAnchor = true;
 		}
 	}
 
@@ -2022,7 +2107,8 @@ int main(int argc, char** argv) {
 	BString signature("application/x-vnd.Haiku-SpielBarLite-gpu");
 	signature << screenIndex;
 
-	DeskbarApp app(signature.String(), screenIndex);
+	DeskbarApp app(signature.String(), screenIndex, hasAnchor, anchorLeft,
+		anchorTop);
 	app.Run();
 	return 0;
 }
