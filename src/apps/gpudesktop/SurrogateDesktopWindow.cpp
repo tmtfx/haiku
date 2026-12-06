@@ -163,6 +163,30 @@ SurrogateDesktopWindow::MessageReceived(BMessage* message)
 }
 
 
+void
+SurrogateDesktopWindow::ScreenChanged(BRect screenFrame, color_space mode)
+{
+	// Multi-GPU: a resolution change via the Screen preflet left this
+	// window anchored at its old size, since nothing here ever reacted
+	// to B_SCREEN_CHANGED before -- Desktop::_ScreenChanged() already
+	// sends it correctly scoped to windows on the screen that actually
+	// changed (confirmed server-side), this app just never listened.
+	// This window is meant to fill its own screen exactly, same as
+	// Tracker's own desktop background window does on the primary.
+	MoveTo(screenFrame.LeftTop());
+	ResizeTo(screenFrame.Width(), screenFrame.Height());
+
+	if (fBackgroundView != NULL)
+		fBackgroundView->ResizeTo(screenFrame.Width(), screenFrame.Height());
+
+	// Re-apply color and image for the new size/aspect -- the image
+	// placement math (centered/scaled/tiled/at-offset) depends on the
+	// view's own bounds, which just changed.
+	_ApplyBackgroundColor();
+	_LoadBackgroundImage();
+}
+
+
 int32
 SurrogateDesktopWindow::_DisplayedWorkspace() const
 {

@@ -492,6 +492,18 @@ SurrogateDeskbarWindow::MessageReceived(BMessage* message)
 }
 
 
+void
+SurrogateDeskbarWindow::ScreenChanged(BRect screenFrame, color_space mode)
+{
+	// Multi-GPU: a resolution change via the Screen preflet left this
+	// window docked at the OLD right edge -- nothing here ever reacted
+	// to B_SCREEN_CHANGED before. Same flush-top-right math as
+	// _InitialFrame(), just against the new frame; size never changes,
+	// only position.
+	MoveTo(screenFrame.right - Bounds().Width(), screenFrame.top);
+}
+
+
 uint32
 SurrogateDeskbarWindow::_WorkspaceMask() const
 {

@@ -47,6 +47,8 @@ public:
 	virtual						~SurrogateDeskbarWindow();
 
 	virtual	void				MessageReceived(BMessage* message);
+	virtual	void				ScreenChanged(BRect screenFrame,
+									color_space mode);
 
 			DeskbarRaiseMode	Mode() const { return fMode; }
 			void				SetMode(DeskbarRaiseMode mode);

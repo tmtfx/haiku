@@ -21,6 +21,8 @@ public:
 	virtual						~SurrogateDesktopWindow();
 
 	virtual	void				MessageReceived(BMessage* message);
+	virtual	void				ScreenChanged(BRect screenFrame,
+									color_space mode);
 
 private:
 	static		BRect				_ScreenFrame(int32 screenIndex);
