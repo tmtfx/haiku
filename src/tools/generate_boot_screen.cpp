@@ -18,6 +18,7 @@
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include <zlib.h>
 
@@ -450,11 +451,13 @@ main(int argc, char* argv[])
 
 	parse_images(argv[1], "kSplashLogo", argv[4], "kSplashIcons");
 
-	if (argc >= 9) {
+	// A "-" (or empty string) placeholder skips that tier, so e.g. the
+	// empty variant can be provided without a reduced one.
+	if (argc >= 9 && argv[8][0] != '\0' && strcmp(argv[8], "-") != 0) {
 		write_optional_logo_variant(argv[8], "HAVE_SPLASH_LOGO_REDUCED",
 			"kSplashLogoReduced");
 	}
-	if (argc >= 10) {
+	if (argc >= 10 && argv[9][0] != '\0' && strcmp(argv[9], "-") != 0) {
 		write_optional_logo_variant(argv[9], "HAVE_SPLASH_LOGO_EMPTY",
 			"kSplashLogoEmpty");
 	}
