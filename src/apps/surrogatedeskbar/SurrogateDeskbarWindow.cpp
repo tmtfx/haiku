@@ -12,9 +12,12 @@
 
 #include <new>
 
+#include <AppFileInfo.h>
+#include <Bitmap.h>
 #include <Button.h>
 #include <File.h>
 #include <FindDirectory.h>
+#include <Font.h>
 #include <InterfaceDefs.h>
 #include <LayoutBuilder.h>
 #include <ListView.h>
@@ -38,7 +41,6 @@
 #include <stdlib.h>
 #include <time.h>
 
-#include <utility>
 #include <vector>
 
 
@@ -56,22 +58,103 @@ static const bigtime_t kClockInterval = 30000000;	// 30s
 
 namespace {
 
-// One entry in the window list -- just remembers which real window
-// (by its app_server token) this row represents, so a double-click can
-// activate the right one.
+// Multi-GPU: same team-to-icon lookup as the real Deskbar's own
+// TBarApp::_CacheTeamIcon() (BarApp.cpp) -- the running app's executable
+// (via BRoster::GetRunningAppInfo()) carries its own icon through
+// BAppFileInfo, the standard way to get "this team's icon" without any
+// Deskbar-private bookkeeping.
+BBitmap*
+LoadTeamIcon(team_id team)
+{
+	app_info appInfo;
+	if (be_roster->GetRunningAppInfo(team, &appInfo) != B_OK)
+		return NULL;
+
+	BBitmap* icon = new(std::nothrow) BBitmap(BRect(0, 0, 15, 15), B_RGBA32);
+	if (icon == NULL)
+		return NULL;
+
+	BFile file(&appInfo.ref, B_READ_ONLY);
+	BAppFileInfo appMime(&file);
+	if (appMime.GetIcon(icon, B_MINI_ICON) == B_OK)
+		return icon;
+
+	delete icon;
+	return NULL;
+}
+
+
+// One entry in the window list -- remembers which real window (by its
+// app_server token) this row represents, so a double-click can activate
+// the right one, and draws that window's own app icon ahead of its
+// title instead of plain text alone.
 class WindowListItem : public BStringItem {
 public:
-	WindowListItem(const char* title, int32 token)
+	WindowListItem(const char* title, int32 token, team_id team)
 		:
 		BStringItem(title),
-		fToken(token)
+		fToken(token),
+		fTeam(team),
+		fIcon(LoadTeamIcon(team))
 	{
 	}
 
+	virtual ~WindowListItem()
+	{
+		delete fIcon;
+	}
+
 	int32 Token() const { return fToken; }
+	team_id Team() const { return fTeam; }
+
+	virtual void DrawItem(BView* owner, BRect frame, bool complete)
+	{
+		rgb_color textColor = ui_color(B_LIST_ITEM_TEXT_COLOR);
+		if (IsSelected()) {
+			owner->SetHighColor(ui_color(B_LIST_SELECTED_BACKGROUND_COLOR));
+			owner->FillRect(frame);
+			textColor = ui_color(B_LIST_SELECTED_ITEM_TEXT_COLOR);
+		} else if (complete) {
+			owner->SetHighColor(owner->ViewColor());
+			owner->FillRect(frame);
+		}
+
+		float textX = frame.left + 4;
+		if (fIcon != NULL) {
+			BRect iconRect(frame.left + 2,
+				frame.top + (frame.Height() - fIcon->Bounds().Height()) / 2,
+				0, 0);
+			iconRect.right = iconRect.left + fIcon->Bounds().Width();
+			iconRect.bottom = iconRect.top + fIcon->Bounds().Height();
+
+			owner->SetDrawingMode(B_OP_ALPHA);
+			owner->DrawBitmap(fIcon, fIcon->Bounds(), iconRect);
+			owner->SetDrawingMode(B_OP_COPY);
+
+			textX = iconRect.right + 6;
+		}
+
+		owner->SetHighColor(textColor);
+
+		font_height fh;
+		owner->GetFontHeight(&fh);
+		float textY = frame.top
+			+ (frame.Height() - (fh.ascent + fh.descent)) / 2 + fh.ascent;
+
+		owner->DrawString(Text(), BPoint(textX, textY));
+	}
+
+	virtual void Update(BView* owner, const BFont* font)
+	{
+		BStringItem::Update(owner, font);
+		if (Height() < 20)
+			SetHeight(20);
+	}
 
 private:
 	int32 fToken;
+	team_id fTeam;
+	BBitmap* fIcon;
 };
 
 
@@ -525,7 +608,7 @@ SurrogateDeskbarWindow::_RefreshWindowList()
 			&& info->name[0] != '\0' && info->team != spielBarLiteTeam
 			&& info->team != ownTeam) {
 			WindowListItem* item = new WindowListItem(info->name,
-				info->server_token);
+				info->server_token, info->team);
 			fWindowList->AddItem(item);
 
 			if (info->server_token == selectedToken)
@@ -632,13 +715,17 @@ SurrogateDeskbarWindow::_HandleTaskMessage(BMessage* message)
 
 	_RefreshWindowList();
 
-	std::vector<std::pair<BString, int32> > windows;
+	std::vector<SurrogateWindowEntry> windows;
 	for (int32 i = 0; i < fWindowList->CountItems(); i++) {
 		WindowListItem* item
 			= static_cast<WindowListItem*>(fWindowList->ItemAt(i));
-		if (item != NULL)
-			windows.push_back(std::make_pair(BString(item->Text()),
-				item->Token()));
+		if (item != NULL) {
+			SurrogateWindowEntry entry;
+			entry.name = item->Text();
+			entry.token = item->Token();
+			entry.team = item->Team();
+			windows.push_back(entry);
+		}
 	}
 
 	if (windows.empty())

@@ -2,9 +2,14 @@
 
 #include <new>
 
+#include <AppFileInfo.h>
+#include <Bitmap.h>
+#include <File.h>
+#include <Font.h>
 #include <ListView.h>
 #include <MessageRunner.h>
 #include <Rect.h>
+#include <Roster.h>
 #include <Screen.h>
 #include <StringItem.h>
 
@@ -20,8 +25,103 @@ static const bigtime_t kReleaseCheckInterval = 100000;	// 100ms, same as the
 														// release-watch rate.
 
 
+namespace {
+
+// Multi-GPU: same team-to-icon lookup as SurrogateDeskbarWindow's own
+// WindowListItem (see its own copy for the fuller explanation) --
+// duplicated rather than shared, since each popup/list owns and deletes
+// its own bitmaps independently.
+BBitmap*
+LoadTeamIcon(team_id team)
+{
+	app_info appInfo;
+	if (be_roster->GetRunningAppInfo(team, &appInfo) != B_OK)
+		return NULL;
+
+	BBitmap* icon = new(std::nothrow) BBitmap(BRect(0, 0, 15, 15), B_RGBA32);
+	if (icon == NULL)
+		return NULL;
+
+	BFile file(&appInfo.ref, B_READ_ONLY);
+	BAppFileInfo appMime(&file);
+	if (appMime.GetIcon(icon, B_MINI_ICON) == B_OK)
+		return icon;
+
+	delete icon;
+	return NULL;
+}
+
+
+// Multi-GPU: draws the app's own icon ahead of the window title, instead
+// of plain text -- easier to scan at a glance than a column of names
+// alone.
+class ToasterListItem : public BStringItem {
+public:
+	ToasterListItem(const char* title, team_id team)
+		:
+		BStringItem(title),
+		fIcon(LoadTeamIcon(team))
+	{
+	}
+
+	virtual ~ToasterListItem()
+	{
+		delete fIcon;
+	}
+
+	virtual void DrawItem(BView* owner, BRect frame, bool complete)
+	{
+		rgb_color textColor = ui_color(B_LIST_ITEM_TEXT_COLOR);
+		if (IsSelected()) {
+			owner->SetHighColor(ui_color(B_LIST_SELECTED_BACKGROUND_COLOR));
+			owner->FillRect(frame);
+			textColor = ui_color(B_LIST_SELECTED_ITEM_TEXT_COLOR);
+		} else if (complete) {
+			owner->SetHighColor(owner->ViewColor());
+			owner->FillRect(frame);
+		}
+
+		float textX = frame.left + 4;
+		if (fIcon != NULL) {
+			BRect iconRect(frame.left + 2,
+				frame.top + (frame.Height() - fIcon->Bounds().Height()) / 2,
+				0, 0);
+			iconRect.right = iconRect.left + fIcon->Bounds().Width();
+			iconRect.bottom = iconRect.top + fIcon->Bounds().Height();
+
+			owner->SetDrawingMode(B_OP_ALPHA);
+			owner->DrawBitmap(fIcon, fIcon->Bounds(), iconRect);
+			owner->SetDrawingMode(B_OP_COPY);
+
+			textX = iconRect.right + 6;
+		}
+
+		owner->SetHighColor(textColor);
+
+		font_height fh;
+		owner->GetFontHeight(&fh);
+		float textY = frame.top
+			+ (frame.Height() - (fh.ascent + fh.descent)) / 2 + fh.ascent;
+
+		owner->DrawString(Text(), BPoint(textX, textY));
+	}
+
+	virtual void Update(BView* owner, const BFont* font)
+	{
+		BStringItem::Update(owner, font);
+		if (Height() < 20)
+			SetHeight(20);
+	}
+
+private:
+	BBitmap* fIcon;
+};
+
+}	// namespace
+
+
 SurrogateToaster::SurrogateToaster(int32 screenIndex, const BMessenger& owner,
-	const std::vector<std::pair<BString, int32> >& windows, int32 startIndex)
+	const std::vector<SurrogateWindowEntry>& windows, int32 startIndex)
 	:
 	BWindow(BRect(0, 0, 239, 159), "SurrogateToaster",
 		B_BORDERED_WINDOW_LOOK, B_FLOATING_ALL_WINDOW_FEEL,
@@ -49,8 +149,10 @@ SurrogateToaster::SurrogateToaster(int32 screenIndex, const BMessenger& owner,
 		B_FOLLOW_ALL);
 	fList->SetFlags(fList->Flags() & ~B_NAVIGABLE);
 
-	for (size_t i = 0; i < fWindows.size(); i++)
-		fList->AddItem(new BStringItem(fWindows[i].first.String()));
+	for (size_t i = 0; i < fWindows.size(); i++) {
+		fList->AddItem(new ToasterListItem(fWindows[i].name.String(),
+			fWindows[i].team));
+	}
 
 	AddChild(fList);
 
@@ -130,6 +232,6 @@ SurrogateToaster::_ActivateCurrent()
 	if (fIndex < 0 || fIndex >= (int32)fWindows.size())
 		return;
 
-	do_window_action(fWindows[fIndex].second, B_BRING_TO_FRONT,
+	do_window_action(fWindows[fIndex].token, B_BRING_TO_FRONT,
 		BRect(0, 0, 0, 0), false);
 }

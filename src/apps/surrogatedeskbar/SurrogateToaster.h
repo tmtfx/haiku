@@ -20,9 +20,9 @@
 
 #include <Messenger.h>
 #include <String.h>
+#include <SupportDefs.h>
 #include <Window.h>
 
-#include <utility>
 #include <vector>
 
 
@@ -37,12 +37,24 @@ class BMessageRunner;
 static const uint32 kMsgToasterDone = 'STDN';
 
 
+// Multi-GPU: one candidate window to step through -- "team" (not a
+// pre-loaded icon) is passed along so this popup can load its own icon
+// bitmap independently, same as SurrogateDeskbarWindow's own
+// WindowListItem does, rather than sharing BBitmap ownership across two
+// windows/threads.
+struct SurrogateWindowEntry {
+	BString		name;
+	int32		token;
+	team_id		team;
+};
+
+
 class SurrogateToaster : public BWindow {
 public:
 								SurrogateToaster(int32 screenIndex,
 									const BMessenger& owner,
-									const std::vector<std::pair<BString,
-										int32> >& windows, int32 startIndex);
+									const std::vector<SurrogateWindowEntry>&
+										windows, int32 startIndex);
 	virtual						~SurrogateToaster();
 
 			void				Advance(bool forward);
@@ -54,7 +66,7 @@ private:
 			void				_ActivateCurrent();
 			void				_CheckForRelease();
 
-			std::vector<std::pair<BString, int32> > fWindows;
+			std::vector<SurrogateWindowEntry> fWindows;
 			int32				fIndex;
 			BMessenger			fOwner;
 			BListView*			fList;
