@@ -1712,22 +1712,7 @@ Desktop::MoveWindowBy(Window* window, float x, float y, int32 workspace)
 	BRegion background;
 	_RebuildClippingForAllWindows(background, workspace);
 
-	// Multi-GPU: the blit-move shortcut below only makes sense without a
-	// compositor -- it directly slides already-drawn screen pixels via a
-	// raw CopyRegion(), which assumes the screen's own pixels ARE this
-	// window's current content. With the 2D compositor enabled, a
-	// window's true content lives in its own backing store bitmap, and
-	// what's on screen is only ever a byproduct of CompositeDirtyRegion()
-	// blending that bitmap in; blitting the screen and then excluding
-	// that same region from the dirty area fed to CompositeDirtyRegion()
-	// below means the window's backing store is never actually
-	// recomposited into its new position at all. Confirmed on real
-	// hardware: with the compositor on, dragging an ordinary (non-alpha)
-	// window made it progressively vanish as it moved, while alpha-
-	// compositing windows (already forced down the "else" full-
-	// recomposite branch below) moved correctly.
-	if (!fCompositor2DEnabled
-		&& (window->Flags() & kWindowAlphaCompositingFlag) == 0) {
+	if ((window->Flags() & kWindowAlphaCompositingFlag) == 0) {
 		// construct the region that is possible to be blitted
 		// to move the contents of the window
 		BRegion copyRegion(window->VisibleRegion());
@@ -1742,20 +1727,36 @@ Desktop::MoveWindowBy(Window* window, float x, float y, int32 workspace)
 		// NOTE: Having all windows locked should prevent any
 		// problems with locking the drawing engine here.
 		//
-		// Multi-GPU: use the WINDOW's own DrawingEngine, not
-		// Desktop::GetDrawingEngine() (the single Desktop-wide cache,
-		// pinned to the primary GPU) -- this blit-move optimization only
-		// happens to look correct today because every tested drag so far
-		// was on the primary itself. A window being dragged on a
-		// secondary's own currently-focused workspace would otherwise
-		// have its move blitted through the PRIMARY's engine instead of
-		// its own, corrupting whichever screen actually holds that
-		// pointer's framebuffer while leaving the window's real screen
-		// never actually redrawn at its new position.
-		DrawingEngine* windowEngine = window->GetDrawingEngine();
-		if (windowEngine != NULL && windowEngine->LockParallelAccess()) {
-			windowEngine->CopyRegion(&copyRegion, (int32)x, (int32)y);
-			windowEngine->UnlockParallelAccess();
+		// Multi-GPU: this blit slides pixels that are ALREADY on the real
+		// screen, so it must go through the SCREEN's own HWInterface --
+		// window->GetDrawingEngine() is NOT reliably that: with the 2D
+		// compositor enabled and a backing store allocated for this
+		// window, Window::AllocateBackingStore() rebinds that same
+		// DrawingEngine object to the window's own off-screen bitmap
+		// instead (BitmapHWInterface, origin-shifted via
+		// SetWindowOrigin()) -- sliding pixels there by the move delta
+		// corrupts the window's own rendered content instead of moving
+		// it on screen. Confirmed on real hardware: with the compositor
+		// on, dragging an ordinary window made it progressively
+		// disappear (its backing store content sliding out of its own
+		// bounds, a few pixels at a time), while alpha-compositing
+		// windows (already on the "else" branch below, no blit at all)
+		// were unaffected. window->Screen()'s own HWInterface always
+		// represents the physical framebuffer regardless of compositor
+		// state -- it's exactly what CompositeDirtyRegion() itself
+		// writes composited pixels into -- so resolve a fresh
+		// DrawingEngine from THAT instead of trusting the window's own,
+		// possibly backing-store-bound one.
+		const Screen* windowScreen = window->Screen();
+		ObjectDeleter<DrawingEngine> screenEngine;
+		if (windowScreen != NULL && windowScreen->HWInterface() != NULL) {
+			screenEngine.SetTo(
+				windowScreen->HWInterface()->CreateDrawingEngine());
+		}
+
+		if (screenEngine.IsSet() && screenEngine->LockParallelAccess()) {
+			screenEngine->CopyRegion(&copyRegion, (int32)x, (int32)y);
+			screenEngine->UnlockParallelAccess();
 		}
 
 		// in the dirty region, exclude the parts that we
