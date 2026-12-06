@@ -133,10 +133,17 @@ video_display_splash(addr_t frameBuffer)
 	for (; pos < size; pos++)
 		*(char*)(frameBuffer + pos) = 0;
 
+	splash_logo_tier logoTier = splash_logo_select_tier(
+		gKernelArgs.frame_buffer.width, gKernelArgs.frame_buffer.height,
+		gKernelArgs.frame_buffer.depth);
+	uint16 logoWidth = splash_logo_tier_width(logoTier);
+	uint16 logoHeight = splash_logo_tier_height(logoTier);
+
 	uint8* uncompressedLogo = NULL;
-	unsigned int uncompressedSize = kSplashLogoWidth * kSplashLogoHeight;
+	unsigned int uncompressedSize = logoWidth * logoHeight;
 	switch (gKernelArgs.frame_buffer.depth) {
 		case 8:
+			// logoTier is always SPLASH_LOGO_FULL for 8-bit depth.
 			platform_set_palette(k8BitPalette);
 			uncompressedLogo = (uint8*)malloc(uncompressedSize);
 			if (uncompressedLogo == NULL)
@@ -152,9 +159,27 @@ video_display_splash(addr_t frameBuffer)
 			if (uncompressedLogo == NULL)
 				return B_NO_MEMORY;
 
-			uncompress(kSplashLogo24BitCompressedImage,
-				sizeof(kSplashLogo24BitCompressedImage), uncompressedLogo,
-				uncompressedSize);
+			switch (logoTier) {
+#ifdef HAVE_SPLASH_LOGO_REDUCED
+				case SPLASH_LOGO_REDUCED:
+					uncompress(kSplashLogoReduced24BitCompressedImage,
+						sizeof(kSplashLogoReduced24BitCompressedImage),
+						uncompressedLogo, uncompressedSize);
+				break;
+#endif
+#ifdef HAVE_SPLASH_LOGO_EMPTY
+				case SPLASH_LOGO_EMPTY:
+					uncompress(kSplashLogoEmpty24BitCompressedImage,
+						sizeof(kSplashLogoEmpty24BitCompressedImage),
+						uncompressedLogo, uncompressedSize);
+				break;
+#endif
+				default:
+					uncompress(kSplashLogo24BitCompressedImage,
+						sizeof(kSplashLogo24BitCompressedImage),
+						uncompressedLogo, uncompressedSize);
+				break;
+			}
 		break;
 	}
 
@@ -163,9 +188,9 @@ video_display_splash(addr_t frameBuffer)
 	// render splash logo
 	int width, height, x, y;
 	compute_splash_logo_placement(gKernelArgs.frame_buffer.width, gKernelArgs.frame_buffer.height,
-		width, height, x, y);
+		gKernelArgs.frame_buffer.depth, width, height, x, y);
 	video_blit_image(frameBuffer, uncompressedLogo, width, height,
-		kSplashLogoWidth, x, y);
+		logoWidth, x, y);
 
 	free(uncompressedLogo);
 
@@ -203,7 +228,7 @@ video_display_splash(addr_t frameBuffer)
 	// render initial (grayed out) icons
 	// the grayed out version is the lower half of the icons image
 	compute_splash_icons_placement(gKernelArgs.frame_buffer.width, gKernelArgs.frame_buffer.height,
-		width, height, x, y);
+		gKernelArgs.frame_buffer.depth, width, height, x, y);
 
 	video_blit_image(frameBuffer, lowerHalfIconImage, width, height,
 		kSplashIconsWidth, x, y);

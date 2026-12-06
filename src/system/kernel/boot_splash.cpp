@@ -73,7 +73,7 @@ boot_splash_set_stage(int stage)
 
 	int width, height, x, y;
 	compute_splash_icons_placement(sInfo->width, sInfo->height,
-		width, height, x, y);
+		sInfo->depth, width, height, x, y);
 
 	int stageLeftEdge = width * stage / BOOT_SPLASH_STAGE_MAX;
 	int stageRightEdge = width * (stage + 1) / BOOT_SPLASH_STAGE_MAX;

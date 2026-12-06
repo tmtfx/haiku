@@ -332,6 +332,31 @@ create_8bit_images(const char* logoBaseName, int logoWidth, int logoHeight,
 
 
 static void
+write_optional_logo_variant(const char* pngFilename, const char* presenceMacro,
+	const char* baseName)
+{
+	// Writes a standalone 24-bit-only logo variant (no 8-bit/palette
+	// version: it would need its own palette, separate from the one shared
+	// with the icons, which the boot loader doesn't support switching to).
+	int width;
+	int height;
+	png_bytep* rowPtrs = NULL;
+	png_structp pngPtr;
+	png_infop infoPtr;
+
+	read_png(pngFilename, width, height, rowPtrs, pngPtr, infoPtr);
+
+	fprintf(sOutput, "#define %s 1\n", presenceMacro);
+	write_24bit_image(baseName, width, height, rowPtrs);
+
+	png_destroy_read_struct(&pngPtr, &infoPtr, NULL);
+	for (int y = 0; y < height; y++)
+		free(rowPtrs[y]);
+	free(rowPtrs);
+}
+
+
+static void
 parse_images(const char* logoFilename, const char* logoBaseName,
 	const char* iconsFilename, const char* iconsBaseName)
 {
@@ -379,7 +404,8 @@ main(int argc, char* argv[])
 	if (argc < 8) {
 		printf("Usage:\n");
 		printf("\t%s <splash.png> <x placement in %%> <y placement in %%> "
-			"<icons.png> <x placement in %%> <y placement in %%> <images.h>\n",
+			"<icons.png> <x placement in %%> <y placement in %%> <images.h> "
+			"[<reduced_splash.png> [<empty_splash.png>]]\n",
 			argv[0]);
 		return 0;
 	}
@@ -423,6 +449,15 @@ main(int argc, char* argv[])
 		iconPlacementY);
 
 	parse_images(argv[1], "kSplashLogo", argv[4], "kSplashIcons");
+
+	if (argc >= 9) {
+		write_optional_logo_variant(argv[8], "HAVE_SPLASH_LOGO_REDUCED",
+			"kSplashLogoReduced");
+	}
+	if (argc >= 10) {
+		write_optional_logo_variant(argv[9], "HAVE_SPLASH_LOGO_EMPTY",
+			"kSplashLogoEmpty");
+	}
 
 	fclose(sOutput);
 	return 0;
