@@ -1712,7 +1712,22 @@ Desktop::MoveWindowBy(Window* window, float x, float y, int32 workspace)
 	BRegion background;
 	_RebuildClippingForAllWindows(background, workspace);
 
-	if ((window->Flags() & kWindowAlphaCompositingFlag) == 0) {
+	// Multi-GPU: the blit-move shortcut below only makes sense without a
+	// compositor -- it directly slides already-drawn screen pixels via a
+	// raw CopyRegion(), which assumes the screen's own pixels ARE this
+	// window's current content. With the 2D compositor enabled, a
+	// window's true content lives in its own backing store bitmap, and
+	// what's on screen is only ever a byproduct of CompositeDirtyRegion()
+	// blending that bitmap in; blitting the screen and then excluding
+	// that same region from the dirty area fed to CompositeDirtyRegion()
+	// below means the window's backing store is never actually
+	// recomposited into its new position at all. Confirmed on real
+	// hardware: with the compositor on, dragging an ordinary (non-alpha)
+	// window made it progressively vanish as it moved, while alpha-
+	// compositing windows (already forced down the "else" full-
+	// recomposite branch below) moved correctly.
+	if (!fCompositor2DEnabled
+		&& (window->Flags() & kWindowAlphaCompositingFlag) == 0) {
 		// construct the region that is possible to be blitted
 		// to move the contents of the window
 		BRegion copyRegion(window->VisibleRegion());
