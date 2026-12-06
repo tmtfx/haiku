@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <map>
 #include <string>
+#include <vector>
 
 #include <AboutWindow.h>
 #include <AppDefs.h>
@@ -315,7 +316,7 @@ private:
 			BString			_GetCPUCount(system_info*);
 			BString			_GetCPUInfo();
 			BString			_GetCPUFrequency();
-			BString			_GetGPUInfo(accelerant_device_info*);
+			BString			_GetGPUInfo(screen_id, accelerant_device_info*);
 			BString			_GetRamSize(system_info*);
 			BString			_GetRamUsage(system_info*);
 			BString			_GetKernelDateTime(system_info*);
@@ -330,11 +331,11 @@ private:
 			BStringView*	fCPUInfoView;
 			BStringView*	fMemSizeView;
 			BStringView*	fMemUsageView;
-			BStringView*	fGPULabelView;
-			BStringView*	fGPUInfoView;
+			std::vector<BStringView*>	fGPULabelViews;
+			std::vector<BStringView*>	fGPUInfoViews;
 			BStringView*	fKernelDateTimeView;
 			BTextView*		fUptimeView;
-			
+
 
 			BDragger*		fDragger;
 
@@ -344,11 +345,6 @@ private:
 			float			fCachedMinWidth;
 			float			fCachedBaseHeight;
 			float			fCachedMinHeight;
-			
-			BWindow*		fScreen;
-			
-	static const uint8		kLabelCount = 6;
-	static const uint8		kSubtextCount = 5;
 };
 
 
@@ -711,8 +707,6 @@ SysInfoView::SysInfoView()
 	fCPUInfoView(NULL),
 	fMemSizeView(NULL),
 	fMemUsageView(NULL),
-	fGPULabelView(NULL),
-	fGPUInfoView(NULL),
 	fKernelDateTimeView(NULL),
 	fUptimeView(NULL),
 	fDragger(NULL),
@@ -724,8 +718,6 @@ SysInfoView::SysInfoView()
 	// Begin construction of system information controls.
 	system_info sysInfo;
 	get_system_info(&sysInfo);
-	accelerant_device_info deviceInfo;
-	
 
 	// Create all the various labels for system infomation.
 
@@ -740,10 +732,57 @@ SysInfoView::SysInfoView()
 	// Memory size and usage
 	fMemSizeView = _CreateLabel("memlabel", _GetRamSize(&sysInfo));
 	fMemUsageView = _CreateSubtext("ramusagetext", _GetRamUsage(&sysInfo));
-	
-	// GPU info
-	fGPULabelView = _CreateLabel("gpulabel", B_TRANSLATE("Video card:"));
-	fGPUInfoView = _CreateSubtext("gpuinfotext", _GetGPUInfo(&deviceInfo));//_GetRamUsage(&sysInfo));
+
+	// Multi-GPU: one row per active GPU, in the same order (primary
+	// first) the Screen preflet lists them in -- same 'aord' query
+	// ScreenWindow.cpp's own tab-building loop uses
+	// (Desktop::ActiveGpuScreens(), not necessarily raw discovery order).
+	// Falls back to just the primary if app_server can't be reached.
+	{
+		std::vector<int32> gpuIndices;
+		BMessenger appServerMessenger("application/x-vnd.haiku-app_server");
+		if (appServerMessenger.IsValid()) {
+			BMessage request('aord');
+			BMessage reply;
+			if (appServerMessenger.SendMessage(&request, &reply, 200000)
+					== B_OK) {
+				int32 index;
+				for (int32 i = 0; reply.FindInt32("index", i, &index)
+						== B_OK; i++) {
+					gpuIndices.push_back(index);
+				}
+			}
+		}
+		if (gpuIndices.empty())
+			gpuIndices.push_back(0);
+
+		for (size_t i = 0; i < gpuIndices.size(); i++) {
+			screen_id id;
+			id.id = gpuIndices[i];
+
+			BString labelText;
+			if (i == 0)
+				labelText = B_TRANSLATE("Video card:");
+			else {
+				labelText.SetToFormat(B_TRANSLATE("Video card %" B_PRIu32
+					":"), (uint32)(i + 1));
+			}
+
+			BString viewName;
+			viewName.SetToFormat("gpulabel%zu", i);
+			BStringView* label = _CreateLabel(viewName.String(),
+				labelText.String());
+
+			accelerant_device_info deviceInfo;
+			BString infoText = _GetGPUInfo(id, &deviceInfo);
+			viewName.SetToFormat("gpuinfotext%zu", i);
+			BStringView* info = _CreateSubtext(viewName.String(),
+				infoText.String());
+
+			fGPULabelViews.push_back(label);
+			fGPUInfoViews.push_back(info);
+		}
+	}
 
 	// Kernel build time/date
 	BStringView* kernelLabel = _CreateLabel("kernellabel", B_TRANSLATE("Kernel:"));
@@ -761,7 +800,8 @@ SysInfoView::SysInfoView()
 	const float inset = offset;
 
 	SetLayout(new BGroupLayout(B_VERTICAL, 0));
-	BLayoutBuilder::Group<>((BGroupLayout*)GetLayout())
+	BLayoutBuilder::Group<> builder((BGroupLayout*)GetLayout());
+	builder
 		// Version:
 		.Add(fVersionLabelView)
 		.Add(fVersionInfoView)
@@ -773,11 +813,16 @@ SysInfoView::SysInfoView()
 		// Memory:
 		.Add(fMemSizeView)
 		.Add(fMemUsageView)
-		.AddStrut(offset)
-		// GPU:
-		.Add(fGPULabelView)
-		.Add(fGPUInfoView)
-		.AddStrut(offset)
+		.AddStrut(offset);
+
+	// GPU: one label+subtext pair per active card, see above.
+	for (size_t i = 0; i < fGPULabelViews.size(); i++) {
+		builder.Add(fGPULabelViews[i]);
+		builder.Add(fGPUInfoViews[i]);
+	}
+	builder.AddStrut(offset);
+
+	builder
 		// Kernel:
 		.Add(kernelLabel)
 		.Add(fKernelDateTimeView)
@@ -878,8 +923,10 @@ SysInfoView::CacheInitialSize()
 		fCPUInfoView->StringWidth(fCPUInfoView->Text()) + insets));
 	fCachedMinWidth = ceilf(std::max(fCachedMinWidth,
 		fMemSizeView->StringWidth(fMemSizeView->Text()) + insets));
-	fCachedMinWidth = ceilf(std::max(fCachedMinWidth,
-		fGPUInfoView->StringWidth(fGPUInfoView->Text()) + insets));
+	for (size_t i = 0; i < fGPUInfoViews.size(); i++) {
+		fCachedMinWidth = ceilf(std::max(fCachedMinWidth,
+			fGPUInfoViews[i]->StringWidth(fGPUInfoViews[i]->Text()) + insets));
+	}
 
 	// width is fixed, height can grow in Pulse()
 	fCachedBaseHeight = _BaseHeight();
@@ -1125,9 +1172,19 @@ SysInfoView::_BaseHeight()
 	font_height boldFH;
 	be_bold_font->GetHeight(&boldFH);
 
-	return ceilf(((boldFH.ascent + boldFH.descent) * kLabelCount
-		+ (plainFH.ascent + plainFH.descent) * kSubtextCount
-		+ be_control_look->DefaultLabelSpacing() * kLabelCount));
+	// Fixed labels: OS, CPU, Memory, Kernel, Uptime. Fixed subtexts: OS,
+	// CPU, Memory, Kernel (Uptime's own text is handled separately via
+	// uptimeHeight in CacheInitialSize()). One label+subtext pair is added
+	// on top per active GPU (see the constructor), so the dragger's size
+	// calculation must grow with that count instead of assuming a single,
+	// fixed video-card row -- otherwise the SysInfoDragger ends up
+	// positioned wrong whenever more than one GPU row is shown.
+	uint32 labelCount = 5 + fGPULabelViews.size();
+	uint32 subtextCount = 4 + fGPUInfoViews.size();
+
+	return ceilf(((boldFH.ascent + boldFH.descent) * labelCount
+		+ (plainFH.ascent + plainFH.descent) * subtextCount
+		+ be_control_look->DefaultLabelSpacing() * labelCount));
 }
 
 
@@ -1284,10 +1341,10 @@ SysInfoView::_GetRamUsage(system_info* sysInfo)
 	return ramUsage;
 }
 BString
-SysInfoView::_GetGPUInfo(accelerant_device_info* deviceInfo)
+SysInfoView::_GetGPUInfo(screen_id id, accelerant_device_info* deviceInfo)
 {
 	BString deviceString;
-	BScreen screen(fScreen);
+	BScreen screen(id);
 	if (screen.GetDeviceInfo(deviceInfo) == B_OK) {
 		if (deviceInfo->name[0] && deviceInfo->chipset[0]) {
 			deviceString.SetToFormat("%s (%s)", deviceInfo->name,
