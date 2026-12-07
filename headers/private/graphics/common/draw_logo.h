@@ -21,10 +21,9 @@
 	compute_splash_logo_placement() in
 	headers/private/kernel/boot/platform/generic/video_splash.h) left off,
 	so the hand-off from boot loader to driver is seamless, then plays the
-	rest of the animation: 1s hold on frame 0, frames 1-4 at 250ms each,
-	700ms hold on the last frame. Blocks for the whole ~2.7s, matching the
-	snooze(2000000) every driver already did after drawing its own static
-	logo.
+	rest of the animation: frames 0-3 at 100ms each, 700ms hold on the
+	last frame. Blocks for the whole ~1.1s, matching the snooze(2000000)
+	every driver already did after drawing its own static logo.
 
 	fb: the caller's already-mapped framebuffer pointer, however that
 	driver obtains it (own PCI BAR mapping, a pre-existing shared VRAM
@@ -91,6 +90,10 @@ draw_logo(const pci_info* pciInfo, uint8* fb, size_t fbCapacityBytes)
 		startX = 0;
 	int32 startY = (int32)((screenHeight - kOrthrosLogoHeight
 		- kBootIconsReservedHeight) / 2);
+	// Provisional 1px nudge on top of the formula above, pending visual
+	// confirmation against the boot loader's actual splash_logo.png
+	// placement on real hardware.
+	startY -= 1;
 	if (startY < 0)
 		startY = 0;
 
@@ -101,8 +104,12 @@ draw_logo(const pci_info* pciInfo, uint8* fb, size_t fbCapacityBytes)
 			return;
 	}
 
+	// Frame 0 is identical to the boot loader's own splash_logo.png, so
+	// holding it any longer than the other frames would just be wasted
+	// time -- only the final frame gets a longer hold, since driver init
+	// is about to resume right after it.
 	static const bigtime_t kFrameDelay[5] =
-		{ 1000000, 250000, 250000, 250000, 700000 };
+		{ 100000, 100000, 100000, 100000, 700000 };
 
 	for (uint32 frame = 0; frame < kOrthrosLogoFrameCount; frame++) {
 		const uint32* logo = kOrthrosLogoFrames[frame];
