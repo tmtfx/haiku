@@ -1808,56 +1808,97 @@ AboutView::_CreateCreditsView()
 		fCreditsView, B_WILL_DRAW | B_FRAME_EVENTS, false, true,
 		B_PLAIN_BORDER);
 		
-	// PIRATI DEL FRICO COPYRIGHT
+	// ORTHROS COPYRIGHT
 	BFont fonta(be_bold_font);
 	fonta.SetSize(fonta.Size() + 4);
 
 	fCreditsView->SetFontAndColor(&fonta, B_FONT_ALL, &fHaikuGreenColor);
-	fCreditsView->Insert("Pirati Del Frico\n");
-	
+	fCreditsView->Insert("ORTHROS\n");
+
+	BFont acronymFont(be_bold_font);
+	acronymFont.SetFace(B_BOLD_FACE | B_ITALIC_FACE);
+	fCreditsView->SetFontAndColor(&acronymFont, B_FONT_ALL, &fTextColor);
+	fCreditsView->Insert(B_TRANSLATE("Output-oriented Rendering Tied-to "
+		"Hardware Research Operating System\n\n"));
+
 	time_t time = ::time(NULL);
 	struct tm* tm = localtime(&time);
 	int32 year = tm->tm_year + 1900;
 	if (year < 2008)
 		year = 2008;
 	BString text;
-	
+
 	text.SetToFormat(
-		B_TRANSLATE(COPYRIGHT_STRING "2026-%" B_PRId32 " The Pirati Del Frico project. "),
+		B_TRANSLATE(COPYRIGHT_STRING "2026-%" B_PRId32 " The ORTHROS project. "),
 		year);
-	
+
 	fCreditsView->SetFontAndColor(be_plain_font, B_FONT_ALL, &fTextColor);
 	fCreditsView->Insert(text.String());
-	
-	fCreditsView->Insert(B_TRANSLATE("\nPirati Del Frico is a playful"
-		" prank project based on Haiku, with the spirit of the ancient"
-		" goliards and a pirate flair. It is a private proof"
-		" of concept and not an official Haiku" B_UTF8_REGISTERED
-		" build. Please visit https://www.haiku-os.org/ for information"
-		" about the official Haiku" B_UTF8_REGISTERED
-		" project.\n\n "
-		" Here the pirates added some features such as:\n "
-		" · Hardware cursor (for some cards)\n "
-		" · AI/LLM subsystem (server, preflet, plugins, kit)\n "
-		" · Keystore with (strongly) encrypted passwords\n "
-		" · Master password set at install time or later, even if\n "
-		"      you set no password, your password will be obscured\n "
-		"      in any case. This means no more passwords stored\n "
-		"      in plain text\n "
-		" · New Deskbar menu, you can still access the old menu by\n "
-		"      pressing the OPTION key while clicking on the cannon\n "
-		" · An initial Cryptographic virtual device (still not\n "
-		"      compliant with openssl behavior and to be tested)\n "
-		" · Some easter eggs, some nice apps along with an AI\n "
-		"      assistant crab and maybe something more...\n\n "
-		"If you want to buy me a coffee "
-		));
+
+	fCreditsView->Insert(B_TRANSLATE("\n\nORTHROS is an experimental, Haiku"
+		B_UTF8_REGISTERED "-derived operating system focused on multi-head"
+		" desktop management and isolated graphics pipelines.\n\n"
+		"Named after the two-headed hound of Greek mythology, ORTHROS"
+		" rethinks how a desktop environment handles multiple GPUs."
+		" Instead of relying on a single unified compositing pipeline or"
+		" cross-GPU buffer copying, every graphics card runs its own"
+		" independent drawing engine, and each application remains"
+		" strictly bound to the GPU it is initially assigned to.\n\n"
+		"ORTHROS is a fork of the Haiku fork known as Pirati Del Frico,"
+		" which is itself a private, playful proof of concept based on"
+		" Haiku. Please visit https://www.haiku-os.org/ for information"
+		" about the official Haiku" B_UTF8_REGISTERED " project.\n\n"));
+
+	BFont headingFont(be_bold_font);
+	headingFont.SetFace(B_BOLD_FACE | B_ITALIC_FACE);
+	fCreditsView->SetFontAndColor(&headingFont, B_FONT_ALL, &fHaikuOrangeColor);
+	fCreditsView->Insert(B_TRANSLATE("Core Architecture & Features:\n"));
+
+	fCreditsView->SetFontAndColor(be_plain_font, B_FONT_ALL, &fTextColor);
+	fCreditsView->Insert(B_TRANSLATE(
+		" · True Multi-Head Isolation: each physical graphics adapter\n"
+		"      operates with a dedicated, independent drawing engine\n"
+		" · Hardware-Tied Applications: upon launch, an application's\n"
+		"      rendering context is permanently bound to a specific GPU,\n"
+		"      eliminating cross-device overhead and synchronization\n"
+		"      bottlenecks\n"
+		" · Haiku Heritage: built upon the clean, responsive, and\n"
+		"      pervasively multithreaded foundation of Haiku\n"
+		" · Research-Driven Design: engineered as a sandbox to test\n"
+		"      deterministic graphics routing, multi-GPU scalability,\n"
+		"      and desktop session isolation\n\n"));
+
+	fCreditsView->SetFontAndColor(&headingFont, B_FONT_ALL, &fHaikuOrangeColor);
+	fCreditsView->Insert(B_TRANSLATE("Development Methodology:\n"));
+
+	fCreditsView->SetFontAndColor(be_plain_font, B_FONT_ALL, &fTextColor);
+	fCreditsView->Insert(B_TRANSLATE("ORTHROS is born from original"
+		" architectural concepts and brought to life through AI-assisted"
+		" agentic development. While system design, architectural"
+		" direction, and feature specifications originate from human"
+		" vision, the codebase implementation, refactoring, and"
+		" low-level integration are executed in collaboration with"
+		" autonomous coding agents.\n\n"));
+
+	fCreditsView->SetFontAndColor(&headingFont, B_FONT_ALL, &fHaikuOrangeColor);
+	fCreditsView->Insert(B_TRANSLATE("Status & Disclaimer:\n"));
+
+	BFont disclaimerFont(be_plain_font);
+	disclaimerFont.SetFace(B_ITALIC_FACE);
+	fCreditsView->SetFontAndColor(&disclaimerFont, B_FONT_ALL, &fTextColor);
+	fCreditsView->Insert(B_TRANSLATE("Research Software: ORTHROS is an"
+		" active research distribution. APIs, app_server internals, and"
+		" graphics driver interfaces are subject to rapid architectural"
+		" iteration.\n\n"));
+
+	fCreditsView->SetFontAndColor(be_plain_font, B_FONT_ALL, &fTextColor);
+	fCreditsView->Insert(B_TRANSLATE("If you want to buy me a coffee "));
 	fCreditsView->SetFontAndColor(be_plain_font, B_FONT_ALL, &fLinkColor);
 	fCreditsView->InsertHyperText(B_TRANSLATE("click here\n"),
 		new URLAction("https://ko-fi.com/tmtfx"));
 	fCreditsView->SetFontAndColor(be_plain_font, B_FONT_ALL, &fTextColor);
 	fCreditsView->Insert(" and follow my progress.\n");
-		
+
 /*	fCreditsView->SetFontAndColor(be_fixed_font, B_FONT_ALL, &fTextColor);
 	text.SetTo(R"(
 
@@ -1931,7 +1972,7 @@ AboutView::_CreateCreditsView()
 	//fCreditsView->Insert(text.String());
 
 	// Caricamento del PNG tramite TranslationUtils (da risorsa o percorso file)
-	BBitmap* vesselBitmap = BTranslationUtils::GetBitmap(B_PNG_FORMAT, "matrix_vessel.png");
+	BBitmap* vesselBitmap = BTranslationUtils::GetBitmap(B_PNG_FORMAT, "orthros_about.png");
 	if (vesselBitmap != NULL) {
 		float bmpHeight = vesselBitmap->Bounds().Height() + 1.0f;
 
