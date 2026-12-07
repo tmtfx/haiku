@@ -182,6 +182,7 @@ public:
 		fBitmap(bitmap)
 	{
 		SetDrawingMode(B_OP_OVER);
+		SetViewColor(kBlack);
 		if (fBitmap != NULL) {
 			ResizeTo(fBitmap->Bounds().Width(), fBitmap->Bounds().Height());
 		}
@@ -195,9 +196,11 @@ public:
 	virtual void Draw(BRect updateRect)
 	{
 		if (fBitmap != NULL) {
-			SetLowColor(ui_color(B_DOCUMENT_BACKGROUND_COLOR));
+			SetLowColor(kBlack);
 			FillRect(Bounds(), B_SOLID_LOW);
-			DrawBitmap(fBitmap, BPoint(0, 0));
+			float xOffset = std::max(0.0f,
+				(Bounds().Width() - fBitmap->Bounds().Width()) / 2.0f);
+			DrawBitmap(fBitmap, BPoint(xOffset, 0));
 		}
 	}
 
@@ -504,6 +507,8 @@ LogoView::LogoView()
 	// to prevent a white pixel from being drawn.
 	if (fLogo == NULL)
 		SetViewUIColor(B_PANEL_BACKGROUND_COLOR);
+	else
+		SetViewColor(kBlack);
 }
 
 
@@ -595,7 +600,7 @@ LogoView::Draw(BRect updateRect)
 		return;
 
 	BRect bounds(Bounds());
-	SetLowColor(ui_color(B_DOCUMENT_BACKGROUND_COLOR));
+	SetLowColor(kBlack);
 	FillRect(bounds, B_SOLID_LOW);
 
 	DrawBitmap(fLogo, BPoint((bounds.Width() - fLogo->Bounds().Width()) / 2, 0));
@@ -2566,15 +2571,15 @@ AboutView::_UpdateVesselPosition()
 	// Ricalcola la Y reale del testo al nuovo offset/wrapping
 	BPoint insertPt = fCreditsView->PointAt(fVesselOffset);
 
-	float viewWidth = fCreditsView->TextRect().Width();
-	if (viewWidth <= 0.0f)
-		viewWidth = fCreditsView->Bounds().Width();
-
-	float bmpWidth = fVesselView->Bounds().Width();
-	float xPos = std::max(5.0f, (viewWidth - bmpWidth) / 2.0f);
+	// Span the full width of the credits view (insets included), so the
+	// view's own black fill covers the space to the left and right of the
+	// bitmap instead of leaving the document background showing through.
+	float viewWidth = fCreditsView->Bounds().Width();
+	float bmpHeight = fVesselView->Bounds().Height();
 	float yPos = insertPt.y + 6.0f;
 
-	fVesselView->MoveTo(xPos, yPos);
+	fVesselView->ResizeTo(viewWidth, bmpHeight);
+	fVesselView->MoveTo(0.0f, yPos);
 }
 
 void
