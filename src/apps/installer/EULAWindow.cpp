@@ -32,15 +32,15 @@ EULAWindow::EULAWindow()
 {
 	BString infoText;
 	infoText << B_TRANSLATE(
-		"Welcome to the Pirati Del Frico Installer version of Haiku!\n\n");
+		"Welcome to the Orthros Installer version of Haiku!\n\n");
 	infoText << B_TRANSLATE(
-		"IMPORTANT INFORMATION BEFORE INSTALLING THE PIRATI DEL FRICO\n\n");
+		"IMPORTANT INFORMATION BEFORE INSTALLING ORTHROS\n\n");
 	infoText << B_TRANSLATE(
 		"This is beta-quality software! It means there is a risk of "
 		"losing important data. Make frequent backups! You have been "
 		"warned.\n\n\n");
 	infoText << B_TRANSLATE(
-		"1)   If you are installing the Pirati Del Frico version of Haiku "
+		"1)   If you are installing the Orthros version of Haiku "
 		" onto real hardware (not inside an emulator), you may want to "
 		" prepare a hard disk partition from another OS (you could, for "
 		" example, use a GParted Live-CD, which can also resize existing "
@@ -53,7 +53,7 @@ EULAWindow::EULAWindow()
 	infoText << "\n\n\n";
 	infoText << B_TRANSLATE(
 		"2)   The Installer will make the BFS partition itself bootable, "
-		"but takes no steps to integrate the Pirati Del Frico's version of "
+		"but takes no steps to integrate Orthros's version of "
 		"Haiku into an existing boot menu. "
 		"If you have GRUB already installed, you can add this version of Haiku "
 		"to it.\n"
@@ -68,7 +68,7 @@ EULAWindow::EULAWindow()
 		"\"Quick Tour\". There are links on the Desktop and in WebPositive's "
 		"bookmarks.\n\n");
 	infoText << B_TRANSLATE(
-		"Have fun and thanks for sailing out with the Pirates of Frico shipmates!");
+		"Thank you for installing Orthros.");
 
 	BTextView* textView = new BTextView("eula", be_plain_font, NULL, B_WILL_DRAW);
 	textView->SetInsets(10, 10, 10, 10);

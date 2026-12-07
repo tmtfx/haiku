@@ -1,6 +1,6 @@
 #!/boot/system/bin/env bash
 
-export HAIKU_REVISION=PiratiDelFrico-rev11
+export HAIKU_REVISION=Orthros-rev11
 export HAIKU_IMAGE_SIZE=1280
 
 # Questo script gira da dentro generated.x86_64 (copiato lì prima dell'avvio),

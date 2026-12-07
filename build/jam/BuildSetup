@@ -66,27 +66,27 @@ HAIKU_CONTAINER_SYSTEM_DIR_TOKENS on $(HAIKU_MMC_BOOT_IMAGE_CONTAINER_NAME)
 	= system ;
 
 # Haiku image/install defaults
-HAIKU_DEFAULT_IMAGE_NAME = PDF.image ;
+HAIKU_DEFAULT_IMAGE_NAME = Orthros.image ;
 HAIKU_DEFAULT_IMAGE_DIR = $(HAIKU_OUTPUT_DIR) ;
-HAIKU_DEFAULT_VMWARE_IMAGE_NAME = PDF.vmdk ;
+HAIKU_DEFAULT_VMWARE_IMAGE_NAME = Orthros.vmdk ;
 HAIKU_DEFAULT_INSTALL_DIR = /Haiku ;
 HAIKU_DEFAULT_IMAGE_SIZE ?= 300 ; # 300 MB
-HAIKU_DEFAULT_IMAGE_LABEL ?= "Pirates of Frico" ;
+HAIKU_DEFAULT_IMAGE_LABEL ?= "Orthros" ;
 
 # Haiku CD defaults
-HAIKU_DEFAULT_CD_NAME = PDF-cd.iso ;
+HAIKU_DEFAULT_CD_NAME = Orthros-cd.iso ;
 HAIKU_DEFAULT_CD_DIR = $(HAIKU_OUTPUT_DIR) ;
-HAIKU_DEFAULT_CD_LABEL = "Pirates of Frico" ;
+HAIKU_DEFAULT_CD_LABEL = "Orthros" ;
 
 # Haiku Anyboot defaults
-HAIKU_DEFAULT_ANYBOOT_NAME = PDF-anyboot.iso ;
+HAIKU_DEFAULT_ANYBOOT_NAME = Orthros-anyboot.iso ;
 HAIKU_DEFAULT_ANYBOOT_DIR = $(HAIKU_OUTPUT_DIR) ;
-HAIKU_DEFAULT_ANYBOOT_LABEL ?= "Pirates of Frico" ;
+HAIKU_DEFAULT_ANYBOOT_LABEL ?= "Orthros" ;
 
 # Haiku MMC defaults
-HAIKU_DEFAULT_MMC_NAME = PDF-mmc.image ;
+HAIKU_DEFAULT_MMC_NAME = Orthros-mmc.image ;
 HAIKU_DEFAULT_MMC_DIR = $(HAIKU_OUTPUT_DIR) ;
-HAIKU_DEFAULT_MMC_LABEL ?= "Pirates of Frico" ;
+HAIKU_DEFAULT_MMC_LABEL ?= "Orthros" ;
 
 # analyze and optionally replace jam's target parameters
 ProcessCommandLineArguments ;

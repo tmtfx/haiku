@@ -1,5 +1,5 @@
 /*
- * Minimal example for the "Pirati Del Frico" Haiku fork's optional 2D
+ * Minimal example for the Pirati Del Frico/Orthros Haiku fork's optional 2D
  * desktop compositor and per-window real alpha compositing.
  *
  * How to enable the compositor this app relies on:

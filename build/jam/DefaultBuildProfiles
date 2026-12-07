@@ -42,38 +42,38 @@ Echo "Starting build of type $(HAIKU_BUILD_TYPE) ..." ;
 rule DefineDefaultBuildProfiles
 {
 	# release profiles
-	DefineBuildProfile release-raw : image : "PDF-release.image" ;
-	DefineBuildProfile release-vmware : vmware-image : "PDF-release.vmdk" ;
-	DefineBuildProfile release-cd : cd-image : "PDF-release.iso" ;
+	DefineBuildProfile release-raw : image : "Orthros-release.image" ;
+	DefineBuildProfile release-vmware : vmware-image : "Orthros-release.vmdk" ;
+	DefineBuildProfile release-cd : cd-image : "Orthros-release.iso" ;
 	DefineBuildProfile release-anyboot : anyboot-image
-		: "PDF-release-anyboot.iso" ;
+		: "Orthros-release-anyboot.iso" ;
 
 	# nightly profiles
-	DefineBuildProfile nightly-raw : image : "PDF-nightly.image" ;
-	DefineBuildProfile nightly-mmc : haiku-mmc-image : "PDF-nightly.mmc" ;
-	DefineBuildProfile nightly-vmware : vmware-image : "PDF-nightly.vmdk" ;
-	DefineBuildProfile nightly-cd : cd-image : "PDF-nightly.iso" ;
+	DefineBuildProfile nightly-raw : image : "Orthros-nightly.image" ;
+	DefineBuildProfile nightly-mmc : haiku-mmc-image : "Orthros-nightly.mmc" ;
+	DefineBuildProfile nightly-vmware : vmware-image : "Orthros-nightly.vmdk" ;
+	DefineBuildProfile nightly-cd : cd-image : "Orthros-nightly.iso" ;
 	DefineBuildProfile nightly-anyboot : anyboot-image
-		: "PDF-nightly-anyboot.iso" ;
+		: "Orthros-nightly-anyboot.iso" ;
 
 	# bootstrap profiles
-	DefineBuildProfile bootstrap-raw : image : "PDF-bootstrap.image" ;
-	DefineBuildProfile bootstrap-mmc : haiku-mmc-image : "PDF-bootstrap.mmc" ;
+	DefineBuildProfile bootstrap-raw : image : "Orthros-bootstrap.image" ;
+	DefineBuildProfile bootstrap-mmc : haiku-mmc-image : "Orthros-bootstrap.mmc" ;
 	DefineBuildProfile bootstrap-vmware : vmware-image
-		: "PDF-bootstrap.vmdk" ;
+		: "Orthros-bootstrap.vmdk" ;
 	DefineBuildProfile bootstrap-anyboot : anyboot-image
-		: "PDF-bootstrap-anyboot.iso" ;
+		: "Orthros-bootstrap-anyboot.iso" ;
 
 	# minimum profiles
-	DefineBuildProfile minimum-raw : image : "PDF-minimum.image" ;
-	DefineBuildProfile minimum-mmc : haiku-mmc-image : "PDF-minimum.mmc" ;
-	DefineBuildProfile minimum-vmware : vmware-image : "PDF-minimum.vmdk" ;
-	DefineBuildProfile minimum-cd : cd-image : "PDF-minimum.iso" ;
+	DefineBuildProfile minimum-raw : image : "Orthros-minimum.image" ;
+	DefineBuildProfile minimum-mmc : haiku-mmc-image : "Orthros-minimum.mmc" ;
+	DefineBuildProfile minimum-vmware : vmware-image : "Orthros-minimum.vmdk" ;
+	DefineBuildProfile minimum-cd : cd-image : "Orthros-minimum.iso" ;
 	DefineBuildProfile minimum-anyboot : anyboot-image
-		: "PDF-minimum-anyboot.iso" ;
+		: "Orthros-minimum-anyboot.iso" ;
 
 	# test profiles
-	DefineBuildProfile test-raw : image : "PDF-test.image" ;
+	DefineBuildProfile test-raw : image : "Orthros-test.image" ;
 
 	switch $(HAIKU_BUILD_PROFILE) {
 		case "release-*" : {

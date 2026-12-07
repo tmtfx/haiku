@@ -85,7 +85,7 @@ void
 IntegrityCheckerApp::_LoadPreferences()
 {
 	// TODO: Load window position, size, and app preferences
-	// Preferences path: ~/config/settings/pirati.del.frico/integrity_checker.config
+	// Preferences path: ~/config/settings/orthros/integrity_checker.config
 }
 
 void
