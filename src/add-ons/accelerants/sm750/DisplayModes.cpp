@@ -517,8 +517,30 @@ status_t
 sm750_propose_display_mode(display_mode *target, const display_mode *low, const display_mode *high)
 {
 	//debug_printf("SM750: Propose Mode: %dx%d @ Space 0x%x\n", target->timing.h_display, target->timing.v_display, target->space);
+
+    // 0. Se il target corrisponde a uno dei modi che abbiamo già costruito
+    // dall'EDID (gInfo->mode_list), usiamo direttamente quel timing validato
+    // invece di accettare alla cieca quello passato dal chiamante. Senza
+    // questo controllo, un target "indovinato" (es. la prima proposta che
+    // app_server fa al boot, quando non ci sono ancora preferenze salvate)
+    // passa comunque tutti i controlli sottostanti anche se il suo timing
+    // non corrisponde a nessuna risoluzione che il monitor dichiara di
+    // supportare: il risultato è una modalità minuscola o fuori specifica,
+    // che alcuni monitor rifiutano andando in standby.
+    if (gInfo->mode_list != NULL) {
+        for (uint32 i = 0; i < gInfo->si->mode_count; i++) {
+            display_mode *candidate = &gInfo->mode_list[i];
+            if (candidate->virtual_width == target->virtual_width
+                && candidate->virtual_height == target->virtual_height
+                && candidate->space == target->space) {
+                *target = *candidate;
+                return B_OK;
+            }
+        }
+    }
+
     // 1. Forza uno spazio colore supportato
-    
+
     if (target->space != B_RGB32 && target->space != B_RGB16 && target->space != B_CMAP8)
         target->space = B_RGB32;
     
