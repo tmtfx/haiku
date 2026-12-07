@@ -22,7 +22,7 @@
 #include <boot_primary_ownership.h>
 
 #ifdef IS_PIRATI_BUILD
-#include "s3_logo.h"
+#include <draw_logo.h>
 #endif
 
 #include "DriverInterface.h"
@@ -144,71 +144,6 @@ static device_hooks gDeviceHooks =
 	NULL
 };
 
-#ifdef IS_PIRATI_BUILD
-static void
-draw_logo(DeviceInfo& di)
-{
-    SharedInfo& si = *(di.sharedInfo);
-    
-    if (si.videoMemArea < 0)
-        return;
-
-    // Retrieve framebuffer info from bootloader
-    struct frame_buffer_boot_info* bi = (struct frame_buffer_boot_info*)get_boot_item(
-        FRAME_BUFFER_BOOT_INFO, NULL);
-    
-    if (!bi)
-        return;
-
-    // s3_logo array is 32-bit (RGBA/RGB32). 
-    if (bi->depth != 32)
-        return;
-
-    uint32 screenWidth = bi->width;
-    uint32 screenHeight = bi->height;
-    
-    uint32 bytesPerRow = bi->bytes_per_row;
-    if (bytesPerRow == 0)
-        bytesPerRow = screenWidth * 4;
-
-    uint32 fbPitch = bytesPerRow / 4;
-
-    uint32 logoW = s3_logo_width;   // 640
-    uint32 logoH = s3_logo_height;  // 240
-
-    // Centering
-    int32 startX = (int32)((screenWidth - logoW) / 2);
-	if (startX < 0) startX = 0;
-    int32 startY = (int32)((screenHeight - logoH) / 2);
-	if (startY < 0) startY = 0;
-
-	uint8* fb = (uint8*)si.videoMemAddr;
-	if (fb == NULL) {
-		fb = (uint8*)bi->frame_buffer;
-	}
-	if (fb == NULL)
-		return;
-
-    // Draw kernel space
-	/*
-	uint32* fb = (uint32*)si.videoMemAddr;
-    for (uint32 y = 0; y < logoH && (startY + (int32)y) < (int32)screenHeight; y++) {
-        for (uint32 x = 0; x < logoW && (startX + (int32)x) < (int32)screenWidth; x++) {
-            uint32 fbIndex = (uint32)((startY + (int32)y) * (int32)fbPitch + (startX + (int32)x));
-            fb[fbIndex] = s3_logo[y * logoW + x];
-        }
-    }*/
-	for (uint32 y = 0; y < logoH && (startY + y) < screenHeight; y++) {
-		uint32 fbOffset = ((startY + y) * fbPitch + startX) * sizeof(uint32);
-		uint32 logoRowOffset = y * logoW;
-		uint32 remainingWidth = screenWidth - startX;
-		uint32 copyPixels = (logoW < remainingWidth) ? logoW : remainingWidth;
-		uint32 copySize = copyPixels * sizeof(uint32);
-
-		user_memcpy(fb + fbOffset, (void*)&s3_logo[logoRowOffset], copySize);
-	}
-}
-#endif
 
 static inline uint32
 GetPCI(pci_info& info, uint8 offset, uint8 size)
@@ -557,16 +492,18 @@ FRAME_BUFFER_BOOT_INFO, NULL);
 	TRACE("Interrupt assigned:  %s\n", si.bInterruptAssigned ? "yes" : "no");
 
 #ifdef IS_PIRATI_BUILD
-	// Multi-GPU: only the card the boot loader actually used owns the
-	// FRAME_BUFFER_BOOT_INFO geometry draw_logo() draws with -- for any
-	// other card, bi->width/height/bytes_per_row describe a framebuffer
-	// that isn't this device's own VRAM layout at all, and writing that
-	// many bytes into this device's own (possibly much smaller) mapped
-	// BAR is an out-of-bounds kernel write with no corresponding onscreen
-	// benefit anyway (a non-primary card has no splash to show here).
-	if (boot_framebuffer_belongs_to_this_device(&di.pciInfo)) {
-		draw_logo(di);
-		snooze(2000000);
+	{
+		// draw_logo() (headers/private/graphics/common/draw_logo.h)
+		// handles the multi-GPU ownership check and animation itself.
+		uint8* fb = (uint8*)si.videoMemAddr;
+		if (fb == NULL) {
+			struct frame_buffer_boot_info* bi
+				= (struct frame_buffer_boot_info*)get_boot_item(
+					FRAME_BUFFER_BOOT_INFO, NULL);
+			if (bi != NULL)
+				fb = (uint8*)bi->frame_buffer;
+		}
+		draw_logo(&di.pciInfo, fb, 0);
 	}
 #endif
 

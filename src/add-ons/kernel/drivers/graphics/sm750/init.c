@@ -19,7 +19,7 @@
 #include <edid_override.h>
 
 #ifdef IS_PIRATI_BUILD
-#include "sm750_logo.h"
+#include <draw_logo.h>
 #else
 #include "professional_sm750_logo.h"
 #endif
@@ -181,7 +181,11 @@ static status_t create_mode_list(shared_info* si) {
     return B_OK;
 }
 
-static void draw_logo(DeviceInfo *di, display_mode* dm) {
+#ifndef IS_PIRATI_BUILD
+// Stock (non-Pirati) build: keep the original static "professional" logo.
+// The Pirati build instead uses the shared, animated draw_logo() from
+// headers/private/graphics/common/draw_logo.h -- see the call site below.
+static void draw_sm750_professional_logo(DeviceInfo *di, display_mode* dm) {
     if (!di || !dm) return;
 
     void* fb_virt = NULL;
@@ -238,6 +242,7 @@ static void draw_logo(DeviceInfo *di, display_mode* dm) {
 
     delete_area(fb_area);
 }
+#endif	/* !IS_PIRATI_BUILD */
 
 static void sm750_init_interrupts(DeviceInfo* info) 
 {
@@ -572,8 +577,27 @@ void sm750_init_chip(DeviceInfo *di) {
     si->fbc2 = si->fbc; // To be safe, we also copy the configuration to the other output
     
     if (showLogo) {
-    	display_mode *dm = si->card_info.is_panel ? &si->preferred_mode : &si->preferred_mode2;
-    	draw_logo(di, dm);
+#ifdef IS_PIRATI_BUILD
+        // draw_logo() (headers/private/graphics/common/draw_logo.h)
+        // handles the multi-GPU ownership check and animation itself;
+        // it just needs this device's own mapped VRAM BAR, the same one
+        // the old sm750-specific logo code mapped.
+        uint32 fb_size = di->pci.u.h0.base_register_sizes[0];
+        if (fb_size != 0) {
+            fb_size = (fb_size + B_PAGE_SIZE - 1) & ~(B_PAGE_SIZE - 1);
+            void* fb_virt = NULL;
+            area_id fb_area = map_physical_memory("sm750_fb_init_logo",
+                di->pci.u.h0.base_registers[0], fb_size, B_ANY_KERNEL_ADDRESS,
+                B_KERNEL_READ_AREA | B_KERNEL_WRITE_AREA, &fb_virt);
+            if (fb_area >= B_OK && fb_virt != NULL) {
+                draw_logo(&di->pci, (uint8*)fb_virt, fb_size);
+                delete_area(fb_area);
+            }
+        }
+#else
+        display_mode *dm = si->card_info.is_panel ? &si->preferred_mode : &si->preferred_mode2;
+        draw_sm750_professional_logo(di, dm);
+        snooze(2000000); // 2 seconds of glory
+#endif
     }
-    snooze(2000000); // 2 seconds of glory
 }

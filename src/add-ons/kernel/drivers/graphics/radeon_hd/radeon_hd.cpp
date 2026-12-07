@@ -35,7 +35,7 @@
 #include <frame_buffer_console.h>
 
 #ifdef IS_PIRATI_BUILD
-#include "radeon_hd_logo.h"
+#include <draw_logo.h>
 #endif
 
 #define TRACE_DEVICE
@@ -664,54 +664,6 @@ radeon_hd_pci_bar_mmio(uint16 chipsetID)
 }
 
 
-#ifdef IS_PIRATI_BUILD
-static void draw_radeonhd_logo(radeon_info &info, struct frame_buffer_boot_info *bi)
-{
-    if (bi == NULL) return;
-    
-    radeon_shared_info& si = *(info.shared_info);
-    
-    uint8* fb = (uint8*)si.frame_buffer;
-    if (fb == NULL) {
-        fb = (uint8*)bi->frame_buffer;
-    }
-    if (fb == NULL)
-        return;
-    
-    // Geometria reale ereditata dal bootloader
-    uint32 screenWidth = bi->width;
-    uint32 screenHeight = bi->height;
-    
-    uint32 bytesPerRow = bi->bytes_per_row;
-    if (bytesPerRow == 0)
-        bytesPerRow = screenWidth * 4; 
-
-    uint32 fbPitch = bytesPerRow / 4; 
-
-    // Dimensioni del logo Matrox
-    uint32 logoW = radeon_hd_logo_width;
-    uint32 logoH = radeon_hd_logo_height;
-    const uint32* logo_data = (const uint32*)radeon_hd_logo;
-
-    // Calcolo coordinate centrali con clipping preventivo (stile SM750)
-    int32 startX = (int32)((screenWidth - logoW) / 2);
-    int32 startY = (int32)((screenHeight - logoH) / 2);
-
-    if (startX < 0) startX = 0;
-    if (startY < 0) startY = 0;
-
-    // Ciclo di copia pixel corazzato contro i fuori-confine di memoria
-    for (uint32 y = 0; y < logoH && (startY + y) < screenHeight; y++) {
-		uint32 fbOffset = ((startY + y) * fbPitch + startX) * sizeof(uint32);
-		uint32 logoRowOffset = y * logoW;
-		uint32 remainingWidth = screenWidth - startX;
-		uint32 copyPixels = (logoW < remainingWidth) ? logoW : remainingWidth;
-		uint32 copySize = copyPixels * sizeof(uint32);
-
-		user_memcpy(fb + fbOffset, (void*)&logo_data[logoRowOffset], copySize);
-	}
-}
-#endif
 
 status_t
 radeon_hd_init(radeon_info &info)
@@ -992,15 +944,13 @@ radeon_hd_init(radeon_info &info)
 
 
 #ifdef IS_PIRATI_BUILD
-	//draw_logo
-	// Multi-GPU: only draw if this device actually owns the boot
-	// loader's framebuffer -- see the matching guard/comment in
-	// s3/driver.cpp (same risk: geometry from a different card's mode,
-	// out-of-bounds write into this card's own, differently-sized VRAM).
-	if (enable_logo && bi != NULL && info.pci != NULL
-		&& boot_framebuffer_belongs_to_this_device(info.pci)) {
-		draw_radeonhd_logo(info,bi);
-		snooze(2000000);
+	// draw_logo() (headers/private/graphics/common/draw_logo.h) handles
+	// the multi-GPU ownership check and animation itself.
+	if (enable_logo) {
+		uint8* fb = (uint8*)info.shared_info->frame_buffer;
+		if (fb == NULL && bi != NULL)
+			fb = (uint8*)bi->frame_buffer;
+		draw_logo(info.pci, fb, 0);
 	}
 #endif
 

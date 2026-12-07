@@ -34,7 +34,7 @@
 #include "utility.h"
 
 #ifdef IS_PIRATI_BUILD
-#include "intel_logo.h"
+#include <draw_logo.h>
 #endif
 
 
@@ -49,45 +49,6 @@
 #define CALLED(x...) TRACE("intel_extreme: CALLED %s\n", __PRETTY_FUNCTION__)
 
 
-#ifdef IS_PIRATI_BUILD
-static void
-draw_intel_logo(intel_info &info, struct frame_buffer_boot_info *bi)
-{
-	if (!bi)
-		return;
-
-	if (bi->depth != 32)
-		return;
-
-	uint32 screenWidth = bi->width;
-	uint32 screenHeight = bi->height;
-	uint32 bytesPerRow = bi->bytes_per_row ? bi->bytes_per_row : screenWidth * 4;
-	uint32 fbPitch = bytesPerRow / 4;
-
-	uint32 logoW = intel_logo_width;
-	uint32 logoH = intel_logo_height;
-
-	int32 startX = (int32)((screenWidth - logoW) / 2);
-    if (startX < 0) startX = 0;
-
-    int32 startY = (int32)((screenHeight - logoH) / 2);
-    if (startY < 0) startY = 0;
-	uint8* fb = (uint8*)info.aperture_base;
-	// Se da problemi, non usare l'inizio assoluto dell'aperture,
-	// usare l'indirizzo logico del FB del bootloader!
-	//uint8* fb = (uint8*)bi->frame_buffer;
-
-	for (uint32 y = 0; y < logoH && (startY + y) < screenHeight; y++) {
-		uint32 fbOffset = ((startY + y) * fbPitch + startX) * sizeof(uint32);
-		uint32 logoRowOffset = y * logoW;
-		uint32 remainingWidth = screenWidth - startX;
-		uint32 copyPixels = (logoW < remainingWidth) ? logoW : remainingWidth;
-		uint32 copySize = copyPixels * sizeof(uint32);
-
-		user_memcpy(fb + fbOffset, (void*)&intel_logo[logoRowOffset], copySize);
-	}
-}
-#endif
 
 static void
 init_overlay_registers(overlay_registers* _registers)
@@ -651,11 +612,6 @@ status_t
 intel_extreme_init(intel_info &info)
 {
 	CALLED();
-	
-#ifdef IS_PIRATI_BUILD
-	struct frame_buffer_boot_info* bi = (struct frame_buffer_boot_info*)get_boot_item(
-        FRAME_BUFFER_BOOT_INFO, NULL);
-#endif
 
 	info.aperture = gGART->map_aperture(info.pci->bus, info.pci->device,
 		info.pci->function, 0, &info.aperture_base);
@@ -1007,14 +963,9 @@ intel_extreme_init(intel_info &info)
 	TRACE("%s: hw_cdclk: %" B_PRIu32 " kHz\n", __func__, info.shared_info->hw_cdclk);
 
 #ifdef IS_PIRATI_BUILD
-	// Multi-GPU: only draw if this device actually owns the boot
-	// loader's framebuffer -- see the matching guard/comment in
-	// s3/driver.cpp (same risk: geometry from a different card's mode,
-	// out-of-bounds write into this card's own, differently-sized VRAM).
-	if (info.pci != NULL && boot_framebuffer_belongs_to_this_device(info.pci)) {
-		draw_intel_logo(info, bi);
-		snooze(2000000);
-	}
+	// draw_logo() (headers/private/graphics/common/draw_logo.h) handles
+	// the multi-GPU ownership check and animation itself.
+	draw_logo(info.pci, (uint8*)info.aperture_base, 0);
 #endif
 	TRACE("%s: completed successfully!\n", __func__);
 	return B_OK;

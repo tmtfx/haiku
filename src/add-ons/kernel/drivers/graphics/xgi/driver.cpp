@@ -80,7 +80,7 @@
 #include <edid_override.h>
 
 #ifdef IS_PIRATI_BUILD
-#include "xgi_logo2.h"
+#include <draw_logo.h>
 #endif
 
 #define MAX_DEVICES 8
@@ -478,92 +478,6 @@ fill_boot_mode(SharedInfo& si)
 }
 
 
-#ifdef IS_PIRATI_BUILD
-static void draw_logo(DeviceInfo& di)
-{
-    SharedInfo& si = *(di.sharedInfo);
-    
-    if (si.frameBufferArea < 0)
-        return;
-
-    // Retrieve framebuffer info from bootloader
-    struct frame_buffer_boot_info* bi = (struct frame_buffer_boot_info*)get_boot_item(
-        FRAME_BUFFER_BOOT_INFO, NULL);
-    
-    if (!bi)
-        return;
-
-    if (bi->depth != 32 && bi->depth != 16) {
-    	dprintf("XGI: draw_logo cannot draw as framebuffer color depth is %d\n",
-    		bi->depth);
-        return;
-    }
-
-    uint32 screenWidth = bi->width;
-    uint32 screenHeight = bi->height;
-    uint32 dstBytesPerPixel = bi->depth / 8;
-
-    uint32 bytesPerRow = bi->bytes_per_row;
-    if (bytesPerRow == 0)
-        bytesPerRow = screenWidth * dstBytesPerPixel;
-
-    uint32 logoW = kBitmapWidth;   // 1024
-    uint32 logoH = kBitmapHeight;  // 571
-
-    // Centering
-    int32 startX = (int32)((screenWidth - logoW) / 2);
-    if (startX < 0) startX = 0;
-    int32 startY = (int32)((screenHeight - logoH) / 2);
-    if (startY < 0) startY = 0;
-
-    uint8* fb = si.frameBuffer;
-    if (fb == NULL) {
-        fb = (uint8*)bi->frame_buffer;
-    }
-    if (fb == NULL)
-        return;
-
-    uint32 remainingWidth = screenWidth - startX;
-    uint32 copyPixels = (logoW < remainingWidth) ? logoW : remainingWidth;
-
-    // Both fb (mapped via map_physical_memory) and kxgi_logo2_pngBits
-    // (linked into the driver image) are kernel addresses - user_memcpy
-    // is for copies to/from userspace and silently fails here without any
-    // error check, which is why nothing was ever drawn.
-    //
-    // A straight byte memcpy only works when the source pixel format
-    // matches the destination exactly (32bpp-to-32bpp). On a 16bpp boot
-    // framebuffer (as reported by fill_boot_mode on some monitors/EDIDs)
-    // it would scramble the image instead of just failing, so each pixel
-    // is converted explicitly here. Source bytes are (B,G,R,A) per pixel,
-    // matching kxgi_logo2_pngBits/B_RGBA32's layout (GraphicsDefs.h).
-    for (uint32 y = 0; y < logoH && (startY + y) < screenHeight; y++) {
-        uint32 logoRowOffset = y * logoW * 4;
-        const uint8* srcRow = &kxgi_logo2_pngBits[logoRowOffset];
-        uint8* dstRow = fb + (startY + y) * bytesPerRow
-            + startX * dstBytesPerPixel;
-
-        for (uint32 x = 0; x < copyPixels; x++) {
-            const uint8* srcPixel = srcRow + x * 4;
-            uint8 b = srcPixel[0];
-            uint8 g = srcPixel[1];
-            uint8 r = srcPixel[2];
-
-            if (bi->depth == 32) {
-                uint8* dstPixel = dstRow + x * 4;
-                dstPixel[0] = b;
-                dstPixel[1] = g;
-                dstPixel[2] = r;
-                dstPixel[3] = 0xFF;
-            } else {
-                uint16* dstPixel = (uint16*)(dstRow + x * 2);
-                *dstPixel = (uint16)(((r >> 3) << 11) | ((g >> 2) << 5)
-                    | (b >> 3));
-            }
-        }
-    }
-}
-#endif
 
 
 static status_t
@@ -659,13 +573,20 @@ init_device(DeviceInfo& device)
 		XGI_TRACE("init_device: no bootloader EDID available\n");
 	}
 #ifdef IS_PIRATI_BUILD
-	// Multi-GPU: only draw if this device actually owns the boot
-	// loader's framebuffer -- see the matching guard/comment in
-	// s3/driver.cpp (same risk: geometry from a different card's mode,
-	// out-of-bounds write into this card's own, differently-sized VRAM).
-	if (boot_framebuffer_belongs_to_this_device(&device.pciInfo)) {
-		draw_logo(device);
-		snooze(2000000);
+	{
+		// draw_logo() (headers/private/graphics/common/draw_logo.h)
+		// handles the multi-GPU ownership check and animation itself.
+		// Note: unlike the old XGI-specific logo code, this only draws
+		// on a 32bpp boot framebuffer (no 16bpp conversion path).
+		uint8* fb = device.sharedInfo->frameBuffer;
+		if (fb == NULL) {
+			struct frame_buffer_boot_info* bi
+				= (struct frame_buffer_boot_info*)get_boot_item(
+					FRAME_BUFFER_BOOT_INFO, NULL);
+			if (bi != NULL)
+				fb = (uint8*)bi->frame_buffer;
+		}
+		draw_logo(&device.pciInfo, fb, 0);
 	}
 #endif
 	return B_OK;

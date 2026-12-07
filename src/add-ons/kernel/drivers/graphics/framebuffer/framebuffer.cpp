@@ -22,7 +22,7 @@
 #include "vesa_info.h"
 #include <edid_override.h>
 #ifdef IS_PIRATI_BUILD
-#include "framebuffer_logo.h"
+#include <draw_logo.h>
 #endif
 
 static uint32
@@ -90,49 +90,6 @@ remap_frame_buffer(framebuffer_info& info, addr_t physicalBase, uint32 width,
 //	#pragma mark -
 
 
-#ifdef IS_PIRATI_BUILD
-static void
-draw_framebuffer_logo(framebuffer_info &info, struct frame_buffer_boot_info *bi)
-{
-	if (!bi)
-		return;
-
-	if (bi->depth != 32)
-		return;
-
-	uint32 screenWidth = bi->width;
-	uint32 screenHeight = bi->height;
-	uint32 bytesPerRow = bi->bytes_per_row ? bi->bytes_per_row : screenWidth * 4;
-	uint32 fbPitch = bytesPerRow / 4;
-
-	uint32 logoW = framebuffer_logo_width;
-	uint32 logoH = framebuffer_logo_height;
-	
-	int32 startX = (int32)((screenWidth - logoW) / 2);
-	if (startX < 0) startX = 0;
-
-	int32 startY = (int32)((screenHeight - logoH) / 2);
-	if (startY < 0) startY = 0;
-	
-	uint8* fb = (uint8*)info.frame_buffer;
-	if (fb == NULL) {
-		fb = (uint8*)bi->frame_buffer;
-	}
-
-	if (fb == NULL)
-		return;
-
-	for (uint32 y = 0; y < logoH && (startY + y) < screenHeight; y++) {
-		uint32 fbOffset = ((startY + y) * fbPitch + startX) * sizeof(uint32);
-		uint32 logoRowOffset = y * logoW;
-		uint32 remainingWidth = screenWidth - startX;
-		uint32 copyPixels = (logoW < remainingWidth) ? logoW : remainingWidth;
-		uint32 copySize = copyPixels * sizeof(uint32);
-
-		user_memcpy(fb + fbOffset, (void*)&framebuffer_logo[logoRowOffset], copySize);
-	}
-}
-#endif
 
 status_t
 framebuffer_init(framebuffer_info& info)
@@ -181,8 +138,17 @@ framebuffer_init(framebuffer_info& info)
 	}
 	
 #ifdef IS_PIRATI_BUILD
-	draw_framebuffer_logo(info, bufferInfo);
-	snooze(2000000);
+	{
+		// draw_logo() (headers/private/graphics/common/draw_logo.h)
+		// handles the animation itself. This driver has no pci_info (the
+		// generic EFI/passthrough framebuffer is never one of several
+		// GPUs), so there's no multi-GPU ownership concept to check --
+		// pass NULL to skip that gate.
+		uint8* fb = (uint8*)info.frame_buffer;
+		if (fb == NULL && bufferInfo != NULL)
+			fb = (uint8*)bufferInfo->frame_buffer;
+		draw_logo(NULL, fb, 0);
+	}
 #endif
 	dprintf(DEVICE_NAME ": framebuffer_init() completed successfully!\n");
 	return B_OK;

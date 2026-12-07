@@ -23,7 +23,7 @@
 #include <edid_override.h>
 
 #ifdef IS_PIRATI_BUILD
-#include "ati_logo.h"
+#include <draw_logo.h>
 #endif
 
 #undef TRACE
@@ -252,15 +252,15 @@ DisableVBI()
 static void draw_ati_logo_safe(DeviceInfo& di, struct frame_buffer_boot_info *bi)
 {
     if (bi == NULL) return;
-    
+
     pci_info& pciInfo = di.pciInfo;
 
     void* fb_virt = NULL;
     area_id fb_area = -1;
-    
+
     // Determinazione dinamica del BAR del framebuffer (allineata a map_device)
     int frame_buffer_bar = 0;
-    
+
     // Calcoliamo la dimensione del BAR del framebuffer
     uint32 fb_size = pciInfo.u.h0.base_register_sizes[frame_buffer_bar];
     if (fb_size == 0)
@@ -268,65 +268,22 @@ static void draw_ati_logo_safe(DeviceInfo& di, struct frame_buffer_boot_info *bi
 
     // Allineamento alla pagina hardware di Haiku
     fb_size = (fb_size + B_PAGE_SIZE - 1) & ~(B_PAGE_SIZE - 1);
-    
+
     /* Mappatura fisica isolata temporanea in Kernel Space.
      * Usiamo pciInfo.u.h0.base_registers[frame_buffer_bar] come da sorgente. */
     fb_area = map_physical_memory("matrox_fb_init_logo",
         pciInfo.u.h0.base_registers[frame_buffer_bar], fb_size, B_ANY_KERNEL_ADDRESS,
         B_KERNEL_READ_AREA | B_KERNEL_WRITE_AREA, &fb_virt);
-        
+
     if (fb_area < B_OK || fb_virt == NULL) {
         dprintf("ati: Errore map_physical_memory per il logo: %" B_PRId32 "\n", fb_area);
         return;
     }
 
-    uint32* fb = (uint32*)fb_virt;
-    
-    // Geometria reale ereditata dal bootloader
-    uint32 screenWidth = bi->width;
-    uint32 screenHeight = bi->height;
-    
-    uint32 bytesPerRow = bi->bytes_per_row;
-    if (bytesPerRow == 0)
-        bytesPerRow = screenWidth * 4; 
-
-    uint32 fbPitch = bytesPerRow / 4; 
-
-    // Dimensioni del logo Matrox
-    uint32 logoW = ati_logo_width;
-    uint32 logoH = ati_logo_height;
-    const uint32* logo_data = (const uint32*)ati_logo;
-
-    // Calcolo coordinate centrali con clipping preventivo (stile SM750)
-    int32 startX = (int32)((screenWidth - logoW) / 2);
-    int32 startY = (int32)((screenHeight - logoH) / 2);
-
-    if (startX < 0) startX = 0;
-    if (startY < 0) startY = 0;
-
-    // screenWidth/screenHeight/bytesPerRow above come from the boot
-    // loader's FRAME_BUFFER_BOOT_INFO, which describes whichever single
-    // card the boot loader actually used -- on a multi-GPU boot that is
-    // NOT necessarily this device. fb/fb_size, in contrast, are this
-    // device's own mapped VRAM BAR. Clipping against the borrowed
-    // screenWidth/screenHeight (done above) is not enough on its own: if
-    // this card's own VRAM BAR turns out smaller than what that borrowed
-    // geometry implies, fbIndex can still run past fb_size and corrupt
-    // whatever kernel memory follows the mapped area. Guard every write
-    // against the area we actually mapped, not just the borrowed bounds.
-    uint32 fbCapacityWords = fb_size / 4;
-
-    // Ciclo di copia pixel corazzato contro i fuori-confine di memoria
-    for (uint32 y = 0; y < logoH && (startY + (int32)y) < (int32)screenHeight; y++) {
-        for (uint32 x = 0; x < logoW && (startX + (int32)x) < (int32)screenWidth; x++) {
-            uint32 fbIndex = (uint32)((startY + (int32)y) * (int32)fbPitch + (startX + (int32)x));
-            if (fbIndex >= fbCapacityWords)
-                continue;
-            uint32 logoIndex = y * logoW + x;
-
-            fb[fbIndex] = logo_data[logoIndex];
-        }
-    }
+    // draw_logo() (headers/private/graphics/common/draw_logo.h) handles
+    // the multi-GPU ownership check, the capacity clamp against fb_size,
+    // and the animation itself.
+    draw_logo(&pciInfo, (uint8*)fb_virt, fb_size);
 
     // Pulizia immediata delle tabelle delle pagine del kernel
     delete_area(fb_area);
@@ -1031,17 +988,11 @@ InitDevice(DeviceInfo& di)
 
 	TRACE("Interrupt assigned:  %s\n", si.bInterruptAssigned ? "yes" : "no");
 #ifdef IS_PIRATI_BUILD
-	// Multi-GPU: only draw if this device actually owns the boot
-	// loader's framebuffer -- bi describes whichever card the boot
-	// loader actually used, and drawing with that geometry into a
-	// different card's own (possibly much smaller) mapped VRAM BAR is
-	// an out-of-bounds kernel write, with no onscreen benefit anyway.
-	if (enable_logo && bi != NULL
-		&& boot_framebuffer_belongs_to_this_device(&pciInfo)) {
-		// Passiamo di (o pd) e il bi recuperato a inizio open_hook
-		draw_ati_logo_safe(di,bi);
-		snooze(2000000);
-	}
+	// draw_ati_logo_safe() maps this device's own VRAM BAR and calls the
+	// shared draw_logo() (headers/private/graphics/common/draw_logo.h),
+	// which handles the multi-GPU ownership check and animation itself.
+	if (enable_logo && bi != NULL)
+		draw_ati_logo_safe(di, bi);
 #endif
 	return B_OK;
 }

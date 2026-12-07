@@ -36,7 +36,7 @@
 #include "mga_macros.h"
 
 #ifdef IS_PIRATI_BUILD
-#include "matrox_logo.h"
+#include <draw_logo.h>
 #endif
 
 #define get_pci(o, s) (*pci_bus->read_pci_config)(pcii->bus, pcii->device, pcii->function, (o), (s))
@@ -317,7 +317,7 @@ static void draw_matrox_logo_safe(device_info *di, struct frame_buffer_boot_info
 
     void* fb_virt = NULL;
     area_id fb_area = -1;
-    
+
     // set correct index for framebuffer BAR
     int frame_buffer_bar = 0;
 
@@ -326,53 +326,28 @@ static void draw_matrox_logo_safe(device_info *di, struct frame_buffer_boot_info
     {
         frame_buffer_bar = 1;
     }
-    
+
     uint32 fb_size = di->pcii.u.h0.base_register_sizes[frame_buffer_bar];
     if (fb_size == 0)
         return;
 
     // Alignment to Haiku's hardware page
     fb_size = (fb_size + B_PAGE_SIZE - 1) & ~(B_PAGE_SIZE - 1);
-    
+
     fb_area = map_physical_memory("matrox_fb_init_logo",
         di->pcii.u.h0.base_registers[frame_buffer_bar], fb_size, B_ANY_KERNEL_ADDRESS,
         B_KERNEL_READ_AREA | B_KERNEL_WRITE_AREA, &fb_virt);
-        
+
     if (fb_area < B_OK || fb_virt == NULL) {
         dprintf("matrox: Error on map_physical_memory for logo: %" B_PRId32 "\n", fb_area);
         return;
     }
 
-    uint32* fb = (uint32*)fb_virt;
-    
-    uint32 screenWidth = bi->width;
-    uint32 screenHeight = bi->height;
-    
-    uint32 bytesPerRow = bi->bytes_per_row;
-    if (bytesPerRow == 0)
-        bytesPerRow = screenWidth * 4; 
-
-    uint32 fbPitch = bytesPerRow / 4; 
-
-    uint32 logoW = matrox_logo_width;
-    uint32 logoH = matrox_logo_height;
-    const uint32* logo_data = (const uint32*)matrox_logo;
-
-    int32 startX = (int32)((screenWidth - logoW) / 2);
-    int32 startY = (int32)((screenHeight - logoH) / 2);
-
-    if (startX < 0) startX = 0;
-    if (startY < 0) startY = 0;
-
-    // Pixel copy cycle reinforced against memory out of borders
-    for (uint32 y = 0; y < logoH && (startY + (int32)y) < (int32)screenHeight; y++) {
-        for (uint32 x = 0; x < logoW && (startX + (int32)x) < (int32)screenWidth; x++) {
-            uint32 fbIndex = (uint32)((startY + (int32)y) * (int32)fbPitch + (startX + (int32)x));
-            uint32 logoIndex = y * logoW + x;
-            
-            fb[fbIndex] = logo_data[logoIndex];
-        }
-    }
+    // draw_logo() (headers/private/graphics/common/draw_logo.h) handles
+    // the multi-GPU ownership check, the capacity clamp against fb_size
+    // (this card's own BAR may be smaller than bi's borrowed geometry),
+    // and the animation itself.
+    draw_logo(&di->pcii, (uint8*)fb_virt, fb_size);
 
     delete_area(fb_area);
 }
@@ -972,16 +947,12 @@ done:
 	/* end of critical section */
 
 #ifdef IS_PIRATI_BUILD
-	/* Multi-GPU: only draw if this device actually owns the boot
-	 * loader's framebuffer -- see the matching guard/comment in
-	 * s3/driver.cpp (same risk: geometry from a different card's mode,
-	 * out-of-bounds write into this card's own, differently-sized VRAM).
+	/* draw_matrox_logo_safe() calls the shared draw_logo()
+	 * (headers/private/graphics/common/draw_logo.h), which handles the
+	 * multi-GPU ownership check and animation itself.
 	 */
-	if (enable_logo && result == B_OK && bi != NULL
-		&& boot_framebuffer_belongs_to_this_device(&di->pcii)) {
+	if (enable_logo && result == B_OK && bi != NULL)
 		draw_matrox_logo_safe(di, bi);
-		snooze(2000000);
-	}
 #endif
 	
 	RELEASE_BEN(pd->kernel);

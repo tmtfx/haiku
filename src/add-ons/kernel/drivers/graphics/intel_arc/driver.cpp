@@ -37,7 +37,7 @@
 #include <string.h>
 
 #ifdef IS_PIRATI_BUILD
-#include "intel_arc_logo.h"
+#include <draw_logo.h>
 #endif
 
 
@@ -882,7 +882,7 @@ select_bars(const pci_info& info, pci_bar_info& mmioBar,
 
 #ifdef IS_PIRATI_BUILD
 static void
-draw_logo(intel_arc_info& info)
+draw_intel_arc_logo(intel_arc_info& info)
 {
     if (info.shared_info == NULL)
         return;
@@ -893,27 +893,17 @@ draw_logo(intel_arc_info& info)
     if (bi == NULL || bi->depth != 32 || bi->physical_frame_buffer == 0)
         return;
 
-    uint32 screenWidth = bi->width;
     uint32 screenHeight = bi->height;
-
     uint32 bytesPerRow = bi->bytes_per_row;
     if (bytesPerRow == 0)
-        bytesPerRow = screenWidth * 4;
-
-    uint32 logoW = kBitmapWidth;   // 960
-    uint32 logoH = kBitmapHeight;  // 523
-    
-    if (logoW > screenWidth || logoH > screenHeight) 
-        return;
-
-    int32 startX = (screenWidth - logoW) / 2;
-    if (startX < 0) startX = 0;
-    int32 startY = (screenHeight - logoH) / 2;
-    if (startY < 0) startY = 0;
+        bytesPerRow = bi->width * 4;
 
     // --- MAPPATURA KERNEL DEDICATA ---
+    // Sized exactly to the boot framebuffer's own geometry, so this
+    // mapping is always big enough for whatever draw_logo() draws with
+    // that same geometry -- no separate capacity check needed.
     void* kFbPtr = NULL;
-    size_t fbSize = bytesPerRow * screenHeight;
+    size_t fbSize = (size_t)bytesPerRow * screenHeight;
     area_id kFbArea = map_physical_memory(
         "kernel_draw_logo_fb",
         bi->physical_frame_buffer,
@@ -926,26 +916,7 @@ draw_logo(intel_arc_info& info)
     if (kFbArea < B_OK || kFbPtr == NULL)
         return;
 
-    uint8* fb = (uint8*)kFbPtr;
-    const uint8* logoBits = kintel_arc_logo_Bits;
-
-    for (uint32 y = 0; y < logoH && (startY + y) < screenHeight; y++) {
-        uint32 fbOffset = (startY + y) * bytesPerRow + startX * sizeof(uint32);
-        uint32* dst = (uint32*)(fb + fbOffset);
-
-        uint32 remainingWidth = screenWidth - startX;
-        uint32 copyPixels = (logoW < remainingWidth) ? logoW : remainingWidth;
-        uint32 logoRowOffset = y * logoW * 4;
-
-        for (uint32 x = 0; x < copyPixels; x++) {
-            uint32 pxIndex = logoRowOffset + (x * 4);
-            uint8 b = logoBits[pxIndex + 0];
-            uint8 g = logoBits[pxIndex + 1];
-            uint8 r = logoBits[pxIndex + 2];
-
-            dst[x] = (255 << 24) | (r << 16) | (g << 8) | b;
-        }
-    }
+    draw_logo(&info.pci, (uint8*)kFbPtr, fbSize);
 
     // Smonta l'area temporanea Kernel
     delete_area(kFbArea);
@@ -1371,14 +1342,10 @@ FRAME_BUFFER_BOOT_INFO, NULL);
 	}
 	
 #ifdef IS_PIRATI_BUILD
-	// Multi-GPU: only draw if this device actually owns the boot
-	// loader's framebuffer -- see the matching guard/comment in
-	// s3/driver.cpp (same risk: geometry from a different card's mode,
-	// out-of-bounds write into this card's own, differently-sized VRAM).
-	if (boot_framebuffer_belongs_to_this_device(&info.pci)) {
-		draw_logo(info);
-		snooze(2000000);
-	}
+	// draw_intel_arc_logo() maps the boot framebuffer and calls the
+	// shared draw_logo() (headers/private/graphics/common/draw_logo.h),
+	// which handles the multi-GPU ownership check and animation itself.
+	draw_intel_arc_logo(info);
 #endif
 
 	sharedKeeper.Detach();

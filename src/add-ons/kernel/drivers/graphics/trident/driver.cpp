@@ -33,7 +33,7 @@
 #define VESA_EDID_BOOT_INFO "vesa_edid/v1"
 
 #ifdef IS_PIRATI_BUILD
-#include "trident_logo.h"
+#include <draw_logo.h>
 #endif
 
 #undef TRACE
@@ -117,67 +117,6 @@ static device_hooks gDeviceHooks =
 };
 
 
-#ifdef IS_PIRATI_BUILD
-static void draw_logo(DeviceInfo& di)
-{
-    SharedInfo& si = *(di.sharedInfo);
-    
-    if (si.videoMemArea < 0)
-        return;
-
-    // Retrieve framebuffer info from bootloader
-    struct frame_buffer_boot_info* bi = (struct frame_buffer_boot_info*)get_boot_item(
-        FRAME_BUFFER_BOOT_INFO, NULL);
-    
-    if (!bi)
-        return;
-
-    if (bi->depth != 32)
-        return;
-
-    uint32 screenWidth = bi->width;
-    uint32 screenHeight = bi->height;
-    
-    uint32 bytesPerRow = bi->bytes_per_row;
-    if (bytesPerRow == 0)
-        bytesPerRow = screenWidth * 4;
-
-    uint32 fbPitch = bytesPerRow / 4;
-
-    uint32 logoW = kBitmapWidth;   // 800
-    uint32 logoH = kBitmapHeight;  // 436
-
-    // Centering
-    int32 startX = (int32)((screenWidth - logoW) / 2);
-	if (startX < 0) startX = 0;
-    int32 startY = (int32)((screenHeight - logoH) / 2);
-	if (startY < 0) startY = 0;
-
-	uint8* fb = (uint8*)si.videoMemAddr;
-	if (fb == NULL) {
-		fb = (uint8*)bi->frame_buffer;
-	}
-	if (fb == NULL)
-		return;
-
-	for (uint32 y = 0; y < logoH && (startY + y) < screenHeight; y++) {
-        // Offset di destinazione nel framebuffer (in byte)
-        uint32 fbOffset = ((startY + y) * fbPitch + startX) * sizeof(uint32);
-        
-        // Offset di origine nell'array kTridentBits (in byte, 4 byte per pixel)
-        uint32 logoRowOffset = y * logoW * 4;
-        
-        uint32 remainingWidth = screenWidth - startX;
-        uint32 copyPixels = (logoW < remainingWidth) ? logoW : remainingWidth;
-        
-        // Dimensione totale del blocco da copiare in byte per la riga
-        uint32 copySize = copyPixels * 4; 
-
-        // Copia sicura dalla memoria kernel allo spazio del framebuffer
-        user_memcpy(fb + fbOffset, (void*)&kTridentBits[logoRowOffset], copySize);
-    }
-}
-#endif
 
 static void
 load_settings(void)
@@ -546,13 +485,18 @@ InitDevice(DeviceInfo& di)
 	InitInterruptHandler(di);
 
 #ifdef IS_PIRATI_BUILD
-	// Multi-GPU: only draw if this device actually owns the boot
-	// loader's framebuffer -- see the matching guard/comment in
-	// s3/driver.cpp (same risk: geometry from a different card's mode,
-	// out-of-bounds write into this card's own, differently-sized VRAM).
-	if (boot_framebuffer_belongs_to_this_device(&di.pciInfo)) {
-		draw_logo(di);
-		snooze(2000000);
+	{
+		// draw_logo() (headers/private/graphics/common/draw_logo.h)
+		// handles the multi-GPU ownership check and animation itself.
+		uint8* fb = (uint8*)si.videoMemAddr;
+		if (fb == NULL) {
+			struct frame_buffer_boot_info* bi
+				= (struct frame_buffer_boot_info*)get_boot_item(
+					FRAME_BUFFER_BOOT_INFO, NULL);
+			if (bi != NULL)
+				fb = (uint8*)bi->frame_buffer;
+		}
+		draw_logo(&di.pciInfo, fb, 0);
 	}
 #endif
 
