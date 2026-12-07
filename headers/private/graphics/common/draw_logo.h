@@ -74,13 +74,23 @@ draw_logo(const pci_info* pciInfo, uint8* fb, size_t fbCapacityBytes)
 	if (kOrthrosLogoWidth > screenWidth || kOrthrosLogoHeight > screenHeight)
 		return;
 
-	// Same centering formula as compute_splash_logo_placement() with
-	// placement 50/50 -- keeps frame 0 exactly where the boot loader's
-	// splash_logo.png left off.
+	// Same centering formula as compute_splash_logo_placement() in
+	// video_splash.h with placement 50/50 -- keeps frame 0 exactly where
+	// the boot loader's splash_logo.png left off. Vertically, the boot
+	// loader doesn't center the logo alone: it reserves room below it
+	// for the icon strip (kSplashIconsHeight/2 = 40px, from
+	// headers/private/kernel/boot/images.h -- kSplashIconsHeight is 80)
+	// as part of the block being centered, which puts the logo itself
+	// kBootIconsReservedHeight/2 = 20px above pure (screenHeight -
+	// kOrthrosLogoHeight)/2. Skipping this reservation is exactly what
+	// caused the visible jump between the boot loader's splash and the
+	// first animation frame.
+	const uint32 kBootIconsReservedHeight = 40;
 	int32 startX = (int32)((screenWidth - kOrthrosLogoWidth) / 2);
 	if (startX < 0)
 		startX = 0;
-	int32 startY = (int32)((screenHeight - kOrthrosLogoHeight) / 2);
+	int32 startY = (int32)((screenHeight - kOrthrosLogoHeight
+		- kBootIconsReservedHeight) / 2);
 	if (startY < 0)
 		startY = 0;
 
