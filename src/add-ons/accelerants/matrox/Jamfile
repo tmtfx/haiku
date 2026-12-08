@@ -5,10 +5,12 @@ SubDirC++Flags -DIS_PIRATI_BUILD ;
 
 UsePrivateHeaders graphics ;
 UsePrivateHeaders [ FDirName graphics matrox ] ;
+UsePrivateHeaders [ FDirName graphics common ] ;
 UseHeaders [ FDirName $(SUBDIR) engine ] ;
 
 Addon matrox.accelerant :
 	Cursor.c
+	Edid.c
 	EngineManagment.c
 	GetAccelerantHook.c
 	GetDeviceInfo.c
@@ -18,7 +20,7 @@ Addon matrox.accelerant :
 	Overlay.c
 	ProposeDisplayMode.c
 	SetDisplayMode.c
-	: libmatrox_engine.a
+	: libmatrox_engine.a libaccelerantscommon.a
 ;
 
 Depends matrox.accelerant : matrox ;

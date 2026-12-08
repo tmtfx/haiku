@@ -156,6 +156,28 @@ status_t INIT_ACCELERANT(int the_fd)
 	if (result != B_OK)
 		goto error1;
 
+	/* EDID: si->has_edid/si->bypass_edid already carry forward whatever
+	   the kernel driver's open_hook() found (matrox.settings override or
+	   the boot loader's own decoded EDID) -- same shared_info area. If
+	   neither applied, probe DDC, then fall back to a video BIOS replay
+	   via the kernel driver. */
+	if (!si->bypass_edid) {
+		if (Matrox_GetEdidInfo(&si->edid_info))
+			si->has_edid = true;
+	}
+
+	if (!si->has_edid) {
+		gx00_get_edid ged;
+		ged.magic = GX00_PRIVATE_DATA_MAGIC;
+		if (ioctl(fd, GX00_GET_EDID, &ged, sizeof(ged)) == B_OK
+				&& ged.raw_edid.version.version == 1
+				&& ged.raw_edid.version.revision <= 4) {
+			ged.raw_edid.num_sections = 0;
+			edid_decode(&si->edid_info, &ged.raw_edid);
+			si->has_edid = true;
+		}
+	}
+
 	/*
 	Put the cursor at the start of the frame buffer.  The typical 64x64 4 color
 	(black, white, transparent, inverse) takes up 1024 bytes of RAM.

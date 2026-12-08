@@ -9,6 +9,13 @@
 #primary	"102b_0521_020000"	# if enabled selects device to be used as primary device ('hack')
 dumprom    false        			# dump bios rom to file (in home folder)
 
+# EDID override: load the EDID from a file saved with the "Dump EDID" button
+# of the Screen preferences instead of reading it from the monitor (DDC),
+# the video BIOS or the boot loader. Useful when the card/monitor combination
+# cannot provide an EDID. The file must be an edid1_info dumped by Screen,
+# not a raw 128 byte EDID block. Remove or comment out to disable.
+#edid /boot/home/config/non-packaged/settings/edid/dumped_edid.bin
+
 # mga.accelerant parameters:
 usebios    false				# if true rely on bios to coldstart the card instead of driver
 #memory     2				# in MB, override builtin memory size detection
