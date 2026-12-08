@@ -901,12 +901,15 @@ static status_t open_hook (const char* name, uint32 flags, void** cookie) {
 	status_t	result = B_OK;
 	char shared_name[B_OS_NAME_LENGTH];
 
+	dprintf("matrox: TRACE: open_hook(\"%s\") enter\n", name);
+
 	// Shared by the Orthros logo code below and the EDID cascade further
 	// down -- EDID is a real, always-built feature (not Pirati-gated),
 	// so this fetch itself must not be under #ifdef IS_PIRATI_BUILD even
 	// though only the logo code used to need it.
 	struct frame_buffer_boot_info *bi = (struct frame_buffer_boot_info *)get_boot_item(
         FRAME_BUFFER_BOOT_INFO, NULL);
+	dprintf("matrox: TRACE: get_boot_item(FRAME_BUFFER_BOOT_INFO) -> %p\n", bi);
 
 #ifdef IS_PIRATI_BUILD
 	bool enable_logo = true;
@@ -971,9 +974,13 @@ static status_t open_hook (const char* name, uint32 flags, void** cookie) {
 	si->accelerant_in_use = false;
 
 	/* EDID override from matrox.settings ("edid <path>") */
+	dprintf("matrox: TRACE: before load_edid_override()\n");
 	si->bypass_edid = load_edid_override("matrox.settings", &si->edid_info) == B_OK;
 	si->has_edid = si->bypass_edid;
+	dprintf("matrox: TRACE: after load_edid_override() -> bypass_edid=%d\n",
+		si->bypass_edid);
 
+	dprintf("matrox: TRACE: before boot_framebuffer_belongs_to_this_device()\n");
 	if (!si->bypass_edid && bi != NULL
 			&& boot_framebuffer_belongs_to_this_device(&di->pcii)) {
 		// This card is the actual boot-primary display: the bootloader
@@ -983,35 +990,49 @@ static status_t open_hook (const char* name, uint32 flags, void** cookie) {
 		// the boot loader actually used, not this one -- the ownership
 		// check above is what keeps this from stealing that other
 		// card's monitor's EDID (same pattern as s3/ati/etc).
+		dprintf("matrox: TRACE: this device owns the boot framebuffer, "
+			"before get_boot_item(VESA_EDID_BOOT_INFO)\n");
 		edid1_info* bootEdid = (edid1_info*)get_boot_item(VESA_EDID_BOOT_INFO, NULL);
+		dprintf("matrox: TRACE: get_boot_item(VESA_EDID_BOOT_INFO) -> %p\n",
+			bootEdid);
 		if (bootEdid != NULL) {
 			si->edid_info = *bootEdid;
 			si->bypass_edid = true;
 			si->has_edid = true;
 		}
 	}
+	dprintf("matrox: TRACE: after EDID cascade -> has_edid=%d bypass_edid=%d\n",
+		si->has_edid, si->bypass_edid);
 
 	/* map the device */
+	dprintf("matrox: TRACE: before map_device()\n");
 	result = map_device(di);
+	dprintf("matrox: TRACE: after map_device() -> result=%" B_PRId32 "\n",
+		result);
 	if (result < 0) {
 		goto free_shared;
 	}
-	
+
 	/* we will be returning OK status for sure now */
 	result = B_OK;
 
 	/* disable and clear any pending interrupts */
+	dprintf("matrox: TRACE: before disable_vbi()\n");
 	disable_vbi(di->regs);
+	dprintf("matrox: TRACE: after disable_vbi()\n");
 
 	/* preset we can't use INT related functions */
 	si->ps.int_assigned = false;
 
 	/* create a semaphore for vertical blank management */
+	dprintf("matrox: TRACE: before create_sem(vblank)\n");
 	si->vblank = create_sem(0, di->name);
+	dprintf("matrox: TRACE: after create_sem(vblank) -> %" B_PRId32 "\n",
+		si->vblank);
 	if (si->vblank < 0) {
 		goto mark_as_open;
 	}
-	
+
 	/* change the owner of the semaphores to the opener's team */
 	/* this is required because apps can't aquire kernel semaphores */
 	thid = find_thread(NULL);
@@ -1029,7 +1050,10 @@ static status_t open_hook (const char* name, uint32 flags, void** cookie) {
 	else
 	{
 		/* otherwise install our interrupt handler */
+		dprintf("matrox: TRACE: before install_io_interrupt_handler()\n");
 		result = install_io_interrupt_handler(di->pcii.u.h0.interrupt_line, gx00_interrupt, (void *)di, 0);
+		dprintf("matrox: TRACE: after install_io_interrupt_handler() -> result=%"
+			B_PRId32 "\n", result);
 		/* bail if we couldn't install the handler */
 		if (result != B_OK)
 		{
@@ -1045,6 +1069,7 @@ static status_t open_hook (const char* name, uint32 flags, void** cookie) {
 	}
 
 mark_as_open:
+	dprintf("matrox: TRACE: mark_as_open\n");
 	/* mark the device open */
 	di->is_open++;
 
@@ -1069,18 +1094,23 @@ free_shared:
 
 done:
 	/* end of critical section */
+	dprintf("matrox: TRACE: done label, result=%" B_PRId32 "\n", result);
 
 #ifdef IS_PIRATI_BUILD
 	/* draw_matrox_logo_safe() calls the shared draw_logo()
 	 * (headers/private/graphics/common/draw_logo.h), which handles the
 	 * multi-GPU ownership check and animation itself.
 	 */
-	if (enable_logo && result == B_OK && bi != NULL)
+	if (enable_logo && result == B_OK && bi != NULL) {
+		dprintf("matrox: TRACE: before draw_matrox_logo_safe()\n");
 		draw_matrox_logo_safe(di, bi);
+		dprintf("matrox: TRACE: after draw_matrox_logo_safe()\n");
+	}
 #endif
-	
+
 	RELEASE_BEN(pd->kernel);
 
+	dprintf("matrox: TRACE: open_hook() leave, result=%" B_PRId32 "\n", result);
 	/* all done, return the status */
 	return result;
 }
