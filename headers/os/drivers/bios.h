@@ -57,7 +57,7 @@ struct bios_module_info {
 	module_info	info;
 
 	status_t	(*prepare)(bios_state** _state);
-	status_t	(*interrupt)(bios_state* state, uint8 vector, bios_regs* regs);
+	status_t	(*interrupt)(bios_state* state, uint8 vector, struct bios_regs* regs);
 	void		(*finish)(bios_state* state);
 
 	// Memory management methods.
