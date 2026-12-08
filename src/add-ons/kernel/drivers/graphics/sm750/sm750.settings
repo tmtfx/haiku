@@ -24,6 +24,15 @@ usealphacursor false		# for BitmapCursor use card's alpha layer
 dualhead    true                 # enable support for both CRT and Panel (not implemented)
 force_pci   true                 # SM750 is native PCI/PCIe, keep true (not implemented)
 
+# IMPORTANT (multi-GPU systems): the panel/CRT branch is auto-detected from
+# the EDID the BIOS/UEFI boot loader publishes, which only describes
+# whichever card was POSTed as primary. If you have more than one video
+# card installed, your SM750 (especially a VGA/CRT-only one) MUST be set as
+# the preferred/primary boot adapter in the BIOS/UEFI boot order, ahead of
+# any card on PCI/AGP, otherwise it may wrongly detect the other card's
+# branch (panel vs CRT) instead of its own. If auto-detection still picks
+# the wrong branch, use force_crt/force_panel above to pin it manually.
+
 # EDID override: load the EDID from a file saved with the "Dump EDID" button
 # of the Screen preferences instead of reading it from the monitor (DDC),
 # the video BIOS or the boot loader. Useful when the card/monitor combination
