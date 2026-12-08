@@ -51,6 +51,28 @@
 #include <cctype>
 #include <atomic>
 
+// Infrastruttura di sistema (taskbar/desktop, non app utente): va
+// installata ma non deve comparire nel catalogo.
+static const char* const kHiddenSignatures[] = {
+	"application/x-vnd.SpielBar",
+	"application/x-vnd.Haiku-SpielBarLite",
+	"application/x-vnd.Haiku-GPUDesktop",
+	"application/x-vnd.Haiku-SurrogateDeskbar",
+};
+
+
+static bool
+IsHiddenSignature(const char* signature)
+{
+	for (size_t i = 0;
+			i < sizeof(kHiddenSignatures) / sizeof(kHiddenSignatures[0]);
+			i++) {
+		if (strcasecmp(signature, kHiddenSignatures[i]) == 0)
+			return true;
+	}
+	return false;
+}
+
 enum {
 	kMsgAbout    = '_ABT',
 	kMsgShutDown = '_SHD',
@@ -1378,7 +1400,8 @@ private:
 			BAppFileInfo appInfo(&file);
 			char signature[B_MIME_TYPE_LENGTH];
 
-			if (appInfo.GetSignature(signature) == B_OK && signature[0] != '\0') {
+			if (appInfo.GetSignature(signature) == B_OK && signature[0] != '\0'
+					&& !IsHiddenSignature(signature)) {
 				entry_ref ref;
 				if (entry.GetRef(&ref) != B_OK) continue;
 

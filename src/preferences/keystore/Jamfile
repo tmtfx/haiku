@@ -12,9 +12,10 @@ SEARCH on $(opensslLibs) = /boot/system/develop/lib ;
 UseBuildFeatureHeaders openssl ;
 SubDirSysHdrs /boot/system/develop/headers ;
 
-Application KeyStore : 
+Application KeyStore :
     KeyStoreApp.cpp
     KeyStoreWindow.cpp
     ResetMasterWindow.cpp
     : be localestub [ TargetLibstdc++ ] [ TargetLibsupc++ ] shared $(cryptoLib) $(opensslLibs)
+    : KeyStore.rdef
 ;

@@ -22,6 +22,7 @@
 #include <String.h>
 #include <SupportDefs.h>
 #include <algorithm>
+#include <cstring>
 #include <vector>
 
 #include "DeskbarWindow.h"
@@ -32,6 +33,29 @@
 
 #undef B_TRANSLATION_CONTEXT
 #define B_TRANSLATION_CONTEXT "SpielBar"
+
+
+// Infrastruttura di sistema (taskbar/desktop, non app utente): va
+// installata ma non deve comparire nel catalogo.
+static const char* const kHiddenSignatures[] = {
+	"application/x-vnd.SpielBar",
+	"application/x-vnd.Haiku-SpielBarLite",
+	"application/x-vnd.Haiku-GPUDesktop",
+	"application/x-vnd.Haiku-SurrogateDeskbar",
+};
+
+
+static bool
+IsHiddenSignature(const char* signature)
+{
+	for (size_t i = 0;
+			i < sizeof(kHiddenSignatures) / sizeof(kHiddenSignatures[0]);
+			i++) {
+		if (strcasecmp(signature, kHiddenSignatures[i]) == 0)
+			return true;
+	}
+	return false;
+}
 
 
 // ---- Indici e cache ----------------------------------------------
@@ -123,6 +147,8 @@ DeskbarWindow::_ScanDirectory(const char* dirPath, bool prefs, int depth)
 		BAppFileInfo appInfo(&file);
 		char signature[B_MIME_TYPE_LENGTH];
 		if (appInfo.GetSignature(signature) != B_OK || signature[0] == '\0')
+			continue;
+		if (IsHiddenSignature(signature))
 			continue;
 
 		_CacheEnsure(ref, prefs, true);
