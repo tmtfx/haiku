@@ -412,7 +412,29 @@ void sm750_init_chip(DeviceInfo *di) {
     // While HDMI uses the dedicated I2C channel (which we can't use), we know:
     // If the bootloader passed us an EDID, we know it's a card with an HDMI port.
     // Otherwise, we assume it's a card with only CRT ports.
-    
+    //
+    // IMPORTANT (multi-GPU boot order): get_boot_item(VESA_EDID_BOOT_INFO)
+    // below is intentionally NOT guarded with
+    // boot_framebuffer_belongs_to_this_device(), unlike FRAME_BUFFER_BOOT_INFO
+    // further down in this file. On a box with two cards, that boot item is
+    // published only for whichever card the BIOS/UEFI POSTed as primary, and
+    // every SM750 instance that opens sees the very same global boot item --
+    // so an un-owned read here can make a secondary CRT-only SM750 believe it
+    // has an HDMI EDID that actually belongs to the other card (confirmed on
+    // real hardware). Adding the ownership check would "fix" that case but
+    // break the opposite one just as badly: GetEdidFromBIOS() is well known
+    // to be broken on these chips,
+    // so a secondary PANEL/HDMI SM750 would have no other way to detect
+    // itself and would wrongly fall back to the CRT branch instead.
+    // There is no per-device signal on this chip reliable enough to arbitrate
+    // between the two failure modes, so this is a deliberate trade-off, not
+    // an oversight.
+    //
+    // Consequence for users: an SM750 card (particularly one with a VGA/CRT
+    // output) MUST be set as the preferred/primary boot adapter in the
+    // BIOS/UEFI boot order, ahead of any other card on PCI/AGP, for
+    // multi-monitor setups to detect the panel/CRT branch correctly.
+
 
     uint32 misc_ctrl = SM750_REG32(SM750_SYS_MISC_CTRL); // 0x000004
     // Ensure that:
