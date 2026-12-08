@@ -1,6 +1,13 @@
 SubDir HAIKU_TOP src add-ons kernel drivers graphics et6x00 ;
 
+SubDirCcFlags -DIS_PIRATI_BUILD ;
+SubDirC++Flags -DIS_PIRATI_BUILD ;
+
+UsePrivateSystemHeaders ;
+UsePrivateHeaders graphics ;
 UsePrivateHeaders [ FDirName graphics et6x00 ] ;
+UsePrivateHeaders [ FDirName graphics common ] ;
+UsePrivateKernelHeaders ;
 
 KernelAddon et6x00.driver :
 	driver.c setmode.c bits.c acl.c

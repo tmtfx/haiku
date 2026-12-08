@@ -3,6 +3,7 @@
  * Copyright (c) 2003-2004, Evgeniy Vladimirovich Bobkov.
 \*****************************************************************************/
 
+#include "GlobalData.h"
 #include "generic.h"
 
 
@@ -19,6 +20,10 @@
 void *get_accelerant_hook(uint32 feature, void *data) {
 /* These definition is out of pure lazyness.*/
 #define HOOK(x) case B_##x: return (void *)x
+/* only export the hardware cursor hooks if et6x00.settings allows it --
+ * a register-mapping mistake then has a software-cursor escape hatch
+ * without a rebuild. */
+#define HRDC(x) case B_##x: return si->settings.hardcursor ? (void *)x : (void *)0
 
     switch (feature) {
 
@@ -47,6 +52,21 @@ void *get_accelerant_hook(uint32 feature, void *data) {
 	HOOK(GET_DISPLAY_MODE);
 	HOOK(GET_FRAME_BUFFER_CONFIG);
 	HOOK(GET_PIXEL_CLOCK_LIMITS);
+	HOOK(GET_EDID_INFO);
+	HOOK(SET_EDID_INFO);
+
+	/* cursor management */
+	HRDC(SET_CURSOR_SHAPE);
+	HRDC(MOVE_CURSOR);
+	HRDC(SHOW_CURSOR);
+	HRDC(GET_CURSOR_BITS);
+	HRDC(SET_CURSOR_BITMAP);
+	HRDC(SUPPORTS_CURSOR_ANI);
+	HRDC(CURSOR_SUPPORTED_FRAMES);
+	HRDC(START_CURSOR_ANI);
+	HRDC(STOP_CURSOR_ANI);
+	HRDC(SET_CURSOR_ANI_SPEED);
+	HRDC(SET_CURSOR_ANI_START_DELAY);
 
 	/* synchronization */
 	HOOK(ACCELERANT_ENGINE_COUNT);
@@ -65,5 +85,6 @@ void *get_accelerant_hook(uint32 feature, void *data) {
     return 0;
 
 #undef HOOK
+#undef HRDC
 }
 /*****************************************************************************/

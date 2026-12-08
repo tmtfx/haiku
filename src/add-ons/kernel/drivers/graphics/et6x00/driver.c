@@ -8,6 +8,7 @@
 #include <PCI.h>
 #include <OS.h>
 #include <malloc.h>
+#include <driver_settings.h>
 
 /* this is for the standardized portion of the driver API */
 /* currently only one operation is defined: B_GET_ACCELERANT_SIGNATURE */
@@ -19,12 +20,26 @@
 /* this is for string compares */
 #include <string.h>
 
+#include <boot_item.h>
+#include <frame_buffer_console.h>
+#include <boot_primary_ownership.h>
+#include <edid_override.h>
+#ifdef __HAIKU__
+#include <drivers/bios.h>
+#endif
+
 /* The private interface between the accelerant and the kernel driver. */
 #include "DriverInterface.h"
 
 #include "setmode.h"
 #include "acl.h"
 #include "bits.h"
+
+#ifdef IS_PIRATI_BUILD
+#include <draw_logo.h>
+#endif
+
+#define VESA_EDID_BOOT_INFO "vesa_edid/v1"
 
 /*****************************************************************************/
 #if DEBUG > 0
@@ -114,6 +129,19 @@ static struct {
     {TSENG_VENDOR_ID, et6000DeviceList},
     {0x0000, NULL}
 };
+/*****************************************************************************/
+static ET6000Settings currentSettings = {
+    true /* hardcursor: use the on-chip hardware cursor by default */
+};
+
+static void loadSettings(void) {
+    void *handle = load_driver_settings("et6x00.settings");
+    if (handle != NULL) {
+        currentSettings.hardcursor = get_driver_boolean_parameter(handle,
+            "hardcursor", currentSettings.hardcursor, currentSettings.hardcursor);
+        unload_driver_settings(handle);
+    }
+}
 /*****************************************************************************/
 /*
  * Returns B_OK if one is found, otherwise returns
@@ -223,6 +251,8 @@ status_t init_driver(void) {
     /* get a handle for the pci bus */
     if (get_module(B_PCI_MODULE_NAME, (module_info **)&pci_bus) != B_OK)
         return B_ERROR;
+
+    loadSettings();
 
     /* driver private data */
     pd = (DeviceData *)calloc(1, sizeof(DeviceData));
@@ -364,6 +394,153 @@ uint32 memSize = 0;
     return memSize;
 }
 /*****************************************************************************/
+#ifdef __HAIKU__
+/*
+ * GetEdidFromBIOS() - Get the EDID info from the video BIOS, and return
+ * B_OK if successful. Generic VBE/VESA DDC-via-BIOS service (int 10h,
+ * function 4f15h) -- nothing ET6000-specific in here, same approach as
+ * matrox's/s3's GetEdidFromBIOS(). This is the terminal EDID fallback
+ * tier for this driver: grepping xf86-video-tseng (the only available
+ * open-source reference for this hardware) turned up no chip-level
+ * DDC/I2C register code at all, so there is no known register map to
+ * bit-bang DDC directly on this card.
+ */
+static status_t
+et6000GetEdidFromBIOS(edid1_raw *edidRaw)
+{
+#define ADDRESS_SEGMENT(address) ((addr_t)(address) >> 4)
+#define ADDRESS_OFFSET(address) ((addr_t)(address) & 0xf)
+
+    struct bios_module_info *biosModule;
+    bios_state *state;
+    struct bios_regs regs = {};
+    status_t status;
+
+    status = get_module(B_BIOS_MODULE_NAME, (module_info **)&biosModule);
+    if (status != B_OK)
+        return status;
+
+    status = biosModule->prepare(&state);
+    if (status != B_OK) {
+        put_module(B_BIOS_MODULE_NAME);
+        return status;
+    }
+
+    regs.eax = 0x4f15;
+    regs.ebx = 0; /* 0 = report DDC service */
+    regs.ecx = 0;
+    regs.es = 0;
+    regs.edi = 0;
+
+    status = biosModule->interrupt(state, 0x10, &regs);
+    if (status == B_OK) {
+        if (regs.eax != 0x4f)
+            status = B_NOT_SUPPORTED;
+        if ((regs.ebx & 3) == 0)
+            status = B_NOT_SUPPORTED;
+    }
+
+    if (status == B_OK) {
+        edid1_raw *edid = (edid1_raw *)biosModule->allocate_mem(state, sizeof(edid1_raw));
+        if (edid == NULL) {
+            status = B_NO_MEMORY;
+            goto out;
+        }
+
+        regs.eax = 0x4f15;
+        regs.ebx = 1; /* 1 = read EDID */
+        regs.ecx = 0;
+        regs.edx = 0;
+        regs.es  = ADDRESS_SEGMENT(edid);
+        regs.edi = ADDRESS_OFFSET(edid);
+
+        status = biosModule->interrupt(state, 0x10, &regs);
+        if (status == B_OK) {
+            if (regs.eax != 0x4f) {
+                status = B_NOT_SUPPORTED;
+            } else {
+                uint8 sum = 0;
+                uint8 allOr = 0;
+                uint8 *dest = (uint8 *)edidRaw;
+                uint8 *src = (uint8 *)edid;
+                uint32 j;
+
+                for (j = 0; j < sizeof(*edidRaw); j++) {
+                    sum += *src;
+                    allOr |= *src;
+                    *dest++ = *src++;
+                }
+
+                if (allOr == 0 || sum != 0)
+                    status = B_ERROR;
+            }
+        }
+    }
+
+out:
+    biosModule->finish(state);
+    put_module(B_BIOS_MODULE_NAME);
+
+    return status;
+
+#undef ADDRESS_SEGMENT
+#undef ADDRESS_OFFSET
+}
+#endif /* __HAIKU__ */
+/*****************************************************************************/
+/*
+ * Hardware cursor register pokes. Register map translated from
+ * xf86-video-tseng's tseng_cursor.c (TsengShowCursor, TsengHideCursor,
+ * TsengSetCursorPosition, TsengSetCursorColors, TsengLoadCursorImage --
+ * ET6000 branch only):
+ *   Copyright 2000 Rainer Keller, <Rainer.Keller@studmail.uni-stuttgart.de>
+ *   Copyright 1990,91 Thomas Roell, Dinkelscherben, Germany.
+ * See /boot/home/Progjets/xf86-video-tseng/COPYING for the full license.
+ * These are plain I/O-space pokes, same base ("pciConfigSpace") this
+ * driver already uses for the onboard-memory-size probe above.
+ */
+static void et6000CursorSetEnable(uint16 pciConfigSpace, bool enable) {
+    if (enable)
+        ioSet8(pciConfigSpace + 0x46, 0xfe, 0x01);
+    else
+        ioSet8(pciConfigSpace + 0x46, 0xfe, 0x00);
+}
+/*****************************************************************************/
+static void et6000CursorSetPosition(uint16 pciConfigSpace, int16 x, int16 y) {
+int16 xorigin = 0, yorigin = 0;
+
+    /* If the cursor is partly off the top/left edge, the origin regs
+     * absorb the negative part and the position regs get clamped to 0 --
+     * same as TsengSetCursorPosition(). */
+    if (x < 0) { xorigin = (int16)-x; x = 0; }
+    if (y < 0) { yorigin = (int16)-y; y = 0; }
+
+    ioSet8(pciConfigSpace + 0x82, 0x00, (uint8)xorigin);
+    ioSet8(pciConfigSpace + 0x83, 0x00, (uint8)yorigin);
+    ioSet8(pciConfigSpace + 0x84, 0x00, (uint8)(x & 0xff));
+    ioSet8(pciConfigSpace + 0x85, 0x00, (uint8)((x >> 8) & 0x0f));
+    ioSet8(pciConfigSpace + 0x86, 0x00, (uint8)(y & 0xff));
+    ioSet8(pciConfigSpace + 0x87, 0x00, (uint8)((y >> 8) & 0x0f));
+}
+/*****************************************************************************/
+static void et6000CursorSetColors(uint16 pciConfigSpace, uint8 fg, uint8 bg) {
+    ioSet8(pciConfigSpace + 0x67, 0x00, 0x09); /* select "colour data" target */
+    ioSet8(pciConfigSpace + 0x69, 0x00, bg);
+    ioSet8(pciConfigSpace + 0x69, 0x00, fg);
+}
+/*****************************************************************************/
+static void et6000CursorSetAddress(uint32 offset) {
+uint8 tmp;
+uint32 addr = offset / 4; /* bits 7:0 of (offset/4) are hardwired 0 on ET6000 */
+
+    ioSet8(0x3d4, 0xc0, 0x0e);
+    tmp = ioGet8(0x3d5) & 0xf0; /* preserve the upper nibble */
+    ioSet8(0x3d5, 0x00, tmp | ((addr >> 16) & 0x0f));
+
+    ioSet8(0x3d4, 0xc0, 0x0f);
+    ioSet8(0x3d5, 0x00, (addr >> 8) & 0xff);
+}
+/*****************************************************************************/
 static status_t et6000MapDevice(ET6000DeviceInfo *di) {
 char buffer[B_OS_NAME_LENGTH];
 ET6000SharedInfo *si = di->si;
@@ -446,6 +623,11 @@ ET6000DeviceInfo *di;
 ET6000SharedInfo *si;
 status_t        result = B_OK;
 char shared_name[B_OS_NAME_LENGTH];
+/* Shared by the EDID cascade below and the boot logo further down --
+ * EDID is a real always-on feature, so this fetch must not be gated by
+ * IS_PIRATI_BUILD even though only the logo code used to need it. */
+struct frame_buffer_boot_info *bi = (struct frame_buffer_boot_info *)get_boot_item(
+    FRAME_BUFFER_BOOT_INFO, NULL);
 
     ddprintf(("SKD et6000OpenHook(%s, %ld, 0x%08lx)\n", name, flags, (uint32)cookie));
 
@@ -489,6 +671,25 @@ char shared_name[B_OS_NAME_LENGTH];
     si->device_id = di->pcii.device_id;
     si->revision = di->pcii.revision;
 
+    /* propagate settings loaded by init_driver() */
+    si->settings = currentSettings;
+
+    /* EDID: settings override -> boot loader's own EDID (if this card is
+     * boot-primary) -> video BIOS replay. Identification only -- see
+     * ET6000SharedInfo's edid_info comment in DriverInterface.h. */
+    si->bypass_edid = load_edid_override("et6x00.settings", &si->edid_info) == B_OK;
+    si->has_edid = si->bypass_edid;
+
+    if (!si->bypass_edid && bi != NULL
+            && boot_framebuffer_belongs_to_this_device(&di->pcii)) {
+        edid1_info *bootEdid = (edid1_info *)get_boot_item(VESA_EDID_BOOT_INFO, NULL);
+        if (bootEdid != NULL) {
+            si->edid_info = *bootEdid;
+            si->bypass_edid = true;
+            si->has_edid = true;
+        }
+    }
+
     si->pixelClockMax16 = 135000;
     si->pixelClockMax24 = 135000;
     if (si->vendor_id == 0x100C) { /* Tseng Labs, Inc. */
@@ -515,6 +716,20 @@ char shared_name[B_OS_NAME_LENGTH];
     if (result < 0)
         goto free_shared;
     result = B_OK;
+
+    /* Fixed VRAM slot for the hardware cursor frames, just below the
+     * memory-mapped-register mirror -- see ET6000_CURSOR_* in
+     * DriverInterface.h. Computed once here; et6000ProposeMode() already
+     * clamps the usable framebuffer size below this same reservation. */
+    si->cursorBaseOffset = 0x3fe000 - ET6000_CURSOR_RESERVED_BYTES;
+    si->cursorFrameCount = 0;
+    si->cursorActiveFrame = 0;
+
+#ifdef IS_PIRATI_BUILD
+    /* draw_logo() (headers/private/graphics/common/draw_logo.h) handles
+     * the multi-GPU ownership check and the VRAM-capacity clamp itself. */
+    draw_logo(&di->pcii, (uint8 *)si->framebuffer, si->memSize);
+#endif
 
     /*
      * Clear any pending interrupts and disable interrupts. Driver
@@ -705,6 +920,64 @@ status_t result = B_DEV_INVALID_IOCTL;
                 return B_BAD_ADDRESS;
             if (dm.magic == ET6000_PRIVATE_DATA_MAGIC) {
                 result = et6000SetMode(&dm.mode, dm.pciConfigSpace);
+            }
+        } break;
+
+#ifdef __HAIKU__
+        case ET6000_GET_EDID: {
+            ET6000GetEDID ged;
+            if (user_memcpy(&ged, buf, sizeof(ET6000GetEDID)) < B_OK)
+                return B_BAD_ADDRESS;
+            if (ged.magic == ET6000_PRIVATE_DATA_MAGIC) {
+                edid1_raw rawEdid;
+                status_t status = et6000GetEdidFromBIOS(&rawEdid);
+                if (status == B_OK) {
+                    ged.rawEdid = rawEdid;
+                    if (user_memcpy(buf, &ged, sizeof(ET6000GetEDID)) < B_OK)
+                        return B_BAD_ADDRESS;
+                }
+                result = status;
+            }
+        } break;
+#endif
+
+        case ET6000_CURSOR_SET_ENABLE: {
+            ET6000CursorEnable ce;
+            if (user_memcpy(&ce, buf, sizeof(ET6000CursorEnable)) < B_OK)
+                return B_BAD_ADDRESS;
+            if (ce.magic == ET6000_PRIVATE_DATA_MAGIC) {
+                et6000CursorSetEnable(di->si->pciConfigSpace, ce.enable);
+                result = B_OK;
+            }
+        } break;
+
+        case ET6000_CURSOR_SET_POSITION: {
+            ET6000CursorPosition cp;
+            if (user_memcpy(&cp, buf, sizeof(ET6000CursorPosition)) < B_OK)
+                return B_BAD_ADDRESS;
+            if (cp.magic == ET6000_PRIVATE_DATA_MAGIC) {
+                et6000CursorSetPosition(di->si->pciConfigSpace, cp.x, cp.y);
+                result = B_OK;
+            }
+        } break;
+
+        case ET6000_CURSOR_SET_COLORS: {
+            ET6000CursorColors cc;
+            if (user_memcpy(&cc, buf, sizeof(ET6000CursorColors)) < B_OK)
+                return B_BAD_ADDRESS;
+            if (cc.magic == ET6000_PRIVATE_DATA_MAGIC) {
+                et6000CursorSetColors(di->si->pciConfigSpace, cc.fg, cc.bg);
+                result = B_OK;
+            }
+        } break;
+
+        case ET6000_CURSOR_SET_ADDRESS: {
+            ET6000CursorAddress ca;
+            if (user_memcpy(&ca, buf, sizeof(ET6000CursorAddress)) < B_OK)
+                return B_BAD_ADDRESS;
+            if (ca.magic == ET6000_PRIVATE_DATA_MAGIC) {
+                et6000CursorSetAddress(ca.offset);
+                result = B_OK;
             }
         } break;
     }
