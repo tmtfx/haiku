@@ -16,6 +16,7 @@
 #include <Drivers.h>
 #include <PCI.h>
 #include <OS.h>
+#include <edid.h>
 
 #define DRIVER_PREFIX "matrox" // apsed
 #define DEVICE_FORMAT "%04x_%04x_%02x%02x%02x" // apsed
@@ -71,7 +72,8 @@ enum {
 	GX00_GET_PCI,
 	GX00_SET_PCI,
 	GX00_DEVICE_NAME,
-	GX00_RUN_INTERRUPTS
+	GX00_RUN_INTERRUPTS,
+	GX00_GET_EDID
 };
 
 /* max. number of overlay buffers */
@@ -290,7 +292,25 @@ typedef struct {
 		uint32 v_ifactor;					/* current 'unclipped' vertical inverse scaling factor */
 	} overlay;
 
+  /* EDID info, see draw_logo.h-style cascade in driver.c open_hook() and
+     InitAccelerant.c: matrox.settings override -> boot loader's decoded
+     VESA/VBE EDID (if this card is boot-primary) -> DDC (Matrox_GetEdidInfo(),
+     engine/mga_edid.c) -> video BIOS replay (GetEdidFromBIOS(), driver.c) */
+	edid1_info	edid_info;
+	bool		has_edid;		/* true = edid_info is populated */
+	bool		bypass_edid;	/* edid_info is an override (matrox.settings
+									"edid" or B_SET_EDID_INFO): don't probe
+									DDC/BIOS */
+
 } shared_info;
+
+/* Retrieve the EDID info, probed via the video BIOS (see GetEdidFromBIOS()
+   in driver.c) -- used as the last-resort fallback when neither an
+   override, the boot loader's own EDID, nor DDC produced one. */
+typedef struct {
+	uint32		magic;		/* magic number to make sure the caller groks us */
+	edid1_raw	raw_edid;	/* raw EDID info to obtain */
+} gx00_get_edid;
 
 /* Read or write a value in PCI configuration space */
 typedef struct {

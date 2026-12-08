@@ -20,6 +20,16 @@
 #include <boot_item.h>
 #include <frame_buffer_console.h>
 #include <boot_primary_ownership.h>
+#include <edid_override.h>
+#ifdef __HAIKU__
+// <drivers/bios.h> refers to "bios_regs" without the "struct" keyword in
+// its own bios_module_info::interrupt member (fine in C++, where s3.cpp
+// includes this same header, but not valid plain C) -- pre-declare it so
+// the header's own internal use resolves before this (.c, not .cpp) file
+// goes on to use the type itself.
+typedef struct bios_regs bios_regs;
+#include <drivers/bios.h>
+#endif
 
 /* this is for the standardized portion of the driver API */
 /* currently only one operation is defined: B_GET_ACCELERANT_SIGNATURE */
@@ -38,6 +48,8 @@
 #ifdef IS_PIRATI_BUILD
 #include <draw_logo.h>
 #endif
+
+#define VESA_EDID_BOOT_INFO "vesa_edid/v1"
 
 #define get_pci(o, s) (*pci_bus->read_pci_config)(pcii->bus, pcii->device, pcii->function, (o), (s))
 #define set_pci(o, s, v) (*pci_bus->write_pci_config)(pcii->bus, pcii->device, pcii->function, (o), (s), (v))
@@ -352,6 +364,92 @@ static void draw_matrox_logo_safe(device_info *di, struct frame_buffer_boot_info
     delete_area(fb_area);
 }
 #endif
+
+#ifdef __HAIKU__
+
+static status_t
+GetEdidFromBIOS(edid1_raw* edidRaw)
+{
+	// Get the EDID info from the video BIOS, and return B_OK if successful.
+	// Generic VBE/VESA DDC-via-BIOS service (int 10h, function 4f15h) --
+	// nothing Matrox-specific in here, same approach as s3's
+	// GetEdidFromBIOS().
+
+#define ADDRESS_SEGMENT(address) ((addr_t)(address) >> 4)
+#define ADDRESS_OFFSET(address) ((addr_t)(address) & 0xf)
+
+	struct bios_module_info* biosModule;
+	status_t status = get_module(B_BIOS_MODULE_NAME, (module_info**)&biosModule);
+	if (status != B_OK)
+		return status;
+
+	bios_state* state;
+	status = biosModule->prepare(&state);
+	if (status != B_OK) {
+		put_module(B_BIOS_MODULE_NAME);
+		return status;
+	}
+
+	struct bios_regs regs = {0};
+	regs.eax = 0x4f15;
+	regs.ebx = 0;			// 0 = report DDC service
+	regs.ecx = 0;
+	regs.es = 0;
+	regs.edi = 0;
+
+	status = biosModule->interrupt(state, 0x10, &regs);
+	if (status == B_OK) {
+		if (regs.eax != 0x4f)
+			status = B_NOT_SUPPORTED;
+		if ((regs.ebx & 3) == 0)
+			status = B_NOT_SUPPORTED;
+	}
+
+	if (status == B_OK) {
+		edid1_raw* edid = (edid1_raw*)biosModule->allocate_mem(state,
+			sizeof(edid1_raw));
+		if (edid == NULL) {
+			status = B_NO_MEMORY;
+			goto out;
+		}
+
+		regs.eax = 0x4f15;
+		regs.ebx = 1;		// 1 = read EDID
+		regs.ecx = 0;
+		regs.edx = 0;
+		regs.es  = ADDRESS_SEGMENT(edid);
+		regs.edi = ADDRESS_OFFSET(edid);
+
+		status = biosModule->interrupt(state, 0x10, &regs);
+		if (status == B_OK) {
+			if (regs.eax != 0x4f) {
+				status = B_NOT_SUPPORTED;
+			} else {
+				uint8 sum = 0;
+				uint8 allOr = 0;
+				uint8* dest = (uint8*)edidRaw;
+				uint8* src = (uint8*)edid;
+
+				for (uint32 j = 0; j < sizeof(*edidRaw); j++) {
+					sum += *src;
+					allOr |= *src;
+					*dest++ = *src++;
+				}
+
+				if (allOr == 0 || sum != 0)
+					status = B_ERROR;
+			}
+		}
+	}
+
+out:
+	biosModule->finish(state);
+	put_module(B_BIOS_MODULE_NAME);
+
+	return status;
+}
+
+#endif	// __HAIKU__
 
 static status_t map_device(device_info *di)
 {
@@ -803,9 +901,14 @@ static status_t open_hook (const char* name, uint32 flags, void** cookie) {
 	status_t	result = B_OK;
 	char shared_name[B_OS_NAME_LENGTH];
 
-#ifdef IS_PIRATI_BUILD
+	// Shared by the Orthros logo code below and the EDID cascade further
+	// down -- EDID is a real, always-built feature (not Pirati-gated),
+	// so this fetch itself must not be under #ifdef IS_PIRATI_BUILD even
+	// though only the logo code used to need it.
 	struct frame_buffer_boot_info *bi = (struct frame_buffer_boot_info *)get_boot_item(
         FRAME_BUFFER_BOOT_INFO, NULL);
+
+#ifdef IS_PIRATI_BUILD
 	bool enable_logo = true;
 	// Se il bootloader non ha passato informazioni o la modalità non è a 32-bit (RGBA), usciamo
 	if (bi == NULL) {
@@ -866,6 +969,27 @@ static status_t open_hook (const char* name, uint32 flags, void** cookie) {
 
 	/* ensure that the accelerant's INIT_ACCELERANT function can be executed */
 	si->accelerant_in_use = false;
+
+	/* EDID override from matrox.settings ("edid <path>") */
+	si->bypass_edid = load_edid_override("matrox.settings", &si->edid_info) == B_OK;
+	si->has_edid = si->bypass_edid;
+
+	if (!si->bypass_edid && bi != NULL
+			&& boot_framebuffer_belongs_to_this_device(&di->pcii)) {
+		// This card is the actual boot-primary display: the bootloader
+		// may already have a decoded EDID from VESA/VBE. Prefer it over
+		// the DDC/BIOS probing done later in the accelerant. Multi-GPU:
+		// on a secondary card this boot item belongs to whichever card
+		// the boot loader actually used, not this one -- the ownership
+		// check above is what keeps this from stealing that other
+		// card's monitor's EDID (same pattern as s3/ati/etc).
+		edid1_info* bootEdid = (edid1_info*)get_boot_item(VESA_EDID_BOOT_INFO, NULL);
+		if (bootEdid != NULL) {
+			si->edid_info = *bootEdid;
+			si->bypass_edid = true;
+			si->has_edid = true;
+		}
+	}
 
 	/* map the device */
 	result = map_device(di);
@@ -1110,6 +1234,23 @@ control_hook (void* dev, uint32 msg, void *buf, size_t len) {
 				result = B_OK;
 			}
 		} break;
+#ifdef __HAIKU__
+		case GX00_GET_EDID: {
+			gx00_get_edid ged;
+			if (user_memcpy(&ged, buf, sizeof(gx00_get_edid)) < B_OK)
+				return B_BAD_ADDRESS;
+			if (ged.magic == GX00_PRIVATE_DATA_MAGIC) {
+				edid1_raw rawEdid;
+				status_t status = GetEdidFromBIOS(&rawEdid);
+				if (status == B_OK) {
+					memcpy(&ged.raw_edid, &rawEdid, sizeof(rawEdid));
+					if (user_memcpy(buf, &ged, sizeof(gx00_get_edid)) < B_OK)
+						return B_BAD_ADDRESS;
+				}
+				result = status;
+			}
+		} break;
+#endif
 	}
 	return result;
 }

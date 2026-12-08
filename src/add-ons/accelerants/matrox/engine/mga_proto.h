@@ -26,6 +26,9 @@ void i2c_maven_write(unsigned char address, unsigned char data);
 status_t i2c_init(void);
 status_t i2c_maven_probe(void);
 
+/*DDC/EDID functions (mga_edid.c)*/
+bool Matrox_GetEdidInfo(edid1_info *edidInfo);
+
 
 /*card info functions*/
 status_t parse_pins(void);
