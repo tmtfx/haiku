@@ -491,8 +491,6 @@ LogoView::LogoView()
 	fEnableEEgg(true),
 	fLastTileClick(0)
 {
-	SetDrawingMode(B_OP_OVER);
-
 #ifdef HAIKU_DISTRO_COMPATIBILITY_OFFICIAL
 	rgb_color bgColor = ui_color(B_DOCUMENT_BACKGROUND_COLOR);
 	if (bgColor.IsLight())
@@ -503,12 +501,9 @@ LogoView::LogoView()
 	fLogo = BTranslationUtils::GetBitmap(B_PNG_FORMAT, "walter_logo.png");
 #endif
 
-	// Set view color to panel background color when fLogo is NULL
-	// to prevent a white pixel from being drawn.
-	if (fLogo == NULL)
-		SetViewUIColor(B_PANEL_BACKGROUND_COLOR);
-	else
-		SetViewColor(kBlack);
+	// Set view color to panel background color so the logo's transparent
+	// background blends with the window instead of showing as black.
+	SetViewUIColor(B_PANEL_BACKGROUND_COLOR);
 }
 
 
@@ -600,10 +595,11 @@ LogoView::Draw(BRect updateRect)
 		return;
 
 	BRect bounds(Bounds());
-	SetLowColor(kBlack);
-	FillRect(bounds, B_SOLID_LOW);
 
+	SetDrawingMode(B_OP_ALPHA);
+	SetBlendingMode(B_PIXEL_ALPHA, B_ALPHA_COMPOSITE);
 	DrawBitmap(fLogo, BPoint((bounds.Width() - fLogo->Bounds().Width()) / 2, 0));
+	SetDrawingMode(B_OP_COPY);
 }
 
 
