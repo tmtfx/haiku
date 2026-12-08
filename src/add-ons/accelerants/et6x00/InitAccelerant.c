@@ -12,6 +12,7 @@
 #include "sys/stat.h"
 #include "fcntl.h"
 #include <sys/ioctl.h>
+#include <edid.h>
 
 
 /*****************************************************************************/
@@ -98,6 +99,24 @@ status_t result;
 
     /* Call the device specific initialization code here, bail out if it failed */
     if (result != B_OK) goto error1;
+
+    /* EDID: si->has_edid/si->bypass_edid already carry forward whatever
+     * the kernel driver's open_hook() found (settings override or the
+     * boot loader's own decoded EDID) -- same shared_info area. If
+     * neither applied, fall back to replaying the video BIOS' own DDC
+     * service (terminal tier -- see DriverInterface.h/driver.c comments
+     * on why direct DDC bit-bang isn't implemented for this hardware). */
+    if (!si->has_edid) {
+        ET6000GetEDID ged;
+        ged.magic = ET6000_PRIVATE_DATA_MAGIC;
+        if (ioctl(fd, ET6000_GET_EDID, &ged, sizeof(ged)) == B_OK
+                && ged.rawEdid.version.version == 1
+                && ged.rawEdid.version.revision <= 4) {
+            ged.rawEdid.num_sections = 0;
+            edid_decode(&si->edid_info, &ged.rawEdid);
+            si->has_edid = true;
+        }
+    }
 
     /*
      * Now is a good time to figure out what video modes the card supports.
@@ -224,6 +243,8 @@ error0:
 }
 /*****************************************************************************/
 void UNINIT_ACCELERANT(void) {
+    et6000_cursor_animation_uninit();
+
     /* free our mode list area */
     if (et6000ModesListArea >= 0) {
         delete_area(et6000ModesListArea);

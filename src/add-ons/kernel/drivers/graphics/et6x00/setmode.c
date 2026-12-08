@@ -384,6 +384,7 @@ uint16 refreshRate;
         memSize = 0x3fe000;
 
     memSize -= ET6000_ACL_NEEDS_MEMORY;
+    memSize -= ET6000_CURSOR_RESERVED_BYTES; /* hardware cursor frame slots */
 
     switch (mode->space) {
         case B_RGB24_LITTLE:

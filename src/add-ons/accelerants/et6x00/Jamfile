@@ -1,9 +1,16 @@
 SubDir HAIKU_TOP src add-ons accelerants et6x00 ;
 
+SubDirCcFlags -DIS_PIRATI_BUILD ;
+SubDirC++Flags -DIS_PIRATI_BUILD ;
+
+UsePrivateHeaders graphics ;
 UsePrivateHeaders [ FDirName graphics et6x00 ] ;
+UsePrivateHeaders [ FDirName graphics common ] ;
 
 Addon et6x00.accelerant :
 	Acceleration.c
+	Cursor.c
+	Edid.c
 	EngineManagment.c
 	GetAccelerantHook.c
 	GetModeInfo.c
@@ -11,6 +18,8 @@ Addon et6x00.accelerant :
 	InitAccelerant.c
 	ProposeDisplayMode.c
 	SetDisplayMode.c
+
+	: be libaccelerantscommon.a
 ;
 
 Depends et6x00.accelerant : et6x00.driver ;
