@@ -24,7 +24,6 @@
 #include <vesa_info.h>
 #include <edid.h>
 #include <boot_edid.h>
-#include <vga_rom_post.h>
 #include <safemode.h>
 #else
 #define mutex_lock(...)
@@ -532,16 +531,39 @@ frame_buffer_console_init_post_vm(kernel_args* args)
 		}
 	}
 
-	// NOTE: the boot_edid_list boot item (BOOT_EDID_LIST_BOOT_INFO) is
-	// *not* published here, even though args->boot_edids is available
-	// this early -- it's published later, in
-	// frame_buffer_console_init_post_modules(), so that entry can first
-	// be extended with EDIDs recovered via emulated VBIOS POST
-	// (vga_rom_post), which needs the module system and the mounted
-	// boot volume to be available -- neither exists yet this early.
-	// Nothing reads this boot item before graphics drivers initialize,
-	// which happens well after init_post_modules, so deferring its
-	// publication this far is safe.
+	if (args->boot_edid_count > 0 && args->boot_edids != NULL) {
+		// add_boot_item() stores the (pointer, size) pair verbatim -- it
+		// does not copy -- so, same as the edid1_info block above, deep
+		// copy both the list and each entry's raw EDID bytes into kernel
+		// heap before publishing. args->boot_edids itself still points
+		// into boot-loader-owned memory at this point.
+		size_t listSize = args->boot_edid_count * sizeof(boot_edid_info);
+		boot_edid_info* list = (boot_edid_info*)malloc(listSize);
+		if (list != NULL) {
+			for (uint32 i = 0; i < args->boot_edid_count; i++) {
+				const boot_edid& src = args->boot_edids[i];
+				boot_edid_info& dst = list[i];
+				dst.pci_segment = src.pci_segment;
+				dst.pci_bus = src.pci_bus;
+				dst.pci_device = src.pci_device;
+				dst.pci_function = src.pci_function;
+				dst.output_index = src.output_index;
+				dst.source = src.source;
+				dst.size = 0;
+				dst.data = NULL;
+
+				if (src.size > 0 && src.data != NULL) {
+					dst.data = (uint8*)malloc(src.size);
+					if (dst.data != NULL) {
+						memcpy(dst.data, src.data, src.size);
+						dst.size = src.size;
+					}
+				}
+			}
+
+			add_boot_item(BOOT_EDID_LIST_BOOT_INFO, list, listSize);
+		}
+	}
 
 	if (args->legacy_vga_rom_count > 0 && args->legacy_vga_roms != NULL) {
 		size_t listSize = args->legacy_vga_rom_count
@@ -575,135 +597,9 @@ frame_buffer_console_init_post_vm(kernel_args* args)
 }
 
 
-static const uint8 kBootEdidSourceEmulatedVbios = 3;
-	// See kernel_args.h's struct boot_edid; boot_edid_info mirrors it.
-
-
 status_t
 frame_buffer_console_init_post_modules(kernel_args* args)
 {
-	// Publish the multi-GPU boot EDID list here, not in init_post_vm:
-	// this is the earliest point where the module system and the
-	// mounted boot volume are both available, needed to try the
-	// emulated VBIOS POST (vga_rom_post) for any GPU with no usable
-	// EFI/GOP EDID. Runs before any graphics driver initializes
-	// (device_manager_init_post_modules, later in boot), so every
-	// driver's own, already-existing boot_edid_list lookup picks up
-	// emulated entries exactly like GOP-sourced ones -- no
-	// driver-specific code needed for this at all.
-	uint32 maxBootEdidCount = args->boot_edid_count
-		+ args->legacy_vga_rom_count;
-	if (maxBootEdidCount > 0) {
-		boot_edid_info* list = (boot_edid_info*)malloc(
-			maxBootEdidCount * sizeof(boot_edid_info));
-		if (list != NULL) {
-			uint32 count = 0;
-
-			// add_boot_item() stores the (pointer, size) pair verbatim --
-			// it does not copy -- so deep copy both the list and each
-			// entry's raw EDID bytes into kernel heap before publishing.
-			// args->boot_edids itself still points into boot-loader-owned
-			// memory at this point.
-			for (uint32 i = 0; i < args->boot_edid_count; i++) {
-				const boot_edid& src = args->boot_edids[i];
-				boot_edid_info& dst = list[count];
-				dst.pci_segment = src.pci_segment;
-				dst.pci_bus = src.pci_bus;
-				dst.pci_device = src.pci_device;
-				dst.pci_function = src.pci_function;
-				dst.output_index = src.output_index;
-				dst.source = src.source;
-				dst.size = 0;
-				dst.data = NULL;
-
-				if (src.size > 0 && src.data != NULL) {
-					dst.data = (uint8*)malloc(src.size);
-					if (dst.data != NULL) {
-						memcpy(dst.data, src.data, src.size);
-						dst.size = src.size;
-					}
-				}
-				count++;
-			}
-
-			if (args->legacy_vga_rom_count > 0
-					&& args->legacy_vga_roms != NULL) {
-				vga_rom_post_module_info* vgaRomPost = NULL;
-				status_t vgaRomPostStatus = get_module(
-					B_VGA_ROM_POST_MODULE_NAME, (module_info**)&vgaRomPost);
-				if (vgaRomPostStatus != B_OK) {
-					dprintf("frame_buffer_console: vga_rom_post module not "
-						"available (status=%#" B_PRIx32 "), skipping "
-						"emulated VBIOS POST for %" B_PRIu32 " legacy VGA "
-						"ROM(s)\n", vgaRomPostStatus,
-						args->legacy_vga_rom_count);
-				}
-
-				for (uint32 i = 0; i < args->legacy_vga_rom_count; i++) {
-					const legacy_vga_rom& rom = args->legacy_vga_roms[i];
-
-					bool alreadyHaveEdid = false;
-					for (uint32 j = 0; j < count; j++) {
-						if (list[j].pci_bus == rom.pci_bus
-							&& list[j].pci_device == rom.pci_device
-							&& list[j].pci_function == rom.pci_function) {
-							alreadyHaveEdid = true;
-							break;
-						}
-					}
-					if (alreadyHaveEdid) {
-						dprintf("frame_buffer_console: %u:%u.%u already has "
-							"a boot EDID, skipping emulated VBIOS POST\n",
-							rom.pci_bus, rom.pci_device, rom.pci_function);
-						continue;
-					}
-					if (vgaRomPostStatus != B_OK)
-						continue;
-
-					edid1_raw emulatedEdid;
-					status_t edidStatus = vgaRomPost->get_edid(rom.pci_bus,
-						rom.pci_device, rom.pci_function, &emulatedEdid);
-					if (edidStatus != B_OK) {
-						dprintf("frame_buffer_console: emulated VBIOS POST "
-							"for %u:%u.%u did not produce an EDID "
-							"(status=%#" B_PRIx32 ")\n", rom.pci_bus,
-							rom.pci_device, rom.pci_function, edidStatus);
-						continue;
-					}
-
-					uint8* data = (uint8*)malloc(sizeof(edid1_raw));
-					if (data == NULL)
-						continue;
-					memcpy(data, &emulatedEdid, sizeof(edid1_raw));
-
-					boot_edid_info& dst = list[count];
-					dst.pci_segment = rom.pci_segment;
-					dst.pci_bus = rom.pci_bus;
-					dst.pci_device = rom.pci_device;
-					dst.pci_function = rom.pci_function;
-					dst.output_index = 0;
-					dst.source = kBootEdidSourceEmulatedVbios;
-					dst.size = sizeof(edid1_raw);
-					dst.data = data;
-					count++;
-
-					dprintf("frame_buffer_console: recovered EDID for "
-						"%u:%u.%u via emulated VBIOS POST\n", rom.pci_bus,
-						rom.pci_device, rom.pci_function);
-				}
-
-				if (vgaRomPostStatus == B_OK)
-					put_module(B_VGA_ROM_POST_MODULE_NAME);
-			}
-
-			if (count > 0) {
-				add_boot_item(BOOT_EDID_LIST_BOOT_INFO, list,
-					count * sizeof(boot_edid_info));
-			} else
-				free(list);
-		}
-	}
-
 	if (sConsole.frame_buffer == 0)
 		return B_OK;
 

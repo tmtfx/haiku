@@ -9,6 +9,7 @@
 #include <SupportDefs.h>
 #include <boot_edid.h>
 #include <boot_item.h>
+#include <vga_rom_post.h>
 
 #include <frame_buffer_console.h>
 #include <stdlib.h>
@@ -368,14 +369,37 @@ void sm750_init_chip(DeviceInfo *di) {
         }
     }
 
-    // NOTE: emulated-VBIOS-POST EDID recovery (vga_rom_post) is no longer
-    // called from here. It now runs once, generically, in the kernel
-    // (frame_buffer_console_init_post_modules(), before any graphics
-    // driver initializes) for every card with no usable EFI/GOP EDID,
-    // and its results are merged into boot_edid_list under the same
-    // source=3 tag -- so the BDF-matched lookup above already picks
-    // them up with no driver-specific code needed. Touching every
-    // driver that might want this would not have scaled.
+    // This card's own legacy VBIOS, run through an x86 emulator
+    // (disabled by default, see vga_rom_post.settings).
+    if (!foundEdid) {
+        vga_rom_post_module_info* vgaRomPost;
+        status_t vgaRomPostStatus = get_module(B_VGA_ROM_POST_MODULE_NAME,
+            (module_info**)&vgaRomPost);
+        if (vgaRomPostStatus != B_OK) {
+            dprintf("SM750: vga_rom_post module not available "
+                "(status=%#" B_PRIx32 "), skipping emulated VBIOS POST\n",
+                vgaRomPostStatus);
+        } else {
+            edid1_raw emulatedEdid;
+            if (vgaRomPost->get_edid(di->pci.bus, di->pci.device,
+                    di->pci.function, &emulatedEdid) == B_OK) {
+                if (sm750_is_valid_edid(&emulatedEdid)) {
+                    memcpy(&si->vesa_edid_raw, &emulatedEdid,
+                        sizeof(edid1_raw));
+                    foundEdid = true;
+                    dprintf("SM750: using EDID from emulated VBIOS POST "
+                        "(manufacturer=%02x%02x)\n",
+                        ((uint8*)&si->vesa_edid_raw)[8],
+                        ((uint8*)&si->vesa_edid_raw)[9]);
+                } else {
+                    dprintf("SM750: emulated VBIOS POST reported success "
+                        "but the result does not look like a real EDID "
+                        "(header check failed), discarding\n");
+                }
+            }
+            put_module(B_VGA_ROM_POST_MODULE_NAME);
+        }
+    }
 
     // Absolute last resort: the single, primary-adapter-only boot EDID,
     // same as this driver has always used it -- deliberately last, not
