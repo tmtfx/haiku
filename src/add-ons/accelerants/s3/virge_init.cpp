@@ -102,6 +102,17 @@ Virge_Init(void)
 	if (si.chipType == S3_TRIO_3D)
 		WriteCrtcReg(0x40, 0x01, 0x01);
 
+	// Unlock the system config registers (CR20-CR3F, which includes the
+	// VRAM-size straps read below at CR36/CR37) before reading them. As
+	// primary this is a no-op -- the real VBIOS already unlocked these
+	// during POST and never re-locks them -- but a card that was never
+	// POSTed (secondary GPU) resets with them locked, which reads back
+	// as 0 MB instead of the real strapped size. Matches the unlock the
+	// sibling Trio64/Savage code in this same driver already does before
+	// their own CR36 read (see trio64_init.cpp, savage_init.cpp).
+	WriteCrtcReg(0x38, 0x48);		// unlock sys regs
+	WriteCrtcReg(0x39, 0xa5);		// unlock sys regs
+
 	// Detect amount of installed ram.
 
 	uint8 config1 = ReadCrtcReg(0x36);	// get amount of vram installed
