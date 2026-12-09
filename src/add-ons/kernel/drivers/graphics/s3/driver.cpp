@@ -20,6 +20,7 @@
 #include <boot_item.h>
 #include <frame_buffer_console.h>
 #include <boot_primary_ownership.h>
+#include <vga_rom_post.h>
 
 #ifdef IS_PIRATI_BUILD
 #include <draw_logo.h>
@@ -461,6 +462,45 @@ FRAME_BUFFER_BOOT_INFO, NULL);
 			si.edidInfo = *bootEdid;
 			si.bypassEdid = true;
 			si.bHaveEDID = true;
+		}
+	}
+
+	// Wake this card via an emulated VBIOS POST (vga_rom_post, disabled by
+	// default -- see vga_rom_post.settings) when it is NOT the boot
+	// primary: a secondary GPU is never really POSTed by firmware, which
+	// leaves straps/clocks/the memory controller in whatever state the
+	// chip resets to, not what a real POST would have configured (e.g.
+	// the CR36/CR37 VRAM-size straps Virge_Init() reads in the
+	// accelerant). Run this for its hardware side effects on the real
+	// chip regardless of whether it also manages to report a usable
+	// EDID: the "edid" override in s3.settings is the intended way to
+	// supply the EDID for a card this doesn't recover one for, so a
+	// failed EDID query here does not make the attempt wasted -- getting
+	// the card to wake up at all is the goal, the EDID is a bonus.
+	if (!boot_framebuffer_belongs_to_this_device(&pciInfo)) {
+		vga_rom_post_module_info* vgaRomPost;
+		status_t vgaRomPostStatus = get_module(B_VGA_ROM_POST_MODULE_NAME,
+			(module_info**)&vgaRomPost);
+		if (vgaRomPostStatus != B_OK) {
+			TRACE("vga_rom_post module not available (status=0x%" B_PRIx32
+				"), skipping emulated VBIOS POST\n", vgaRomPostStatus);
+		} else {
+			edid1_raw emulatedEdid;
+			status_t edidStatus = vgaRomPost->get_edid(pciInfo.bus,
+				pciInfo.device, pciInfo.function, &emulatedEdid);
+			TRACE("vga_rom_post entry point ran (EDID query status=0x%"
+				B_PRIx32 ")\n", edidStatus);
+			if (!si.bHaveEDID && edidStatus == B_OK) {
+				// vga_rom_post_get_edid() already validates the header
+				// itself before ever returning B_OK. Only block 0 is
+				// available (same AX=4F15h call sm750/virge's own
+				// GetEdidFromBIOS() use), so don't let edid_decode()
+				// read past it.
+				emulatedEdid.num_sections = 0;
+				edid_decode(&si.edidInfo, &emulatedEdid);
+				si.bHaveEDID = true;
+			}
+			put_module(B_VGA_ROM_POST_MODULE_NAME);
 		}
 	}
 

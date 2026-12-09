@@ -9,4 +9,10 @@ UsePrivateHeaders graphics kernel ;
 
 KernelAddon s3 :
 	driver.cpp
+	decode_edid.c
 ;
+
+# edid_decode() for the raw EDID read via vga_rom_post/the video BIOS
+# (same as the boot loader does)
+SEARCH on [ FGristFiles decode_edid.c ]
+	= [ FDirName $(HAIKU_TOP) src add-ons accelerants common ] ;
