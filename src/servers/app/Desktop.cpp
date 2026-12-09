@@ -4616,7 +4616,18 @@ Desktop::_ScreenChanged(Screen* screen)
 	// operating on an all new buffer in memory
 	BRegion dirty(screen->Frame());
 
-	gInputManager->UpdateScreenBounds(screen->Frame());
+	// Multi-GPU: input_server's screen-bounds clamp is a single global
+	// rectangle that pre-dates multi-GPU support -- it has no notion of
+	// "whose" bounds these are, it's just the one rect absolute cursor
+	// movement gets confined to. Only push an update when the screen
+	// that just changed mode is the one that actually owns the cursor
+	// right now (the one showing the focused workspace); otherwise
+	// changing a NON-focused secondary screen's resolution from the
+	// preflet would clamp cursor movement on the screen the user is
+	// actually looking at down to the other screen's resolution.
+	// Confirmed on real hardware.
+	if (screen == ScreenForWorkspace(fCurrentWorkspace))
+		gInputManager->UpdateScreenBounds(screen->Frame());
 
 	// Multi-GPU: operate against the SPECIFIC screen that changed, not
 	// whichever workspace/screen happens to be globally focused -- a
