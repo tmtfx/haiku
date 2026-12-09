@@ -352,8 +352,25 @@ static void draw_matrox_logo_safe(device_info *di, struct frame_buffer_boot_info
     }
 
     uint32 fb_size = di->pcii.u.h0.base_register_sizes[frame_buffer_bar];
-    if (fb_size == 0)
+    // Same guard as copy_rom()/map_device(): base_register_sizes[] alone
+    // isn't enough -- a BAR can report a non-zero size (how big it would
+    // be) while base_registers[] (where it's actually mapped) is still 0
+    // because this card was never assigned a real physical address (seen
+    // in practice for a non-boot-primary card on some chipsets). Mapping
+    // that "address" maps physical address 0 and can hang the system --
+    // the leading suspect for the secondary-Matrox freeze, since the
+    // corrupted syslog tail from that freeze looked like a panic dump
+    // sitting right on top of Orthros-logo.h's pixel data (0xff000000 /
+    // -16777216), i.e. inside draw_logo() itself.
+    if (fb_size == 0 || di->pcii.u.h0.base_registers[frame_buffer_bar] == 0) {
+        dprintf("MATROX: draw_matrox_logo_safe: device " DEVICE_FORMAT
+            " has no framebuffer BAR assigned (base=0x%" B_PRIx32
+            " size=0x%" B_PRIx32 ") -- skipping logo\n",
+            di->pcii.vendor_id, di->pcii.device_id,
+            di->pcii.bus, di->pcii.device, di->pcii.function,
+            di->pcii.u.h0.base_registers[frame_buffer_bar], fb_size);
         return;
+    }
 
     // Alignment to Haiku's hardware page
     fb_size = (fb_size + B_PAGE_SIZE - 1) & ~(B_PAGE_SIZE - 1);
