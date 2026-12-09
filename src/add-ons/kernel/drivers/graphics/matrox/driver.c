@@ -339,6 +339,17 @@ static void draw_matrox_logo_safe(device_info *di, struct frame_buffer_boot_info
 {
     if (!di || !bi) return;
 
+    // Multi-GPU: only draw if this device actually owns the boot loader's
+    // framebuffer -- checked here, before touching any PCI config or
+    // mapping any physical memory, not left for draw_logo() to discover
+    // afterward. Same guard/comment as every other driver's call site
+    // (s3, ati, etc.) -- bi describes whichever card the boot loader
+    // actually used, and doing anything with this card's own PCI
+    // resources for a card that isn't that one has no onscreen benefit
+    // anyway (a non-primary card has no splash to show here).
+    if (!boot_framebuffer_belongs_to_this_device(&di->pcii))
+        return;
+
     void* fb_virt = NULL;
     area_id fb_area = -1;
 
