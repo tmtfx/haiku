@@ -149,7 +149,7 @@ static settings current_settings =
 	0x00000000, 			// logmask
 	0,          			// memory
 	false,      			// usebios
-	false,      			// hardcursor
+	true,      				// hardcursor
 	false,					// greensync
 };
 
@@ -200,11 +200,13 @@ status_t
 init_hardware(void) {
 	long		pci_index = 0;
 	pci_info	pcii;
-	bool		found_one = FALSE;
+	bool		found_one = false;//FALSE;
 
 	/* choke if we can't find the PCI bus */
-	if (get_module(B_PCI_MODULE_NAME, (module_info **)&pci_bus) != B_OK)
+	if (get_module(B_PCI_MODULE_NAME, (module_info **)&pci_bus) != B_OK){
+		dprintf("MATROX: init_hardware get_module cannot find PCI bus\n");
 		return B_ERROR;
+	}
 
 	/* while there are more pci devices */
 	while ((*pci_bus->get_nth_pci_info)(pci_index, &pcii) == B_NO_ERROR) {
@@ -219,7 +221,7 @@ init_hardware(void) {
 					/* if we match a supported device */
 					if (*devices == pcii.device_id ) {
 
-						found_one = TRUE;
+						found_one = true;//TRUE;
 						goto done;
 					}
 					/* next supported device */
@@ -235,7 +237,14 @@ init_hardware(void) {
 done:
 	/* put away the module manager */
 	put_module(B_PCI_MODULE_NAME);
-	return (found_one ? B_OK : B_ERROR);
+	if (found_one) {
+		dprintf("MATROX: init_hardware OK\n");
+		return B_OK;
+	} else {
+		dprintf("MATROX: init_hardware FAILED\n");
+		return B_ERROR;
+	}
+	//return (found_one ? B_OK : B_ERROR);
 }
 
 status_t
@@ -277,13 +286,16 @@ init_driver(void) {
 	}
 
 	/* get a handle for the pci bus */
-	if (get_module(B_PCI_MODULE_NAME, (module_info **)&pci_bus) != B_OK)
+	if (get_module(B_PCI_MODULE_NAME, (module_info **)&pci_bus) != B_OK){
+		dprintf("MATROX: init_driver get_module cannot get a handle for the PCI bus\n");
 		return B_ERROR;
+	}
 
 	/* driver private data */
 	pd = (DeviceData *)calloc(1, sizeof(DeviceData));
 	if (!pd) {
 		put_module(B_PCI_MODULE_NAME);
+		dprintf("MATROX: cannot get private data\n");
 		return B_ERROR;
 	}
 	/* initialize the benaphore */
@@ -354,12 +366,14 @@ static void draw_matrox_logo_safe(device_info *di, struct frame_buffer_boot_info
         dprintf("matrox: Error on map_physical_memory for logo: %" B_PRId32 "\n", fb_area);
         return;
     }
+    dprintf("MATROX: draw_matrox_logo_safe ok before draw_logo\n");
 
     // draw_logo() (headers/private/graphics/common/draw_logo.h) handles
     // the multi-GPU ownership check, the capacity clamp against fb_size
     // (this card's own BAR may be smaller than bi's borrowed geometry),
     // and the animation itself.
     draw_logo(&di->pcii, (uint8*)fb_virt, fb_size);
+    dprintf("MATROX: draw_matrox_logo_safe ok after draw_logo\n");
 
     delete_area(fb_area);
 }
@@ -380,12 +394,15 @@ GetEdidFromBIOS(edid1_raw* edidRaw)
 
 	struct bios_module_info* biosModule;
 	status_t status = get_module(B_BIOS_MODULE_NAME, (module_info**)&biosModule);
-	if (status != B_OK)
+	if (status != B_OK){
+		dprintf("MATROX: cannot get biosModule\n");
 		return status;
+	}
 
 	bios_state* state;
 	status = biosModule->prepare(&state);
 	if (status != B_OK) {
+		dprintf("MATROX: cannot prepare biosModule\n");
 		put_module(B_BIOS_MODULE_NAME);
 		return status;
 	}
@@ -517,74 +534,91 @@ static status_t map_device(device_info *di)
 	// if mapping registers to vmem failed then pass on error
 	if (si->regs_area < 0) return si->regs_area;
 
-	// work out a name for the ROM mapping
-	sprintf(buffer, DEVICE_FORMAT " rom",
-		di->pcii.vendor_id, di->pcii.device_id,
-		di->pcii.bus, di->pcii.device, di->pcii.function);
+	// Same guard as copy_rom(): never alias the expansion ROM over a
+	// framebuffer BAR that was never assigned a real physical address
+	// (base_registers[]==0 or base_register_sizes[]==0) -- mapping that
+	// "address" is mapping physical address 0 or garbage and can hang the
+	// system. If this BAR is missing, reuse whatever copy_rom() already
+	// captured (or the zeroed default) instead of touching PCI_rom_base
+	// or calling map_physical_memory() at all.
+	if (di->pcii.u.h0.base_registers[frame_buffer] == 0
+			|| di->pcii.u.h0.base_register_sizes[frame_buffer] == 0) {
+		dprintf("MATROX: map_device: device " DEVICE_FORMAT " has no "
+			"framebuffer BAR assigned -- skipping ROM re-read, reusing "
+			"copy_rom()'s mirror\n",
+			di->pcii.vendor_id, di->pcii.device_id,
+			di->pcii.bus, di->pcii.device, di->pcii.function);
+		memcpy(si->rom_mirror, di->rom_mirror, 32768);
+	} else {
+		// work out a name for the ROM mapping
+		sprintf(buffer, DEVICE_FORMAT " rom",
+			di->pcii.vendor_id, di->pcii.device_id,
+			di->pcii.bus, di->pcii.device, di->pcii.function);
 
-	//place ROM over the fbspace (this is definately safe)
-	tmpUlong = di->pcii.u.h0.base_registers[frame_buffer];
-	tmpUlong |= 0x00000001;
-	set_pci(PCI_rom_base, 4, tmpUlong);
+		//place ROM over the fbspace (this is definately safe)
+		tmpUlong = di->pcii.u.h0.base_registers[frame_buffer];
+		tmpUlong |= 0x00000001;
+		set_pci(PCI_rom_base, 4, tmpUlong);
 
-	rom_area = map_physical_memory(
-		buffer,
-		di->pcii.u.h0.base_registers[frame_buffer],
-		32768,
-		B_ANY_KERNEL_ADDRESS,
-		B_KERNEL_READ_AREA,
-		(void **)&(rom_temp)
-	);
+		rom_area = map_physical_memory(
+			buffer,
+			di->pcii.u.h0.base_registers[frame_buffer],
+			32768,
+			B_ANY_KERNEL_ADDRESS,
+			B_KERNEL_READ_AREA,
+			(void **)&(rom_temp)
+		);
 
-	// if mapping ROM to vmem failed then clean up and pass on error
-	if (rom_area < 0) {
-		delete_area(si->regs_area);
-		si->regs_area = -1;
-		return rom_area;
-	}
-
-	// if we have a MMS card which only has a BIOS on the primary card, copy the
-	// primary card's BIOS for our reference too if we aren't primary ourselves.
-	// (confirmed OK on 'quad' G200MMS.)
-	if ((di->pcii.class_base == PCI_display) &&
-		(di->pcii.class_sub == PCI_display_other) &&
-		((rom_temp[0] != 0x55) || (rom_temp[1] != 0xaa)) && di->pcii.device)
-	{
-		// locate the main VGA adaptor on our bus, should sit on device #0
-		// (MMS cards have a own bridge: so there are only graphics cards on it's bus). 
-		uint8 index = 0;
-		bool found = false;
-		for (index = 0; index < pd->count; index++)
-		{
-			if ((pd->di[index].pcii.bus == di->pcii.bus) &&
-				(pd->di[index].pcii.device == 0x00))
-			{
-				found = true;
-				break;
-			}
+		// if mapping ROM to vmem failed then clean up and pass on error
+		if (rom_area < 0) {
+			delete_area(si->regs_area);
+			si->regs_area = -1;
+			return rom_area;
 		}
-		if (found)
+
+		// if we have a MMS card which only has a BIOS on the primary card, copy the
+		// primary card's BIOS for our reference too if we aren't primary ourselves.
+		// (confirmed OK on 'quad' G200MMS.)
+		if ((di->pcii.class_base == PCI_display) &&
+			(di->pcii.class_sub == PCI_display_other) &&
+			((rom_temp[0] != 0x55) || (rom_temp[1] != 0xaa)) && di->pcii.device)
 		{
-			// make the copy from the primary VGA card on our bus
-			memcpy (si->rom_mirror, pd->di[index].rom_mirror, 32768);
+			// locate the main VGA adaptor on our bus, should sit on device #0
+			// (MMS cards have a own bridge: so there are only graphics cards on it's bus).
+			uint8 index = 0;
+			bool found = false;
+			for (index = 0; index < pd->count; index++)
+			{
+				if ((pd->di[index].pcii.bus == di->pcii.bus) &&
+					(pd->di[index].pcii.device == 0x00))
+				{
+					found = true;
+					break;
+				}
+			}
+			if (found)
+			{
+				// make the copy from the primary VGA card on our bus
+				memcpy (si->rom_mirror, pd->di[index].rom_mirror, 32768);
+			}
+			else
+			{
+				// make a copy of 'non-ok' ROM area for future reference just in case
+				memcpy (si->rom_mirror, rom_temp, 32768);
+			}
 		}
 		else
 		{
-			// make a copy of 'non-ok' ROM area for future reference just in case
+			// make a copy of ROM for future reference
 			memcpy (si->rom_mirror, rom_temp, 32768);
 		}
-	}
-	else
-	{
-		// make a copy of ROM for future reference
-		memcpy (si->rom_mirror, rom_temp, 32768);
-	}
 
-	if (current_settings.dumprom) dumprom (si->rom_mirror, 32768, di->pcii);
+		if (current_settings.dumprom) dumprom (si->rom_mirror, 32768, di->pcii);
 
-	// disable ROM and delete the area
-	set_pci(PCI_rom_base,4,0);
-	delete_area(rom_area);
+		// disable ROM and delete the area
+		set_pci(PCI_rom_base,4,0);
+		delete_area(rom_area);
+	}
 
 	// (pseudo)DMA does not exist on MIL1
 	//fixme: checkout Mystique 170 and 220...
@@ -734,6 +768,28 @@ static void copy_rom(device_info *di)
 	/* correct layout for MIL1 */
 	//fixme: checkout Mystique 170 and 220...
 	if (di->pcii.device_id == 0x0519) frame_buffer = 1;
+
+	/* This runs unconditionally for every matched PCI device as soon as the
+	 * driver module loads (probe_devices(), called from init_driver()) --
+	 * before open_hook(), before any primary/secondary check, before
+	 * anything else ever touches this card. If this device's framebuffer
+	 * BAR was never assigned a real physical address (base_registers[]==0
+	 * or base_register_sizes[]==0 -- seen in practice on some chipsets for
+	 * a non-boot-primary card), aliasing the ROM over it and mapping that
+	 * "address" is mapping physical address 0 or garbage, which can hang
+	 * the system outright. Bail out before touching any PCI config or
+	 * calling map_physical_memory() at all. */
+	if (di->pcii.u.h0.base_registers[frame_buffer] == 0
+			|| di->pcii.u.h0.base_register_sizes[frame_buffer] == 0) {
+		dprintf("MATROX: copy_rom: device " DEVICE_FORMAT " has no "
+			"framebuffer BAR assigned (base=0x%" B_PRIx32 " size=0x%"
+			B_PRIx32 ") -- skipping ROM read\n",
+			di->pcii.vendor_id, di->pcii.device_id,
+			di->pcii.bus, di->pcii.device, di->pcii.function,
+			di->pcii.u.h0.base_registers[frame_buffer],
+			di->pcii.u.h0.base_register_sizes[frame_buffer]);
+		return;
+	}
 
 	/* enable memory mapped IO, disable VGA I/O - this is standard*/
 	tmpUlong = get_pci(PCI_command, 4);
@@ -930,6 +986,7 @@ static status_t open_hook (const char* name, uint32 flags, void** cookie) {
 
 	/* check that we actually found a device */
 	if (pd->device_names[index] == NULL) {
+		dprintf("MATROX: open_hook no devices found\n");
 		result = B_ENTRY_NOT_FOUND;
 		goto done;
 	}
