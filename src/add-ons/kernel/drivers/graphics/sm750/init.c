@@ -9,6 +9,7 @@
 #include <SupportDefs.h>
 #include <boot_edid.h>
 #include <boot_item.h>
+#include <boot_primary_ownership.h>
 #include <vga_rom_post.h>
 
 #include <frame_buffer_console.h>
@@ -17,9 +18,10 @@
 #include "DriverInterface.h"
 #include "sm750_macros.h"
 #include "common_modes.h"
+#include <edid_override.h>
 
 #ifdef IS_PIRATI_BUILD
-#include "sm750_logo.h"
+#include <draw_logo.h>
 #else
 #include "professional_sm750_logo.h"
 #endif
@@ -200,7 +202,11 @@ static status_t create_mode_list(shared_info* si) {
     return B_OK;
 }
 
-static void draw_logo(DeviceInfo *di, display_mode* dm) {
+#ifndef IS_PIRATI_BUILD
+// Stock (non-Pirati) build: keep the original static "professional" logo.
+// The Pirati build instead uses the shared, animated draw_logo() from
+// headers/private/graphics/common/draw_logo.h -- see the call site below.
+static void draw_sm750_professional_logo(DeviceInfo *di, display_mode* dm) {
     if (!di || !dm) return;
 
     void* fb_virt = NULL;
@@ -237,15 +243,27 @@ static void draw_logo(DeviceInfo *di, display_mode* dm) {
     if (startX < 0) startX = 0;
     if (startY < 0) startY = 0;
 
+    // screenWidth/screenHeight/bytesPerRow come from dm/si->fbc, which on
+    // a multi-GPU boot were themselves sized against
+    // FRAME_BUFFER_BOOT_INFO -- the boot loader's chosen primary card,
+    // not necessarily this device. fb/fb_size are this device's own
+    // mapped VRAM BAR. If that borrowed geometry doesn't actually fit
+    // this card's own, smaller VRAM, fbIndex can run past fb_size and
+    // corrupt whatever kernel memory follows the mapped area.
+    uint32 fbCapacityWords = fb_size / 4;
+
     for (uint32 y = 0; y < logoH && (startY + (int32)y) < (int32)screenHeight; y++) {
         for (uint32 x = 0; x < logoW && (startX + (int32)x) < (int32)screenWidth; x++) {
             uint32 fbIndex = (uint32)((startY + (int32)y) * (int32)fbPitch + (startX + (int32)x));
+            if (fbIndex >= fbCapacityWords)
+                continue;
             fb[fbIndex] = sm750_logo[y * logoW + x];
         }
     }
 
     delete_area(fb_area);
 }
+#endif	/* !IS_PIRATI_BUILD */
 
 static void sm750_init_interrupts(DeviceInfo* info) 
 {
@@ -308,15 +326,23 @@ void sm750_init_chip(DeviceInfo *di) {
     
     sm750_init_interrupts(di);
     
+    // EDID override from sm750.settings ("edid <path>"): the accelerant will
+    // use si->bypassedEdid instead of the boot loader/BIOS/I2C EDID.
+    // NOTE: the boot loader/BIOS detection below must still run even when
+    // bypassing, because has_edid_vesa is what selects the PANEL (HDMI) or
+    // CRT (VGA) branch; only the EDID *content* is replaced.
+    si->bypassEdid
+        = load_edid_override("sm750.settings", &si->bypassedEdid) == B_OK;
+
     edid1_raw local_edid;
-    edid1_raw* boot_edid = (edid1_raw*)get_boot_item(VESA_EDID_BOOT_INFO, NULL);
     bool foundEdid = false;
 
     // Prefer the multi-GPU boot EDID list, matched by this card's own PCI
-    // location: VESA_EDID_BOOT_INFO above is the *primary* adapter's EDID
+    // location: VESA_EDID_BOOT_INFO below is the *primary* adapter's EDID
     // only, which is the wrong EDID (or no EDID at all) whenever this
     // card is a secondary GPU -- exactly the case the SM750's broken
-    // hardware I2C/DDC needs this for.
+    // hardware I2C/DDC needs this for. Entries here carry raw EDID bytes,
+    // unlike VESA_EDID_BOOT_INFO below, so they go through edid_decode().
     {
         size_t bootEdidListSize = 0;
         boot_edid_info* bootEdidList = (boot_edid_info*)get_boot_item(
@@ -332,13 +358,13 @@ void sm750_init_chip(DeviceInfo *di) {
                     && entry->size >= sizeof(edid1_raw)
                     && entry->data != NULL
                     && sm750_is_valid_edid((const edid1_raw*)entry->data)) {
-                    memcpy(&si->vesa_edid_raw, entry->data, sizeof(edid1_raw));
+                    edid_decode(&si->vesa_edid_info,
+                        (const edid1_raw*)entry->data);
                     foundEdid = true;
                     dprintf("SM750: using boot-time EDID from the multi-GPU "
                         "list (output %u, source=%u, manufacturer=%02x%02x)\n",
                         entry->output_index, entry->source,
-                        ((uint8*)&si->vesa_edid_raw)[8],
-                        ((uint8*)&si->vesa_edid_raw)[9]);
+                        entry->data[8], entry->data[9]);
                     break;
                 }
             }
@@ -350,9 +376,14 @@ void sm750_init_chip(DeviceInfo *di) {
     // not the common case for a secondary card, but cheap to try and
     // occasionally true (e.g. if firmware POSTs every VGA-class device
     // in turn during boot and this one ends up owning the vector last).
-    if (!foundEdid && GetEdidFromBIOS(&local_edid) == B_OK) {
+    if (!foundEdid && GetEdidFromBIOS(&local_edid) == B_OK
+            && local_edid.version.version == 1) {
         if (sm750_is_valid_edid(&local_edid)) {
-            memcpy(&si->vesa_edid_raw, &local_edid, sizeof(edid1_raw));
+            // VBE 4F15 returns the raw 128 byte block 0 only: the extension
+            // blocks are not available, so don't let edid_decode() read
+            // past it.
+            local_edid.num_sections = 0;
+            edid_decode(&si->vesa_edid_info, &local_edid);
             foundEdid = true;
             dprintf("SM750: using EDID from a direct BIOS interrupt call "
                 "(manufacturer=%02x%02x -- compare against the primary "
@@ -360,8 +391,8 @@ void sm750_init_chip(DeviceInfo *di) {
                 "loader; an exact match is a red flag that this call "
                 "actually reached the *primary*'s VBIOS, not this "
                 "card's own)\n",
-                ((uint8*)&si->vesa_edid_raw)[8],
-                ((uint8*)&si->vesa_edid_raw)[9]);
+                ((const uint8*)&local_edid)[8],
+                ((const uint8*)&local_edid)[9]);
         } else {
             dprintf("SM750: direct BIOS interrupt call reported success "
                 "but the result does not look like a real EDID "
@@ -370,7 +401,9 @@ void sm750_init_chip(DeviceInfo *di) {
     }
 
     // This card's own legacy VBIOS, run through an x86 emulator
-    // (disabled by default, see vga_rom_post.settings).
+    // (disabled by default, see vga_rom_post.settings). Only reachable
+    // if every path above found nothing -- expected for a secondary
+    // card with no EFI/GOP image and no legacy VGA resources of its own.
     if (!foundEdid) {
         vga_rom_post_module_info* vgaRomPost;
         status_t vgaRomPostStatus = get_module(B_VGA_ROM_POST_MODULE_NAME,
@@ -383,19 +416,15 @@ void sm750_init_chip(DeviceInfo *di) {
             edid1_raw emulatedEdid;
             if (vgaRomPost->get_edid(di->pci.bus, di->pci.device,
                     di->pci.function, &emulatedEdid) == B_OK) {
-                if (sm750_is_valid_edid(&emulatedEdid)) {
-                    memcpy(&si->vesa_edid_raw, &emulatedEdid,
-                        sizeof(edid1_raw));
-                    foundEdid = true;
-                    dprintf("SM750: using EDID from emulated VBIOS POST "
-                        "(manufacturer=%02x%02x)\n",
-                        ((uint8*)&si->vesa_edid_raw)[8],
-                        ((uint8*)&si->vesa_edid_raw)[9]);
-                } else {
-                    dprintf("SM750: emulated VBIOS POST reported success "
-                        "but the result does not look like a real EDID "
-                        "(header check failed), discarding\n");
-                }
+                // vga_rom_post_get_edid() already validates the header
+                // itself before ever returning B_OK.
+                emulatedEdid.num_sections = 0;
+                edid_decode(&si->vesa_edid_info, &emulatedEdid);
+                foundEdid = true;
+                dprintf("SM750: using EDID from emulated VBIOS POST "
+                    "(manufacturer=%02x%02x)\n",
+                    ((const uint8*)&emulatedEdid)[8],
+                    ((const uint8*)&emulatedEdid)[9]);
             }
             put_module(B_VGA_ROM_POST_MODULE_NAME);
         }
@@ -403,18 +432,25 @@ void sm750_init_chip(DeviceInfo *di) {
 
     // Absolute last resort: the single, primary-adapter-only boot EDID,
     // same as this driver has always used it -- deliberately last, not
-    // first (that ordering bug is what blocked every source above from
-    // ever being tried; see commit 4ec7dd33e1), otherwise unchanged.
-    if (!foundEdid && boot_edid != NULL) {
-        memcpy(&si->vesa_edid_raw, boot_edid, sizeof(edid1_raw));
-        foundEdid = true;
-        dprintf("SM750: no EDID source specific to this card worked; "
-            "falling back to the primary adapter's boot EDID (likely "
-            "wrong for this card if it is a secondary GPU)\n");
+    // first (an ordering bug that checked this before the BDF-matched
+    // sources above would silently mask them with the *wrong* card's
+    // EDID whenever a healthy primary exists). The boot loader publishes
+    // an already decoded edid1_info here (see frame_buffer_console.cpp),
+    // NOT a raw EDID block, so this is a direct copy, not a decode.
+    if (!foundEdid) {
+        edid1_info* boot_edid
+            = (edid1_info*)get_boot_item(VESA_EDID_BOOT_INFO, NULL);
+        if (boot_edid != NULL) {
+            memcpy(&si->vesa_edid_info, boot_edid, sizeof(edid1_info));
+            foundEdid = true;
+            dprintf("SM750: no EDID source specific to this card worked; "
+                "falling back to the primary adapter's boot EDID (likely "
+                "wrong for this card if it is a secondary GPU)\n");
+        }
     }
 
     si->card_info.has_edid_vesa = foundEdid;
-    
+
     if (si->settings.force_CRT) {
         si->card_info.is_panel = false;
         si->card_info.active_outputs = 2; // Forza CRT
@@ -495,7 +531,29 @@ void sm750_init_chip(DeviceInfo *di) {
     // While HDMI uses the dedicated I2C channel (which we can't use), we know:
     // If the bootloader passed us an EDID, we know it's a card with an HDMI port.
     // Otherwise, we assume it's a card with only CRT ports.
-    
+    //
+    // IMPORTANT (multi-GPU boot order): get_boot_item(VESA_EDID_BOOT_INFO)
+    // below is intentionally NOT guarded with
+    // boot_framebuffer_belongs_to_this_device(), unlike FRAME_BUFFER_BOOT_INFO
+    // further down in this file. On a box with two cards, that boot item is
+    // published only for whichever card the BIOS/UEFI POSTed as primary, and
+    // every SM750 instance that opens sees the very same global boot item --
+    // so an un-owned read here can make a secondary CRT-only SM750 believe it
+    // has an HDMI EDID that actually belongs to the other card (confirmed on
+    // real hardware). Adding the ownership check would "fix" that case but
+    // break the opposite one just as badly: GetEdidFromBIOS() is well known
+    // to be broken on these chips,
+    // so a secondary PANEL/HDMI SM750 would have no other way to detect
+    // itself and would wrongly fall back to the CRT branch instead.
+    // There is no per-device signal on this chip reliable enough to arbitrate
+    // between the two failure modes, so this is a deliberate trade-off, not
+    // an oversight.
+    //
+    // Consequence for users: an SM750 card (particularly one with a VGA/CRT
+    // output) MUST be set as the preferred/primary boot adapter in the
+    // BIOS/UEFI boot order, ahead of any other card on PCI/AGP, for
+    // multi-monitor setups to detect the panel/CRT branch correctly.
+
 
     uint32 misc_ctrl = SM750_REG32(SM750_SYS_MISC_CTRL); // 0x000004
     // Ensure that:
@@ -533,7 +591,15 @@ void sm750_init_chip(DeviceInfo *di) {
     bool showLogo = false;
     display_mode *dm = si->card_info.is_panel ? &si->preferred_mode : &si->preferred_mode2;
     struct frame_buffer_boot_info* bi = (struct frame_buffer_boot_info*)get_boot_item(FRAME_BUFFER_BOOT_INFO, NULL);
-    if (bi) {
+    /* Multi-GPU: bi describes whichever card the boot loader actually
+     * used -- if that's not this device, its width/height/depth belong
+     * to a different card's mode entirely and must not be used to seed
+     * this device's own preferred mode or "real framebuffer size". When
+     * this device isn't the boot primary, fall through exactly as if
+     * bi were NULL (same path already exercised when no boot info is
+     * available at all, e.g. safe mode). If this device IS primary
+     * (today's actual hardware), behavior is unchanged. */
+    if (bi && boot_framebuffer_belongs_to_this_device(&di->pci)) {
         uint32 bpp = 32;
         si->real_framebuffer_size = bi->width * bi->height * (bpp / 8);
         
@@ -652,8 +718,27 @@ void sm750_init_chip(DeviceInfo *di) {
     si->fbc2 = si->fbc; // To be safe, we also copy the configuration to the other output
     
     if (showLogo) {
-    	display_mode *dm = si->card_info.is_panel ? &si->preferred_mode : &si->preferred_mode2;
-    	draw_logo(di, dm);
+#ifdef IS_PIRATI_BUILD
+        // draw_logo() (headers/private/graphics/common/draw_logo.h)
+        // handles the multi-GPU ownership check and animation itself;
+        // it just needs this device's own mapped VRAM BAR, the same one
+        // the old sm750-specific logo code mapped.
+        uint32 fb_size = di->pci.u.h0.base_register_sizes[0];
+        if (fb_size != 0) {
+            fb_size = (fb_size + B_PAGE_SIZE - 1) & ~(B_PAGE_SIZE - 1);
+            void* fb_virt = NULL;
+            area_id fb_area = map_physical_memory("sm750_fb_init_logo",
+                di->pci.u.h0.base_registers[0], fb_size, B_ANY_KERNEL_ADDRESS,
+                B_KERNEL_READ_AREA | B_KERNEL_WRITE_AREA, &fb_virt);
+            if (fb_area >= B_OK && fb_virt != NULL) {
+                draw_logo(&di->pci, (uint8*)fb_virt, fb_size);
+                delete_area(fb_area);
+            }
+        }
+#else
+        display_mode *dm = si->card_info.is_panel ? &si->preferred_mode : &si->preferred_mode2;
+        draw_sm750_professional_logo(di, dm);
+        snooze(2000000); // 2 seconds of glory
+#endif
     }
-    snooze(2000000); // 2 seconds of glory
 }
