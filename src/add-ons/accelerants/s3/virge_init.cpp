@@ -112,6 +112,10 @@ Virge_Init(void)
 	// their own CR36 read (see trio64_init.cpp, savage_init.cpp).
 	WriteCrtcReg(0x38, 0x48);		// unlock sys regs
 	WriteCrtcReg(0x39, 0xa5);		// unlock sys regs
+	// Marker for this exact build: if this line is not in the syslog,
+	// the image being tested predates the CR38/CR39 unlock above.
+	TRACE("CR38/CR39 unlock applied, readback: CR38=0x%02x CR39=0x%02x\n",
+		ReadCrtcReg(0x38), ReadCrtcReg(0x39));
 
 	// Detect amount of installed ram.
 
