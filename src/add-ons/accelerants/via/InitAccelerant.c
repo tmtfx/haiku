@@ -275,7 +275,7 @@ status_t CLONE_ACCELERANT(void *data) {
 	if (enableDebug) debug_printf(LOG_PREFIX "CLONE_ACCELERANT: cloning accelerant for path %s...\n", path);
 	
 	/* open the device, the permissions aren't important */
-	fd = open(path, B_READ_WRITE);
+	fd = open(path, B_READ_WRITE | O_CLOEXEC);
 	if (fd < 0)
 	{
 		if (enableDebug) debug_printf(LOG_PREFIX "CLONE_ACCELERANT: ERROR failed to open device driver %s! Error = %d\n", path, fd);
