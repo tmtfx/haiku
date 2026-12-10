@@ -976,6 +976,46 @@ vga_rom_post_get_edid(uint8 bus, uint8 device, uint8 function,
 }
 
 
+// Chip-agnostic sibling of get_edid(): reuses the same temporary legacy
+// VGA resource routing, but just does a single index/data-port
+// read-modify-write instead of running the card's VBIOS. See the doc
+// comment on this entry point in vga_rom_post.h for why this needs to
+// happen in this same routed window rather than later, from a driver's
+// own accelerant.
+static status_t
+vga_rom_post_modify_legacy_register(uint8 bus, uint8 device, uint8 function,
+	uint16 indexPort, uint8 index, uint16 readPort, uint16 writePort,
+	uint8 setBits, uint8 clearBits)
+{
+	if (!sEnabled) {
+		ERROR("modify_legacy_register(%u:%u.%u): disabled (vga_rom_post."
+			"settings: \"enable true\" to turn on)\n", bus, device, function);
+		return B_NOT_SUPPORTED;
+	}
+
+	acquire_sem(sLock);
+
+	vga_rom_post_save_and_route_vga(bus);
+
+	if (indexPort != 0)
+		out8(index, indexPort);
+	uint8 value = in8(readPort);
+	value = (uint8)((value & ~clearBits) | setBits);
+	out8(value, writePort);
+
+	vga_rom_post_restore_vga();
+
+	release_sem(sLock);
+
+	dprintf("vga_rom_post: card %u:%u.%u: modified legacy register "
+		"index=%#x (indexPort=%#x) via ports read=%#x/write=%#x "
+		"(set=%#x clear=%#x), new value=%#x\n", bus, device, function,
+		index, indexPort, readPort, writePort, setBits, clearBits, value);
+
+	return B_OK;
+}
+
+
 static status_t
 std_ops(int32 op, ...)
 {
@@ -1026,7 +1066,8 @@ static vga_rom_post_module_info sModule = {
 		std_ops
 	},
 
-	vga_rom_post_get_edid
+	vga_rom_post_get_edid,
+	vga_rom_post_modify_legacy_register
 };
 
 

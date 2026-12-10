@@ -187,6 +187,16 @@ struct SharedInfo {
 	bool		bypassEdid;		// edidInfo is an override (s3.settings "edid"
 								// or B_SET_EDID_INFO): don't probe DDC/BIOS
 
+	// Multi-GPU: whether this device owns the boot loader's
+	// FRAME_BUFFER_BOOT_INFO (see boot_primary_ownership.h), computed
+	// once by the kernel driver. As secondary, Virge_Init() must skip
+	// its own legacy-port VGA/MMIO bootstrap writes (VGA_ENABLE,
+	// MISC_OUT, linear base, "new MMIO" enable) -- the kernel driver
+	// already did them via vga_rom_post's temporary legacy VGA routing,
+	// the only way they can reach this card's real hardware at all once
+	// this device isn't the one those shared ports are routed to.
+	bool		isBootPrimary;
+
 	Benaphore	engineLock;		// for serializing access to the acceleration engine
 
 	int		mclk;

@@ -428,7 +428,13 @@ InitDevice(DeviceInfo& di)
 		return di.sharedArea;	// return error code
 
 	SharedInfo& si = *(di.sharedInfo);
-	
+
+	// Multi-GPU: whether this device owns the boot loader's
+	// FRAME_BUFFER_BOOT_INFO. Computed once, up front, since it's used
+	// both by the EDID cascade below and by the vga_rom_post wake-up
+	// step after MapDevice().
+	si.isBootPrimary = boot_framebuffer_belongs_to_this_device(&pciInfo);
+
 	struct frame_buffer_boot_info* bi = (struct frame_buffer_boot_info*)get_boot_item(
 FRAME_BUFFER_BOOT_INFO, NULL);
 
@@ -445,7 +451,7 @@ FRAME_BUFFER_BOOT_INFO, NULL);
 	si.bypassEdid = load_edid_override("s3.settings", &si.edidInfo) == B_OK;
 	si.bHaveEDID = si.bypassEdid;
 
-	if (!si.bypassEdid && boot_framebuffer_belongs_to_this_device(&pciInfo)) {
+	if (!si.bypassEdid && si.isBootPrimary) {
 		// This card is the actual boot-primary display: the bootloader
 		// may already have a decoded EDID from VESA/VBE (frame_buffer_
 		// console.cpp). Prefer it over GetEdidFromBIOS() below, which
@@ -462,45 +468,6 @@ FRAME_BUFFER_BOOT_INFO, NULL);
 			si.edidInfo = *bootEdid;
 			si.bypassEdid = true;
 			si.bHaveEDID = true;
-		}
-	}
-
-	// Wake this card via an emulated VBIOS POST (vga_rom_post, disabled by
-	// default -- see vga_rom_post.settings) when it is NOT the boot
-	// primary: a secondary GPU is never really POSTed by firmware, which
-	// leaves straps/clocks/the memory controller in whatever state the
-	// chip resets to, not what a real POST would have configured (e.g.
-	// the CR36/CR37 VRAM-size straps Virge_Init() reads in the
-	// accelerant). Run this for its hardware side effects on the real
-	// chip regardless of whether it also manages to report a usable
-	// EDID: the "edid" override in s3.settings is the intended way to
-	// supply the EDID for a card this doesn't recover one for, so a
-	// failed EDID query here does not make the attempt wasted -- getting
-	// the card to wake up at all is the goal, the EDID is a bonus.
-	if (!boot_framebuffer_belongs_to_this_device(&pciInfo)) {
-		vga_rom_post_module_info* vgaRomPost;
-		status_t vgaRomPostStatus = get_module(B_VGA_ROM_POST_MODULE_NAME,
-			(module_info**)&vgaRomPost);
-		if (vgaRomPostStatus != B_OK) {
-			TRACE("vga_rom_post module not available (status=0x%" B_PRIx32
-				"), skipping emulated VBIOS POST\n", vgaRomPostStatus);
-		} else {
-			edid1_raw emulatedEdid;
-			status_t edidStatus = vgaRomPost->get_edid(pciInfo.bus,
-				pciInfo.device, pciInfo.function, &emulatedEdid);
-			TRACE("vga_rom_post entry point ran (EDID query status=0x%"
-				B_PRIx32 ")\n", edidStatus);
-			if (!si.bHaveEDID && edidStatus == B_OK) {
-				// vga_rom_post_get_edid() already validates the header
-				// itself before ever returning B_OK. Only block 0 is
-				// available (same AX=4F15h call sm750/virge's own
-				// GetEdidFromBIOS() use), so don't let edid_decode()
-				// read past it.
-				emulatedEdid.num_sections = 0;
-				edid_decode(&si.edidInfo, &emulatedEdid);
-				si.bHaveEDID = true;
-			}
-			put_module(B_VGA_ROM_POST_MODULE_NAME);
 		}
 	}
 
@@ -525,6 +492,95 @@ FRAME_BUFFER_BOOT_INFO, NULL);
 		di.sharedArea = -1;
 		di.sharedInfo = NULL;
 		return status;		// return error code
+	}
+
+	// Wake this card via an emulated VBIOS POST (vga_rom_post, disabled by
+	// default -- see vga_rom_post.settings) when it is NOT the boot
+	// primary: a secondary GPU is never really POSTed by firmware, which
+	// leaves straps/clocks/the memory controller in whatever state the
+	// chip resets to, not what a real POST would have configured (e.g.
+	// the CR36/CR37 VRAM-size straps Virge_Init() reads in the
+	// accelerant). Run this for its hardware side effects on the real
+	// chip regardless of whether it also manages to report a usable
+	// EDID: the "edid" override in s3.settings is the intended way to
+	// supply the EDID for a card this doesn't recover one for, so a
+	// failed EDID query here does not make the attempt wasted -- getting
+	// the card to wake up at all is the goal, the EDID is a bonus.
+	//
+	// Runs after MapDevice(), not before (where an earlier version of
+	// this ran): si.videoMemPCI, needed for the linear-base-register
+	// poke below, is only computed inside MapDevice(); MapDevice() also
+	// already unconditionally enables this card's own PCI_command
+	// I/O+memory+bus-master bits, which the emulated VBIOS's own BAR0
+	// accesses (if any) need to actually reach real hardware too.
+	if (!si.isBootPrimary) {
+		vga_rom_post_module_info* vgaRomPost;
+		status_t vgaRomPostStatus = get_module(B_VGA_ROM_POST_MODULE_NAME,
+			(module_info**)&vgaRomPost);
+		if (vgaRomPostStatus != B_OK) {
+			TRACE("vga_rom_post module not available (status=0x%" B_PRIx32
+				"), skipping emulated VBIOS POST\n", vgaRomPostStatus);
+		} else {
+			edid1_raw emulatedEdid;
+			status_t edidStatus = vgaRomPost->get_edid(pciInfo.bus,
+				pciInfo.device, pciInfo.function, &emulatedEdid);
+			TRACE("vga_rom_post entry point ran (EDID query status=0x%"
+				B_PRIx32 ")\n", edidStatus);
+			if (!si.bHaveEDID && edidStatus == B_OK) {
+				// vga_rom_post_get_edid() already validates the header
+				// itself before ever returning B_OK. Only block 0 is
+				// available (same AX=4F15h call sm750/virge's own
+				// GetEdidFromBIOS() use), so don't let edid_decode()
+				// read past it.
+				emulatedEdid.num_sections = 0;
+				edid_decode(&si.edidInfo, &emulatedEdid);
+				si.bHaveEDID = true;
+			}
+
+			// The four legacy-port bootstrap writes Virge_Init()
+			// normally does itself before enabling MMIO (see
+			// virge_init.cpp, "Use PIO for following operations since
+			// MMIO may not be currently enabled") -- repeated here
+			// because they can *only* work through legacy ports
+			// 0x3C0-0x3DF, which vga_rom_post routes to this card only
+			// for the duration of each of these calls. By the time the
+			// accelerant runs, routing has been restored to whichever
+			// card normally owns it (usually the real primary) --
+			// confirmed on real hardware: the same kind of
+			// read-modify-write done later from the accelerant (there,
+			// the CR38/CR39 unlock) read back 0xFF (floating bus),
+			// because nothing answers these ports for this card anymore
+			// by then. Virge_Init() skips its own copy of these four
+			// writes when si.isBootPrimary is false, relying entirely
+			// on this having already happened.
+			status_t s;
+			s = vgaRomPost->modify_legacy_register(pciInfo.bus,
+				pciInfo.device, pciInfo.function, 0, 0, 0x3c3, 0x3c3,
+				0x01, 0x00);				// VGA_ENABLE |= 0x01
+			TRACE("vga_rom_post: VGA_ENABLE poke status=0x%" B_PRIx32 "\n",
+				s);
+			s = vgaRomPost->modify_legacy_register(pciInfo.bus,
+				pciInfo.device, pciInfo.function, 0, 0, 0x3cc, 0x3c2,
+				0x01, 0x00);				// MISC_OUT |= 0x01 (color)
+			TRACE("vga_rom_post: MISC_OUT poke status=0x%" B_PRIx32 "\n", s);
+			s = vgaRomPost->modify_legacy_register(pciInfo.bus,
+				pciInfo.device, pciInfo.function, 0x3d4, 0x59, 0x3d5, 0x3d5,
+				(uint8)(((addr_t)si.videoMemPCI) >> 24), 0xFF);
+			TRACE("vga_rom_post: linear base high poke status=0x%"
+				B_PRIx32 "\n", s);
+			s = vgaRomPost->modify_legacy_register(pciInfo.bus,
+				pciInfo.device, pciInfo.function, 0x3d4, 0x5A, 0x3d5, 0x3d5,
+				(uint8)(((addr_t)si.videoMemPCI) >> 16), 0xFF);
+			TRACE("vga_rom_post: linear base mid poke status=0x%"
+				B_PRIx32 "\n", s);
+			s = vgaRomPost->modify_legacy_register(pciInfo.bus,
+				pciInfo.device, pciInfo.function, 0x3d4, 0x53, 0x3d5, 0x3d5,
+				0x08, 0x00);				// enable "new MMIO" block
+			TRACE("vga_rom_post: new-MMIO enable (CR53 bit 3) status=0x%"
+				B_PRIx32 "\n", s);
+
+			put_module(B_VGA_ROM_POST_MODULE_NAME);
+		}
 	}
 
 	InitInterruptHandler(di);

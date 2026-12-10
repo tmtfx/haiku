@@ -81,23 +81,34 @@ Virge_Init(void)
 
 	SharedInfo& si = *gInfo.sharedInfo;
 
-	// Use PIO for following operations since MMIO may not be currently enabled.
+	// Use PIO for following operations since MMIO may not be currently
+	// enabled. Only correct as the boot primary, which legitimately owns
+	// legacy VGA ports 0x3C0-0x3DF permanently -- as a secondary GPU,
+	// these same four writes were already done by the kernel driver
+	// (driver.cpp, right after MapDevice()), via vga_rom_post's
+	// temporary legacy VGA routing to this card. By the time this
+	// function runs, that routing has reverted to whichever card
+	// normally owns it, so redoing these writes here would silently go
+	// nowhere (confirmed on real hardware: a read-modify-write of this
+	// same kind, done from here, read back a floating 0xFF).
 
-	WritePIO_8(VGA_ENABLE, ReadPIO_8(VGA_ENABLE) | 0x01);	// enable VGA
-	WritePIO_8(MISC_OUT_W, ReadPIO_8(MISC_OUT_R) | 0x01);	// enable color
+	if (si.isBootPrimary) {
+		WritePIO_8(VGA_ENABLE, ReadPIO_8(VGA_ENABLE) | 0x01);	// enable VGA
+		WritePIO_8(MISC_OUT_W, ReadPIO_8(MISC_OUT_R) | 0x01);	// enable color
 
-	// Set linear base register to the PCI register value;
-	// some DX chipsets don't seem to do it automatically.
+		// Set linear base register to the PCI register value;
+		// some DX chipsets don't seem to do it automatically.
 
-	WritePIO_8(CRTC_INDEX, 0x59);
-	WritePIO_8(CRTC_DATA, (uint8)(((addr_t)si.videoMemPCI) >> 24));
-	WritePIO_8(CRTC_INDEX, 0x5A);
-	WritePIO_8(CRTC_DATA, (uint8)(((addr_t)si.videoMemPCI) >> 16));
+		WritePIO_8(CRTC_INDEX, 0x59);
+		WritePIO_8(CRTC_DATA, (uint8)(((addr_t)si.videoMemPCI) >> 24));
+		WritePIO_8(CRTC_INDEX, 0x5A);
+		WritePIO_8(CRTC_DATA, (uint8)(((addr_t)si.videoMemPCI) >> 16));
 
-	// Enable MMIO.
+		// Enable MMIO.
 
-	WritePIO_8(CRTC_INDEX, 0x53);
-	WritePIO_8(CRTC_DATA, ReadPIO_8(CRTC_DATA) | 0x8);
+		WritePIO_8(CRTC_INDEX, 0x53);
+		WritePIO_8(CRTC_DATA, ReadPIO_8(CRTC_DATA) | 0x8);
+	}
 
 	if (si.chipType == S3_TRIO_3D)
 		WriteCrtcReg(0x40, 0x01, 0x01);
