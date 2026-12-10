@@ -132,6 +132,8 @@ Virge_Init(void)
 
 	uint8 config1 = ReadCrtcReg(0x36);	// get amount of vram installed
 	uint8 config2 = ReadCrtcReg(0x37);	// get amount of off-screen ram
+	TRACE("raw CR36=0x%02x (bits[7:5]=%d) CR37=0x%02x, chipType=%d\n",
+		config1, (config1 & 0xE0) >> 5, config2, si.chipType);
 
 	// Compute the amount of video memory and offscreen memory.
 
