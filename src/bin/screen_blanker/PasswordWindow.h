@@ -13,6 +13,7 @@
 
 
 #include <Bitmap.h>
+#include <Button.h>
 #include <Rect.h>
 #include <TextControl.h>
 #include <Window.h>
@@ -20,6 +21,7 @@
 
 const static int32 kMsgUnlock = 'ULMS';
 const static int32 kMsgFingerprintStart = 'ULFs';
+static const uint32 kMsgShowPassword = 'pwsh';
 
 
 class BButton;
@@ -28,6 +30,8 @@ class BButton;
 class PasswordWindow : public BWindow {
 public:
 	PasswordWindow();
+
+	virtual	void MessageReceived(BMessage* message);
 
 	const char*	Password() { return fPasswordControl->Text(); }
 	void 		ClearPassword();
@@ -39,6 +43,7 @@ private:
 	BBitmap			fIcon;
 	BTextControl*	fPasswordControl;
 	BButton*		fFingerprintButton;
+	BButton* 		fShowPasswordButton;
 };
 
 
