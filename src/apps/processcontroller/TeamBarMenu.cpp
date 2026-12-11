@@ -130,7 +130,7 @@ TeamBarMenu::Pulse()
 					item = new TeamBarMenuItem(new ThreadBarMenu(infos.team_name,
 						infos.team_info.team, infos.team_info.thread_count),
 						kill_team, infos.team_info.team, infos.team_icon, true);
-					item->SetTarget(gPCView);
+					item->SetTarget(gMenuTarget);
 					AddItem(item);
 					item->BarUpdate();
 				}

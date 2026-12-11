@@ -19,8 +19,11 @@ public:
 	virtual					~TSystemStatusView();
 
 	virtual	void			AttachedToWindow();
+	virtual	void			DetachedFromWindow();
 	virtual	void			Draw(BRect updateRect);
 	virtual	void			Pulse();
+	virtual	void			MouseDown(BPoint where);
+	virtual	void			MessageReceived(BMessage* message);
 
 			float			PreferredHeight() const;
 
@@ -59,6 +62,8 @@ private:
 			BString			fCPUModel;
 			BString			fCPUSpeedText;
 			BBitmap*		fBrandLogo;
+
+			BRect			fChipRect;
 };
 
 

@@ -63,6 +63,7 @@ const rgb_color kKernelBlue = {20, 20, 231,	255};
 const rgb_color kIdleGreen = {110, 190,110,	255};
 
 ProcessController* gPCView;
+BHandler* gMenuTarget;
 uint32 gCPUcount;
 rgb_color gUserColor;
 rgb_color gUserColorSelected;
@@ -236,6 +237,7 @@ ProcessController::~ProcessController()
 
 	delete fMessageRunner;
 	gPCView = NULL;
+	gMenuTarget = NULL;
 
 	delete[] fPrevActive;
 	delete[] fCPUTimes;
@@ -251,6 +253,7 @@ ProcessController::Init()
 	memset(fPrevActive, 0, sizeof(bigtime_t) * kCPUCount);
 
 	gPCView = this;
+	gMenuTarget = this;
 	fMessageRunner = NULL;
 	fLastMemoryHeight = 0;
 	fPrevTime = 0;

@@ -12,6 +12,7 @@
 #include <View.h>
 
 
+class BHandler;
 class BMessageRunner;
 class ThreadBarMenu;
 
@@ -63,6 +64,13 @@ class ProcessController : public BView {
 };
 
 extern	ProcessController*	gPCView;
+
+// Generic target for menu items shared with other apps that reuse these
+// menu classes (e.g. Deskbar's Processor chip menu) - lets them target
+// their own handler instead of a concrete ProcessController instance.
+// ProcessController itself always points this at gPCView.
+extern	BHandler*			gMenuTarget;
+
 extern	uint32				gCPUcount;
 extern	rgb_color			gIdleColor;
 extern	rgb_color			gIdleColorSelected;

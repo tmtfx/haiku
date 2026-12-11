@@ -82,7 +82,7 @@ PriorityMenu::BuildMenu()
 			"%s [%d]", priority->name, (int)priority->priority);
 		name.UnlockBuffer();
 		item = new BMenuItem(name.String(), message);
-		item->SetTarget(gPCView);
+		item->SetTarget(gMenuTarget);
 		if (fPriority == priority->priority)
 			found = true, item->SetMarked(true);
 		AddItem(item);

@@ -107,7 +107,7 @@ ThreadBarMenu::AddNew()
 			PriorityMenu* prio = new PriorityMenu(info.thread, info.priority);
 			prio->SetFont(be_plain_font);
 			ThreadBarMenuItem* threadbarmenuitem = new ThreadBarMenuItem(info.name, info.thread, prio, kill_thread);
-			threadbarmenuitem->SetTarget(gPCView);
+			threadbarmenuitem->SetTarget(gMenuTarget);
 			AddItem(threadbarmenuitem);
 		}
 		fThreadsRec[k].last_round = fRound;

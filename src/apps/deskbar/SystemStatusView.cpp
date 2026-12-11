@@ -15,14 +15,20 @@
 #include <Font.h>
 #include <IconUtils.h>
 #include <InterfaceDefs.h>
+#include <Message.h>
 #include <NetworkInterface.h>
 #include <NetworkRoster.h>
 #include <OS.h>
+#include <Screen.h>
+#include <Window.h>
 
 #include <cpu_type.h>
 
 #include "Pictures"
 	// vendor logo bitmap data, shared with src/apps/pulse
+
+#include "ProcessMenu.h"
+	// reuses ProcessController's menu classes for a click on the chip
 
 
 #undef B_TRANSLATION_CONTEXT
@@ -106,6 +112,8 @@ TSystemStatusView::TSystemStatusView()
 	fCPUVendor = vendorBuffer;
 	fCPUModel = modelBuffer;
 	_LoadBrandLogo();
+
+	InitProcessMenuGlobals();
 
 	// Prime the counters so the first real Pulse() has a baseline to diff
 	// against instead of reporting a bogus spike.
@@ -206,6 +214,46 @@ TSystemStatusView::AttachedToWindow()
 	SetViewUIColor(B_MENU_BACKGROUND_COLOR);
 	SetLowUIColor(B_MENU_BACKGROUND_COLOR);
 	SetFont(be_plain_font);
+}
+
+
+void
+TSystemStatusView::DetachedFromWindow()
+{
+	WaitForProcessMenuThread();
+
+	BView::DetachedFromWindow();
+}
+
+
+void
+TSystemStatusView::MouseDown(BPoint where)
+{
+	if (fChipRect.Contains(where)) {
+		BPoint screenWhere(where);
+		ConvertToScreen(&screenWhere);
+
+		BRect clickToOpenRect(fChipRect);
+		ConvertToScreen(&clickToOpenRect);
+
+		bool openAbove = screenWhere.y
+			< BScreen(Window()).Frame().bottom - 50;
+
+		ShowProcessMenu(this, screenWhere, clickToOpenRect, openAbove);
+		return;
+	}
+
+	BView::MouseDown(where);
+}
+
+
+void
+TSystemStatusView::MessageReceived(BMessage* message)
+{
+	if (HandleProcessMenuMessage(message))
+		return;
+
+	BView::MessageReceived(message);
 }
 
 
@@ -314,6 +362,7 @@ TSystemStatusView::Draw(BRect updateRect)
 	float chipSide = cpuBarHeight - 2.0f * kChipMargin;
 	BRect chipRect(left + kChipMargin, top + kChipMargin,
 		left + kChipMargin + chipSide, top + kChipMargin + chipSide);
+	fChipRect = chipRect;
 	_DrawChip(chipRect);
 
 	SetDrawingMode(B_OP_OVER);

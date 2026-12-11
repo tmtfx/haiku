@@ -41,7 +41,7 @@ QuitMenu::QuitMenu(const char* title, info_pack* infos, int infosCount)
 	fInfosCount(infosCount),
 	fMe(NULL)
 {
-	SetTargetForItems(gPCView);
+	SetTargetForItems(gMenuTarget);
 }
 
 
@@ -112,7 +112,7 @@ QuitMenu::AddTeam(team_id tmid)
 		}
 	}
 	if (item) {
-		item->SetTarget(gPCView);
+		item->SetTarget(gMenuTarget);
 		AddItem(item);
 	} else
 		delete message;
