@@ -40,14 +40,16 @@ static const float kTagGap = 4.0f;
 static const float kColumnGap = 2.0f;
 static const float kChipMargin = 3.0f;
 
-// Load bar colors: steady blue up to 75% load, then a smooth ramp through
-// purple and into red as usage approaches 100%, mirroring the color logic
-// used for the memory indicator in ProcessController. Reused for the
-// per-core CPU bars too, since the same "how loaded is this" meaning
-// applies.
+// Memory bar color: steady blue up to 75% load, then a smooth ramp through
+// purple and into red as usage approaches 100%.
 static const rgb_color kMemoryBlue = {51, 132, 226, 255};
 static const rgb_color kMemoryPurple = {160, 60, 200, 255};
 static const rgb_color kMemoryRed = {216, 32, 32, 255};
+
+// Per-core CPU bars get a single, fixed color - unlike Memory, load level
+// doesn't change their color. Close to the Memory blue, just with a touch
+// more red mixed in, rather than a full purple/magenta.
+static const rgb_color kProcessorColor = {100, 140, 230, 255};
 
 // Network bar colors, reused from ActivityMonitor's NetworkUsageDataSource.
 static const rgb_color kSendColor = {200, 220, 0, 255};
@@ -256,14 +258,14 @@ TSystemStatusView::Draw(BRect updateRect)
 	float right = bounds.right - kSideMargin;
 	float top = bounds.top + kTopMargin;
 
-	DrawString(B_TRANSLATE("Memory"), BPoint(left, top + baseline));
+	_DrawSectionLabel(B_TRANSLATE("Memory"), left, top + baseline);
 	top += labelHeight + kRowGap;
 
 	_DrawBar(BRect(left, top, right, top + kBarHeight), fMemoryPercent,
 		_ColorForPercent(fMemoryPercent));
 	top += kBarHeight + kSectionGap;
 
-	DrawString(B_TRANSLATE("Network"), BPoint(left, top + baseline));
+	_DrawSectionLabel(B_TRANSLATE("Network"), left, top + baseline);
 	top += labelHeight + kRowGap;
 
 	float tagWidth = ceilf(StringWidth("RX"));
@@ -285,8 +287,7 @@ TSystemStatusView::Draw(BRect updateRect)
 		fReceivePercent, kReceiveColor);
 	top += labelHeight + kSectionGap;
 
-	SetHighColor(ui_color(B_MENU_ITEM_TEXT_COLOR));
-	DrawString(B_TRANSLATE("Processor"), BPoint(left, top + baseline));
+	_DrawSectionLabel(B_TRANSLATE("Processor"), left, top + baseline);
 	top += labelHeight + kRowGap;
 
 	float memorySectionHeight = labelHeight + kRowGap + kBarHeight;
@@ -359,8 +360,7 @@ TSystemStatusView::Draw(BRect updateRect)
 	for (uint32 i = 0; i < fCPUCount; i++) {
 		float columnLeft = barsLeft + i * (columnWidth + kColumnGap);
 		_DrawVerticalBar(BRect(columnLeft, top, columnLeft + columnWidth,
-			top + cpuBarHeight), fCPUPercent[i],
-			_ColorForPercent(fCPUPercent[i]));
+			top + cpuBarHeight), fCPUPercent[i], kProcessorColor);
 	}
 }
 
@@ -529,6 +529,19 @@ TSystemStatusView::_DrawVerticalBar(BRect rect, float percent, rgb_color color)
 		SetHighColor(color);
 		FillRect(fillRect);
 	}
+}
+
+
+void
+TSystemStatusView::_DrawSectionLabel(const char* text, float left,
+	float baseline)
+{
+	SetFont(be_bold_font);
+	SetHighColor(ui_color(B_MENU_ITEM_TEXT_COLOR));
+
+	DrawString(text, BPoint(left, baseline));
+
+	SetFont(be_plain_font);
 }
 
 

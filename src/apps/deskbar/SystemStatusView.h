@@ -33,6 +33,8 @@ private:
 								rgb_color color);
 			void			_DrawChip(BRect rect);
 			void			_LoadBrandLogo();
+			void			_DrawSectionLabel(const char* text, float left,
+								float baseline);
 
 	static	rgb_color		_ColorForPercent(float percent);
 
