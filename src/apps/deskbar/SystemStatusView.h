@@ -24,7 +24,10 @@ public:
 private:
 			void			_UpdateMemory();
 			void			_UpdateNetwork();
+			void			_UpdateCPU();
 			void			_DrawBar(BRect rect, float percent, rgb_color color);
+			void			_DrawVerticalBar(BRect rect, float percent,
+								rgb_color color);
 
 	static	rgb_color		_ColorForPercent(float percent);
 
@@ -39,6 +42,11 @@ private:
 
 			float			fReceivePercent;
 			float			fSendPercent;
+
+			uint32			fCPUCount;
+			bigtime_t*		fPreviousActiveTime;
+			bigtime_t		fLastCPUTime;
+			float*			fCPUPercent;
 };
 
 

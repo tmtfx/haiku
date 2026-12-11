@@ -26,10 +26,13 @@ static const float kSectionGap = 5.0f;
 static const float kNetworkRowGap = 1.0f;
 static const float kBarHeight = 5.0f;
 static const float kTagGap = 4.0f;
+static const float kColumnGap = 2.0f;
 
-// Memory bar colors: steady blue up to 75% load, then a smooth ramp through
+// Load bar colors: steady blue up to 75% load, then a smooth ramp through
 // purple and into red as usage approaches 100%, mirroring the color logic
-// used for the memory indicator in ProcessController.
+// used for the memory indicator in ProcessController. Reused for the
+// per-core CPU bars too, since the same "how loaded is this" meaning
+// applies.
 static const rgb_color kMemoryBlue = {51, 132, 226, 255};
 static const rgb_color kMemoryPurple = {160, 60, 200, 255};
 static const rgb_color kMemoryRed = {216, 32, 32, 255};
@@ -63,20 +66,34 @@ TSystemStatusView::TSystemStatusView()
 	fMaxReceiveRate(0.0),
 	fMaxSendRate(0.0),
 	fReceivePercent(0.0f),
-	fSendPercent(0.0f)
+	fSendPercent(0.0f),
+	fLastCPUTime(0)
 {
 	SetViewUIColor(B_MENU_BACKGROUND_COLOR);
 	SetFont(be_plain_font);
+
+	system_info info;
+	fCPUCount = get_system_info(&info) == B_OK && info.cpu_count > 0
+		? info.cpu_count : 1;
+	fPreviousActiveTime = new bigtime_t[fCPUCount];
+	fCPUPercent = new float[fCPUCount];
+	for (uint32 i = 0; i < fCPUCount; i++) {
+		fPreviousActiveTime[i] = 0;
+		fCPUPercent[i] = 0.0f;
+	}
 
 	// Prime the counters so the first real Pulse() has a baseline to diff
 	// against instead of reporting a bogus spike.
 	_UpdateMemory();
 	_UpdateNetwork();
+	_UpdateCPU();
 }
 
 
 TSystemStatusView::~TSystemStatusView()
 {
+	delete[] fPreviousActiveTime;
+	delete[] fCPUPercent;
 }
 
 
@@ -98,12 +115,21 @@ TSystemStatusView::PreferredHeight() const
 	be_plain_font->GetHeight(&fontHeight);
 	float labelHeight = ceilf(fontHeight.ascent + fontHeight.descent);
 
+	// "Memory" label + bar, and "Network" label + TX/RX rows.
+	float memorySectionHeight = labelHeight + kRowGap + kBarHeight;
+	float networkSectionHeight = labelHeight + kRowGap
+		+ labelHeight + kNetworkRowGap + labelHeight;
+
+	// The CPU column bars are made as tall as the Memory and Network
+	// sections combined, so they stay readable instead of being squeezed
+	// into a single bar-sized row.
+	float cpuBarHeight = memorySectionHeight + networkSectionHeight;
+
 	float height = kTopMargin;
-	height += labelHeight + kRowGap;	// "Memory" label
-	height += kBarHeight + kSectionGap;	// memory bar
-	height += labelHeight + kRowGap;	// "Network" label
-	height += labelHeight + kNetworkRowGap;	// TX row
-	height += labelHeight;	// RX row
+	height += memorySectionHeight + kSectionGap;
+	height += networkSectionHeight + kSectionGap;
+	height += labelHeight + kRowGap;	// "Processor" label
+	height += cpuBarHeight;
 	height += kBottomMargin;
 
 	return ceilf(height);
@@ -158,6 +184,27 @@ TSystemStatusView::Draw(BRect updateRect)
 	_DrawBar(BRect(barLeft, top + (labelHeight - kBarHeight) / 2.0f, right,
 		top + (labelHeight - kBarHeight) / 2.0f + kBarHeight),
 		fReceivePercent, kReceiveColor);
+	top += labelHeight + kSectionGap;
+
+	SetHighColor(ui_color(B_MENU_ITEM_TEXT_COLOR));
+	DrawString(B_TRANSLATE("Processor"), BPoint(left, top + baseline));
+	top += labelHeight + kRowGap;
+
+	float memorySectionHeight = labelHeight + kRowGap + kBarHeight;
+	float networkSectionHeight = labelHeight + kRowGap
+		+ labelHeight + kNetworkRowGap + labelHeight;
+	float cpuBarHeight = memorySectionHeight + networkSectionHeight;
+
+	float totalWidth = right - left;
+	float columnWidth = (totalWidth - (fCPUCount - 1) * kColumnGap)
+		/ fCPUCount;
+
+	for (uint32 i = 0; i < fCPUCount; i++) {
+		float columnLeft = left + i * (columnWidth + kColumnGap);
+		_DrawVerticalBar(BRect(columnLeft, top, columnLeft + columnWidth,
+			top + cpuBarHeight), fCPUPercent[i],
+			_ColorForPercent(fCPUPercent[i]));
+	}
 }
 
 
@@ -166,6 +213,7 @@ TSystemStatusView::Pulse()
 {
 	_UpdateMemory();
 	_UpdateNetwork();
+	_UpdateCPU();
 	Invalidate();
 }
 
@@ -240,6 +288,40 @@ TSystemStatusView::_UpdateNetwork()
 
 
 void
+TSystemStatusView::_UpdateCPU()
+{
+	// Same approach as ActivityMonitor's CPUUsageDataSource: per-core
+	// active-time delta over elapsed wall time, from cpu_info.
+	cpu_info* cpuInfos = new cpu_info[fCPUCount];
+	get_cpu_info(0, fCPUCount, cpuInfos);
+
+	bigtime_t now = system_time();
+	bigtime_t elapsed = now - fLastCPUTime;
+
+	if (fLastCPUTime > 0 && elapsed > 0) {
+		for (uint32 i = 0; i < fCPUCount; i++) {
+			bigtime_t active = cpuInfos[i].active_time;
+			float percent = (float)(active - fPreviousActiveTime[i])
+				/ elapsed;
+			if (percent < 0.0f)
+				percent = 0.0f;
+			if (percent > 1.0f)
+				percent = 1.0f;
+
+			fCPUPercent[i] = percent;
+			fPreviousActiveTime[i] = active;
+		}
+	} else {
+		for (uint32 i = 0; i < fCPUCount; i++)
+			fPreviousActiveTime[i] = cpuInfos[i].active_time;
+	}
+
+	fLastCPUTime = now;
+	delete[] cpuInfos;
+}
+
+
+void
 TSystemStatusView::_DrawBar(BRect rect, float percent, rgb_color color)
 {
 	if (percent < 0.0f)
@@ -255,6 +337,28 @@ TSystemStatusView::_DrawBar(BRect rect, float percent, rgb_color color)
 	fillRect.right = fillRect.left + fillRect.Width() * percent;
 
 	if (fillRect.right >= fillRect.left) {
+		SetHighColor(color);
+		FillRect(fillRect);
+	}
+}
+
+
+void
+TSystemStatusView::_DrawVerticalBar(BRect rect, float percent, rgb_color color)
+{
+	if (percent < 0.0f)
+		percent = 0.0f;
+	if (percent > 1.0f)
+		percent = 1.0f;
+
+	SetHighColor(tint_color(ViewColor(), B_DARKEN_2_TINT));
+	StrokeRect(rect);
+
+	BRect fillRect(rect);
+	fillRect.InsetBy(1, 1);
+	fillRect.top = fillRect.bottom - fillRect.Height() * percent;
+
+	if (fillRect.top <= fillRect.bottom) {
 		SetHighColor(color);
 		FillRect(fillRect);
 	}
