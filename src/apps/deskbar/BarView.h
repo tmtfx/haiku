@@ -74,6 +74,7 @@ class TDragRegion;
 class TResizeControl;
 class TInlineScrollView;
 class TTeamMenuItem;
+class TSystemStatusView;
 
 class TBarView : public BView {
 public:
@@ -194,6 +195,7 @@ private:
 			TDragRegion*	fDragRegion;
 			TResizeControl*	fResizeControl;
 			TReplicantTray*	fReplicantTray;
+			TSystemStatusView*	fSystemStatusView;
 
 			bool			fIsRaised : 1;
 			bool			fMouseDownOutside : 1;

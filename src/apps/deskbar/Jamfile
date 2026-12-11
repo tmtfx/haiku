@@ -33,6 +33,7 @@ Application Deskbar :
 	ShowHideMenuItem.cpp
 	StatusView.cpp
 	StatusViewShelf.cpp
+	SystemStatusView.cpp
 	TeamMenu.cpp
 	TeamMenuItem.cpp
 	TimeView.cpp
@@ -42,7 +43,8 @@ Application Deskbar :
 	ResourceSet.cpp
 	Switcher.cpp
 	$(targetSource)
-	: be localestub tracker $(targetLib) [ TargetLibstdc++ ] [ TargetLibsupc++ ]
+	: be localestub tracker $(targetLib) libbnetapi.so
+		$(TARGET_NETWORK_LIBS) [ TargetLibstdc++ ] [ TargetLibsupc++ ]
 ;
 
 DoCatalogs Deskbar :
@@ -53,6 +55,7 @@ DoCatalogs Deskbar :
 	LocalizedFolders.h
 	PreferencesWindow.cpp
 	StatusView.cpp
+	SystemStatusView.cpp
 	TimeView.cpp
 	WindowMenu.cpp
 ;

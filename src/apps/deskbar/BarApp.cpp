@@ -298,6 +298,7 @@ TBarApp::SaveSettings()
 		prefs.AddBool("alwaysOnTop", fSettings.alwaysOnTop);
 		prefs.AddBool("autoRaise", fSettings.autoRaise);
 		prefs.AddBool("autoHide", fSettings.autoHide);
+		prefs.AddBool("showSystemStats", fSettings.showSystemStats);
 
 		prefs.Flatten(fSettingsFile);
 	}
@@ -364,6 +365,7 @@ TBarApp::InitSettings()
 	settings.alwaysOnTop = fDefaultSettings.alwaysOnTop = false;
 	settings.autoRaise = fDefaultSettings.autoRaise = false;
 	settings.autoHide = fDefaultSettings.autoHide = false;
+	settings.showSystemStats = fDefaultSettings.showSystemStats = true;
 
 	clock_settings clock;
 	clock.showSeconds = false;
@@ -438,6 +440,8 @@ TBarApp::InitSettings()
 				fDefaultSettings.autoRaise);
 			settings.autoHide = prefs.GetBool("autoHide",
 				fDefaultSettings.autoHide);
+			settings.showSystemStats = prefs.GetBool("showSystemStats",
+				fDefaultSettings.showSystemStats);
 		}
 
 		// constrain width setting within limits
@@ -718,6 +722,21 @@ TBarApp::MessageReceived(BMessage* message)
 				fPreferencesWindow->PostMessage(kUpdatePreferences);
 
 			// if mini mode we don't need to update the view
+			if (fBarView->MiniState())
+				break;
+
+			fBarWindow->Lock();
+			fBarView->PlaceApplicationBar();
+			fBarWindow->Unlock();
+			break;
+
+		case kShowSystemStats:
+			fSettings.showSystemStats = !fSettings.showSystemStats;
+
+			if (fPreferencesWindow != NULL)
+				fPreferencesWindow->PostMessage(kUpdatePreferences);
+
+			// only affects the vertical expando/full layout
 			if (fBarView->MiniState())
 				break;
 

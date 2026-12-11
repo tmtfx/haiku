@@ -24,6 +24,7 @@ const uint32 kHideLabels			= 'hLbs';
 const uint32 kResizeTeamIcons		= 'RTIs';
 const uint32 kAutoRaise				= 'AtRs';
 const uint32 kAutoHide				= 'AtHd';
+const uint32 kShowSystemStats		= 'sSts';
 
 const uint32 kDefaults				= 'dflt';
 const uint32 kRevert				= 'rvrt';
@@ -84,6 +85,7 @@ private:
 			BCheckBox*		fWindowAlwaysOnTop;
 			BCheckBox*		fWindowAutoRaise;
 			BCheckBox*		fWindowAutoHide;
+			BCheckBox*		fWindowShowSystemStats;
 
 			BButton*		fDefaultsButton;
 			BButton*		fRevertButton;

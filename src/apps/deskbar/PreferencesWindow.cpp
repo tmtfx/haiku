@@ -106,6 +106,9 @@ PreferencesWindow::PreferencesWindow(BRect frame)
 		new BMessage(kAutoRaise));
 	fWindowAutoHide = new BCheckBox(B_TRANSLATE("Auto-hide"),
 		new BMessage(kAutoHide));
+	fWindowShowSystemStats = new BCheckBox(
+		B_TRANSLATE("Show memory/network panel"),
+		new BMessage(kShowSystemStats));
 
 	// Menu settings
 	fMenuRecentDocuments->SetValue(fSettings.recentDocsEnabled);
@@ -135,6 +138,7 @@ PreferencesWindow::PreferencesWindow(BRect frame)
 	fWindowAlwaysOnTop->SetValue(fSettings.alwaysOnTop);
 	fWindowAutoRaise->SetValue(fSettings.autoRaise);
 	fWindowAutoHide->SetValue(fSettings.autoHide);
+	fWindowShowSystemStats->SetValue(fSettings.showSystemStats);
 
 	_EnableDisableDependentItems();
 
@@ -150,6 +154,7 @@ PreferencesWindow::PreferencesWindow(BRect frame)
 	fWindowAlwaysOnTop->SetTarget(be_app);
 	fWindowAutoRaise->SetTarget(be_app);
 	fWindowAutoHide->SetTarget(be_app);
+	fWindowShowSystemStats->SetTarget(be_app);
 
 	const float spacing = be_control_look->DefaultItemSpacing() * 2.3;
 
@@ -212,6 +217,7 @@ PreferencesWindow::PreferencesWindow(BRect frame)
 				.Add(fWindowAlwaysOnTop)
 				.Add(fWindowAutoRaise)
 				.Add(fWindowAutoHide)
+				.Add(fWindowShowSystemStats)
 				.AddGlue()
 			.End()
 			.SetInsets(B_USE_DEFAULT_SPACING)
@@ -384,7 +390,8 @@ PreferencesWindow::_IsDefaultable()
 		|| defaults->recentFoldersCount != settings->recentFoldersCount
 		|| defaults->alwaysOnTop != settings->alwaysOnTop
 		|| defaults->autoRaise != settings->autoRaise
-		|| defaults->autoHide != settings->autoHide;
+		|| defaults->autoHide != settings->autoHide
+		|| defaults->showSystemStats != settings->showSystemStats;
 }
 
 
@@ -408,7 +415,8 @@ PreferencesWindow::_IsRevertable()
 		|| fSettings.recentFoldersCount != settings->recentFoldersCount
 		|| fSettings.alwaysOnTop != settings->alwaysOnTop
 		|| fSettings.autoRaise != settings->autoRaise
-		|| fSettings.autoHide != settings->autoHide;
+		|| fSettings.autoHide != settings->autoHide
+		|| fSettings.showSystemStats != settings->showSystemStats;
 }
 
 
@@ -590,6 +598,10 @@ PreferencesWindow::_UpdatePreferences(desk_settings* settings)
 	if (current->autoHide != settings->autoHide) {
 		fWindowAutoHide->SetValue(settings->autoHide);
 		fWindowAutoHide->Invoke();
+	}
+	if (current->showSystemStats != settings->showSystemStats) {
+		fWindowShowSystemStats->SetValue(settings->showSystemStats);
+		fWindowShowSystemStats->Invoke();
 	}
 
 	if (updateRecentCounts)

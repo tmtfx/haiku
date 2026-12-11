@@ -59,6 +59,7 @@ All rights reserved.
 #include "InlineScrollView.h"
 #include "ResourceSet.h"
 #include "StatusView.h"
+#include "SystemStatusView.h"
 #include "TeamMenuItem.h"
 
 
@@ -191,6 +192,12 @@ TBarView::TBarView(BRect frame, bool vertical, bool left, bool top,
 	// Add the drag region
 	if (fTrayLocation != 0)
 		AddChild(fDragRegion);
+
+	// create the memory/network status panel
+	// (shown only in vertical expando/full state, see PlaceApplicationBar())
+	fSystemStatusView = new TSystemStatusView();
+	AddChild(fSystemStatusView);
+	fSystemStatusView->Hide();
 
 	// create and add the expando menu bar
 	fExpandoMenuBar = new TExpandoMenuBar(
@@ -586,6 +593,9 @@ TBarView::PlaceApplicationBar()
 		if (!fInlineScrollView->IsHidden())
 			fInlineScrollView->Hide();
 
+		if (!fSystemStatusView->IsHidden())
+			fSystemStatusView->Hide();
+
 		SizeWindow(screenFrame);
 		PositionWindow(screenFrame);
 		Window()->UpdateIfNeeded();
@@ -611,7 +621,22 @@ TBarView::PlaceApplicationBar()
 		expandoFrame.right = fBarApp->Settings()->width;
 		expandoFrame.bottom = State() == kFullState ? screenFrame.bottom
 			: Frame().bottom;
+
+		if (fBarApp->Settings()->showSystemStats) {
+			if (fSystemStatusView->IsHidden())
+				fSystemStatusView->Show();
+
+			fSystemStatusView->MoveTo(expandoFrame.left, expandoFrame.top);
+			fSystemStatusView->ResizeTo(expandoFrame.Width(),
+				fSystemStatusView->PreferredHeight());
+
+			expandoFrame.top = fSystemStatusView->Frame().bottom + 1;
+		} else if (!fSystemStatusView->IsHidden())
+			fSystemStatusView->Hide();
 	} else {
+		if (!fSystemStatusView->IsHidden())
+			fSystemStatusView->Hide();
+
 		// top or bottom
 		expandoFrame.top = 0;
 		expandoFrame.bottom = TeamMenuItemHeight();
@@ -657,6 +682,9 @@ TBarView::GetPreferredWindowSize(BRect screenFrame, float* width,
 				windowHeight = fDragRegion->Frame().bottom;
 			else
 				windowHeight = fBarMenuBar->Frame().bottom;
+
+			if (fSystemStatusView != NULL && !fSystemStatusView->IsHidden())
+				windowHeight = fSystemStatusView->Frame().bottom;
 
 			if (State() == kExpandoState && fExpandoMenuBar != NULL) {
 				// top left or right
