@@ -56,7 +56,6 @@ for architectureObject in [ MultiArchSubDirSetup ] {
 			ProxySecureSocket.cpp
 			SecureSocket.cpp
 			Socket.cpp
-			SocketMessenger.cpp
 
 			notifications.cpp
 
