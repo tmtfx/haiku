@@ -23,15 +23,21 @@
 #include <scheduler.h>
 #include <syscalls.h>
 
-#include "Colors.h"
-#include "MemoryBarMenu.h"
-#include "MemoryBarMenuItem.h"
-#include "ProcessController.h"
-#include "QuitMenu.h"
-#include "TeamBarMenu.h"
-#include "TeamBarMenuItem.h"
-#include "ThreadBarMenu.h"
-#include "Utilities.h"
+// Relative paths on purpose, instead of a Deskbar-wide SubDirHdrs for
+// src/apps/processcontroller: that directory has its own Utilities.h, which
+// collides with Tracker's (needed by DeskbarMenu.cpp) and made the wrong
+// one win when both were on the header search path. These files' own
+// sibling #includes (e.g. ProcessController.h's "AutoIcon.h") still resolve
+// fine on their own, relative to processcontroller's directory.
+#include "../processcontroller/Colors.h"
+#include "../processcontroller/MemoryBarMenu.h"
+#include "../processcontroller/MemoryBarMenuItem.h"
+#include "../processcontroller/ProcessController.h"
+#include "../processcontroller/QuitMenu.h"
+#include "../processcontroller/TeamBarMenu.h"
+#include "../processcontroller/TeamBarMenuItem.h"
+#include "../processcontroller/ThreadBarMenu.h"
+#include "../processcontroller/Utilities.h"
 
 
 #undef B_TRANSLATION_CONTEXT

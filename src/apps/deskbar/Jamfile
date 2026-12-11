@@ -9,11 +9,6 @@ SubDirHdrs $(HAIKU_TOP) src kits tracker ;
 SubDirHdrs $(HAIKU_TOP) src apps pulse ;
 	# for the vendor logo bitmap data in src/apps/pulse/Pictures,
 	# reused by SystemStatusView's chip drawing
-SubDirHdrs $(HAIKU_TOP) src apps processcontroller ;
-	# for the menu classes reused by ProcessMenu.cpp (TeamBarMenu,
-	# MemoryBarMenu, QuitMenu, ...)
-
-SEARCH_SOURCE += [ FDirName $(HAIKU_TOP) src apps processcontroller ] ;
 
 AddResources Deskbar : Deskbar.rdef icons.rdef ;
 
@@ -55,23 +50,8 @@ Application Deskbar :
 	ResourceSet.cpp
 	Switcher.cpp
 	$(targetSource)
-
-	# reused from src/apps/processcontroller for ProcessMenu.cpp (the menu
-	# shown when clicking the Processor chip) - found via SEARCH_SOURCE above
-	IconMenuItem.cpp
-	KernelMemoryBarMenuItem.cpp
-	MemoryBarMenu.cpp
-	MemoryBarMenuItem.cpp
-	NoiseBarMenuItem.cpp
-	PriorityMenu.cpp
-	QuitMenu.cpp
-	TeamBarMenu.cpp
-	TeamBarMenuItem.cpp
-	ThreadBarMenu.cpp
-	ThreadBarMenuItem.cpp
-	Utilities.cpp
-
-	: be localestub tracker $(targetLib) libbnetapi.so
+	: be localestub tracker libprocesscontrollermenu.a $(targetLib)
+		libbnetapi.so
 		$(TARGET_NETWORK_LIBS) [ TargetLibstdc++ ] [ TargetLibsupc++ ]
 ;
 
