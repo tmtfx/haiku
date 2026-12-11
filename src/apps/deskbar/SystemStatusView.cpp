@@ -294,26 +294,25 @@ TSystemStatusView::Draw(BRect updateRect)
 		+ labelHeight + kNetworkRowGap + labelHeight;
 	float cpuBarHeight = memorySectionHeight + networkSectionHeight;
 
-	// Left third: the chip (same pin-beveled look as Pulse's
-	// NormalPulseView::DrawChip()), with the vendor logo (or vendor name,
-	// if no logo matched) and the CPU model + clock speed overlaid on it,
-	// same as Pulse does.
-	float totalWidth = right - left;
-	float chipWidth = totalWidth / 3.0f;
+	// The chip is square (side = the available height), with the vendor
+	// logo (or vendor name, if no logo matched) and the CPU model + clock
+	// speed overlaid on it, same as Pulse does. The CPU bars start right
+	// after it, whatever width that leaves.
+	float chipSide = cpuBarHeight - 2.0f * kChipMargin;
 	BRect chipRect(left + kChipMargin, top + kChipMargin,
-		left + chipWidth - kChipMargin, top + cpuBarHeight - kChipMargin);
+		left + kChipMargin + chipSide, top + kChipMargin + chipSide);
 	_DrawChip(chipRect);
 
 	SetDrawingMode(B_OP_OVER);
 
 	if (fBrandLogo != NULL) {
 		float logoSize = std::min(chipRect.Width() - 6.0f,
-			chipRect.Height() * 0.5f);
+			chipRect.Height() * 0.45f);
 		if (logoSize > 4.0f) {
 			BRect destRect(0, 0, logoSize, logoSize);
 			destRect.OffsetTo(
 				chipRect.left + (chipRect.Width() - logoSize) / 2.0f,
-				chipRect.top + 4.0f);
+				chipRect.top + 10.0f);
 			DrawBitmap(fBrandLogo, fBrandLogo->Bounds(), destRect);
 		}
 	} else {
@@ -351,8 +350,8 @@ TSystemStatusView::Draw(BRect updateRect)
 
 	SetFont(be_plain_font);
 
-	// Remaining two thirds: one vertical bar per logical CPU.
-	float barsLeft = left + chipWidth;
+	// Remaining width: one vertical bar per logical CPU.
+	float barsLeft = chipRect.right + kChipMargin;
 	float barsWidth = right - barsLeft;
 	float columnWidth = (barsWidth - (fCPUCount - 1) * kColumnGap)
 		/ fCPUCount;
