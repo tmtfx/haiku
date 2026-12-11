@@ -268,12 +268,22 @@ TSystemStatusView::Draw(BRect updateRect)
 	_DrawSectionLabel(B_TRANSLATE("Network"), left, top + baseline);
 	top += labelHeight + kRowGap;
 
-	float tagWidth = ceilf(StringWidth("RX"));
+	BFont tagFont(be_plain_font);
+	tagFont.SetSize(be_plain_font->Size() * 0.8f);
+	SetFont(&tagFont);
+
+	font_height tagFontHeight;
+	tagFont.GetHeight(&tagFontHeight);
+	float tagLabelHeight = ceilf(tagFontHeight.ascent + tagFontHeight.descent);
+	float tagBaseline = ceilf(tagFontHeight.ascent);
+	float tagTextTop = (labelHeight - tagLabelHeight) / 2.0f;
+
+	float tagWidth = ceilf(tagFont.StringWidth("RX"));
 	float barLeft = left + tagWidth + kTagGap;
 
 	SetHighColor(ui_color(B_MENU_ITEM_TEXT_COLOR));
 	DrawString(B_TRANSLATE_COMMENT("TX", "Short label for Sending"),
-		BPoint(left, top + baseline));
+		BPoint(left, top + tagTextTop + tagBaseline));
 	_DrawBar(BRect(barLeft, top + (labelHeight - kBarHeight) / 2.0f, right,
 		top + (labelHeight - kBarHeight) / 2.0f + kBarHeight),
 		fSendPercent, kSendColor);
@@ -281,11 +291,13 @@ TSystemStatusView::Draw(BRect updateRect)
 
 	SetHighColor(ui_color(B_MENU_ITEM_TEXT_COLOR));
 	DrawString(B_TRANSLATE_COMMENT("RX", "Short label for Receiving"),
-		BPoint(left, top + baseline));
+		BPoint(left, top + tagTextTop + tagBaseline));
 	_DrawBar(BRect(barLeft, top + (labelHeight - kBarHeight) / 2.0f, right,
 		top + (labelHeight - kBarHeight) / 2.0f + kBarHeight),
 		fReceivePercent, kReceiveColor);
 	top += labelHeight + kSectionGap;
+
+	SetFont(be_plain_font);
 
 	_DrawSectionLabel(B_TRANSLATE("Processor"), left, top + baseline);
 	top += labelHeight + kRowGap;
