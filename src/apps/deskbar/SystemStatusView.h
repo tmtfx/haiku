@@ -7,6 +7,7 @@
 
 
 #include <GraphicsDefs.h>
+#include <String.h>
 #include <View.h>
 
 
@@ -28,6 +29,7 @@ private:
 			void			_DrawBar(BRect rect, float percent, rgb_color color);
 			void			_DrawVerticalBar(BRect rect, float percent,
 								rgb_color color);
+			void			_DrawChip(BRect rect);
 
 	static	rgb_color		_ColorForPercent(float percent);
 
@@ -47,6 +49,9 @@ private:
 			bigtime_t*		fPreviousActiveTime;
 			bigtime_t		fLastCPUTime;
 			float*			fCPUPercent;
+
+			BString			fCPUVendor;
+			BString			fCPUSpeedText;
 };
 
 

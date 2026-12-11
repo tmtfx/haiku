@@ -6,12 +6,16 @@
 
 #include "SystemStatusView.h"
 
+#include <stdio.h>
+
 #include <Catalog.h>
 #include <Font.h>
 #include <InterfaceDefs.h>
 #include <NetworkInterface.h>
 #include <NetworkRoster.h>
 #include <OS.h>
+
+#include <cpu_type.h>
 
 
 #undef B_TRANSLATION_CONTEXT
@@ -27,6 +31,7 @@ static const float kNetworkRowGap = 1.0f;
 static const float kBarHeight = 5.0f;
 static const float kTagGap = 4.0f;
 static const float kColumnGap = 2.0f;
+static const float kChipMargin = 3.0f;
 
 // Load bar colors: steady blue up to 75% load, then a smooth ramp through
 // purple and into red as usage approaches 100%, mirroring the color logic
@@ -81,6 +86,14 @@ TSystemStatusView::TSystemStatusView()
 		fPreviousActiveTime[i] = 0;
 		fCPUPercent[i] = 0.0f;
 	}
+
+	// The vendor doesn't change at runtime, so this only needs to happen once
+	// (same lookup as Pulse's NormalPulseView::DetermineVendorAndProcessor()).
+	char vendorBuffer[64];
+	char modelBuffer[64];
+	get_cpu_type(vendorBuffer, sizeof(vendorBuffer), modelBuffer,
+		sizeof(modelBuffer));
+	fCPUVendor = vendorBuffer;
 
 	// Prime the counters so the first real Pulse() has a baseline to diff
 	// against instead of reporting a bogus spike.
@@ -195,12 +208,44 @@ TSystemStatusView::Draw(BRect updateRect)
 		+ labelHeight + kNetworkRowGap + labelHeight;
 	float cpuBarHeight = memorySectionHeight + networkSectionHeight;
 
+	// Left third: the chip, with the vendor and clock speed overlaid on it
+	// (same idea as Pulse's NormalPulseView, scaled down to fit here).
 	float totalWidth = right - left;
-	float columnWidth = (totalWidth - (fCPUCount - 1) * kColumnGap)
+	float chipWidth = totalWidth / 3.0f;
+	BRect chipRect(left + kChipMargin, top + kChipMargin,
+		left + chipWidth - kChipMargin, top + cpuBarHeight - kChipMargin);
+	_DrawChip(chipRect);
+
+	BFont chipFont(be_plain_font);
+	chipFont.SetSize(8.0f);
+	SetFont(&chipFont);
+	SetDrawingMode(B_OP_OVER);
+	SetHighColor(240, 240, 240);
+
+	BString vendorLabel(fCPUVendor);
+	chipFont.TruncateString(&vendorLabel, B_TRUNCATE_END,
+		chipRect.Width() - 4.0f);
+	DrawString(vendorLabel, BPoint(chipRect.left
+		+ (chipRect.Width() - chipFont.StringWidth(vendorLabel)) / 2.0f,
+		chipRect.top + chipRect.Height() * 0.42f));
+
+	BString speedLabel(fCPUSpeedText);
+	chipFont.TruncateString(&speedLabel, B_TRUNCATE_END,
+		chipRect.Width() - 4.0f);
+	DrawString(speedLabel, BPoint(chipRect.left
+		+ (chipRect.Width() - chipFont.StringWidth(speedLabel)) / 2.0f,
+		chipRect.top + chipRect.Height() * 0.78f));
+
+	SetFont(be_plain_font);
+
+	// Remaining two thirds: one vertical bar per logical CPU.
+	float barsLeft = left + chipWidth;
+	float barsWidth = right - barsLeft;
+	float columnWidth = (barsWidth - (fCPUCount - 1) * kColumnGap)
 		/ fCPUCount;
 
 	for (uint32 i = 0; i < fCPUCount; i++) {
-		float columnLeft = left + i * (columnWidth + kColumnGap);
+		float columnLeft = barsLeft + i * (columnWidth + kColumnGap);
 		_DrawVerticalBar(BRect(columnLeft, top, columnLeft + columnWidth,
 			top + cpuBarHeight), fCPUPercent[i],
 			_ColorForPercent(fCPUPercent[i]));
@@ -318,6 +363,16 @@ TSystemStatusView::_UpdateCPU()
 
 	fLastCPUTime = now;
 	delete[] cpuInfos;
+
+	// The clock speed isn't necessarily static (frequency scaling), so this
+	// gets recomputed every cycle too, same as Pulse's NormalPulseView::Draw().
+	int32 speed = get_rounded_cpu_speed();
+	char buffer[32];
+	if (speed > 1000 && (speed % 10) == 0)
+		snprintf(buffer, sizeof(buffer), "%.2f GHz", speed / 1000.0f);
+	else
+		snprintf(buffer, sizeof(buffer), "%" B_PRId32 " MHz", speed);
+	fCPUSpeedText = buffer;
 }
 
 
@@ -362,6 +417,30 @@ TSystemStatusView::_DrawVerticalBar(BRect rect, float percent, rgb_color color)
 		SetHighColor(color);
 		FillRect(fillRect);
 	}
+}
+
+
+void
+TSystemStatusView::_DrawChip(BRect rect)
+{
+	// A small, scaled-down take on the beveled chip look drawn by Pulse's
+	// NormalPulseView::DrawChip() - that one assumes a much bigger canvas
+	// (its insets alone need ~26px per side), so this keeps the same "dark
+	// beveled rectangle" language with fewer, thinner layers.
+	SetDrawingMode(B_OP_COPY);
+
+	SetHighColor(0x78, 0x78, 0x78);
+	StrokeRect(rect);
+
+	rect.InsetBy(1, 1);
+	SetHighColor(0x40, 0x40, 0x40);
+	StrokeRect(rect);
+
+	rect.InsetBy(1, 1);
+	SetHighColor(0x20, 0x20, 0x20);
+	FillRect(rect);
+
+	SetDrawingMode(B_OP_OVER);
 }
 
 
