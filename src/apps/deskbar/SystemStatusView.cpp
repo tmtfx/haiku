@@ -8,14 +8,21 @@
 
 #include <stdio.h>
 
+#include <algorithm>
+
+#include <Bitmap.h>
 #include <Catalog.h>
 #include <Font.h>
+#include <IconUtils.h>
 #include <InterfaceDefs.h>
 #include <NetworkInterface.h>
 #include <NetworkRoster.h>
 #include <OS.h>
 
 #include <cpu_type.h>
+
+#include "Pictures"
+	// vendor logo bitmap data, shared with src/apps/pulse
 
 
 #undef B_TRANSLATION_CONTEXT
@@ -72,7 +79,8 @@ TSystemStatusView::TSystemStatusView()
 	fMaxSendRate(0.0),
 	fReceivePercent(0.0f),
 	fSendPercent(0.0f),
-	fLastCPUTime(0)
+	fLastCPUTime(0),
+	fBrandLogo(NULL)
 {
 	SetViewUIColor(B_MENU_BACKGROUND_COLOR);
 	SetFont(be_plain_font);
@@ -94,6 +102,8 @@ TSystemStatusView::TSystemStatusView()
 	get_cpu_type(vendorBuffer, sizeof(vendorBuffer), modelBuffer,
 		sizeof(modelBuffer));
 	fCPUVendor = vendorBuffer;
+	fCPUModel = modelBuffer;
+	_LoadBrandLogo();
 
 	// Prime the counters so the first real Pulse() has a baseline to diff
 	// against instead of reporting a bogus spike.
@@ -107,6 +117,82 @@ TSystemStatusView::~TSystemStatusView()
 {
 	delete[] fPreviousActiveTime;
 	delete[] fCPUPercent;
+	delete fBrandLogo;
+}
+
+
+void
+TSystemStatusView::_LoadBrandLogo()
+{
+	// Same vendor -> logo lookup as Pulse's
+	// NormalPulseView::DetermineVendorAndProcessor().
+	const unsigned char* logo = NULL;
+	size_t logoSize = 0;
+
+	uint32 topologyNodeCount = 0;
+	cpu_topology_node_info* topology = NULL;
+	get_cpu_topology_info(NULL, &topologyNodeCount);
+	if (topologyNodeCount != 0)
+		topology = new cpu_topology_node_info[topologyNodeCount];
+	get_cpu_topology_info(topology, &topologyNodeCount);
+
+	for (uint32 i = 0; i < topologyNodeCount; i++) {
+		if (logo == NULL && topology[i].type == B_TOPOLOGY_ROOT) {
+			switch (topology[i].data.root.platform) {
+				case B_CPU_RISC_V:
+					logo = kRiscVLogo;
+					logoSize = sizeof(kRiscVLogo);
+					break;
+
+				default:
+					break;
+			}
+		}
+
+		if (topology[i].type == B_TOPOLOGY_PACKAGE) {
+			switch (topology[i].data.package.vendor) {
+				case B_CPU_VENDOR_AMD:
+					logo = kAmdLogo;
+					logoSize = sizeof(kAmdLogo);
+					break;
+
+				case B_CPU_VENDOR_CYRIX:
+					logo = kCyrixLogo;
+					logoSize = sizeof(kCyrixLogo);
+					break;
+
+				case B_CPU_VENDOR_INTEL:
+					logo = kIntelLogo;
+					logoSize = sizeof(kIntelLogo);
+					break;
+
+				case B_CPU_VENDOR_MOTOROLA:
+					logo = kPowerPCLogo;
+					logoSize = sizeof(kPowerPCLogo);
+					break;
+
+				case B_CPU_VENDOR_VIA:
+					logo = kViaLogo;
+					logoSize = sizeof(kViaLogo);
+					break;
+
+				default:
+					break;
+			}
+
+			break;
+		}
+	}
+
+	delete[] topology;
+
+	if (logo != NULL) {
+		fBrandLogo = new BBitmap(BRect(0, 0, 47, 47), B_RGBA32);
+		if (BIconUtils::GetVectorIcon(logo, logoSize, fBrandLogo) != B_OK) {
+			delete fBrandLogo;
+			fBrandLogo = NULL;
+		}
+	}
 }
 
 
@@ -208,33 +294,60 @@ TSystemStatusView::Draw(BRect updateRect)
 		+ labelHeight + kNetworkRowGap + labelHeight;
 	float cpuBarHeight = memorySectionHeight + networkSectionHeight;
 
-	// Left third: the chip, with the vendor and clock speed overlaid on it
-	// (same idea as Pulse's NormalPulseView, scaled down to fit here).
+	// Left third: the chip (same pin-beveled look as Pulse's
+	// NormalPulseView::DrawChip()), with the vendor logo (or vendor name,
+	// if no logo matched) and the CPU model + clock speed overlaid on it,
+	// same as Pulse does.
 	float totalWidth = right - left;
 	float chipWidth = totalWidth / 3.0f;
 	BRect chipRect(left + kChipMargin, top + kChipMargin,
 		left + chipWidth - kChipMargin, top + cpuBarHeight - kChipMargin);
 	_DrawChip(chipRect);
 
+	SetDrawingMode(B_OP_OVER);
+
+	if (fBrandLogo != NULL) {
+		float logoSize = std::min(chipRect.Width() - 6.0f,
+			chipRect.Height() * 0.5f);
+		if (logoSize > 4.0f) {
+			BRect destRect(0, 0, logoSize, logoSize);
+			destRect.OffsetTo(
+				chipRect.left + (chipRect.Width() - logoSize) / 2.0f,
+				chipRect.top + 4.0f);
+			DrawBitmap(fBrandLogo, fBrandLogo->Bounds(), destRect);
+		}
+	} else {
+		BFont vendorFont(be_plain_font);
+		vendorFont.SetSize(8.0f);
+		SetFont(&vendorFont);
+		SetHighColor(240, 240, 240);
+
+		BString vendorLabel(fCPUVendor);
+		vendorFont.TruncateString(&vendorLabel, B_TRUNCATE_END,
+			chipRect.Width() - 4.0f);
+		DrawString(vendorLabel, BPoint(chipRect.left
+			+ (chipRect.Width() - vendorFont.StringWidth(vendorLabel)) / 2.0f,
+			chipRect.top + chipRect.Height() * 0.3f));
+	}
+
 	BFont chipFont(be_plain_font);
 	chipFont.SetSize(8.0f);
 	SetFont(&chipFont);
-	SetDrawingMode(B_OP_OVER);
 	SetHighColor(240, 240, 240);
 
-	BString vendorLabel(fCPUVendor);
-	chipFont.TruncateString(&vendorLabel, B_TRUNCATE_END,
+	BString modelLabel(fCPUModel);
+	chipFont.TruncateString(&modelLabel, B_TRUNCATE_END,
 		chipRect.Width() - 4.0f);
-	DrawString(vendorLabel, BPoint(chipRect.left
-		+ (chipRect.Width() - chipFont.StringWidth(vendorLabel)) / 2.0f,
-		chipRect.top + chipRect.Height() * 0.42f));
+	DrawString(modelLabel, BPoint(chipRect.left
+		+ (chipRect.Width() - chipFont.StringWidth(modelLabel)) / 2.0f,
+		chipRect.top + chipRect.Height() * 0.78f));
 
 	BString speedLabel(fCPUSpeedText);
 	chipFont.TruncateString(&speedLabel, B_TRUNCATE_END,
 		chipRect.Width() - 4.0f);
 	DrawString(speedLabel, BPoint(chipRect.left
 		+ (chipRect.Width() - chipFont.StringWidth(speedLabel)) / 2.0f,
-		chipRect.top + chipRect.Height() * 0.78f));
+		chipRect.top + chipRect.Height() * 0.92f));
 
 	SetFont(be_plain_font);
 
@@ -421,24 +534,73 @@ TSystemStatusView::_DrawVerticalBar(BRect rect, float percent, rgb_color color)
 
 
 void
-TSystemStatusView::_DrawChip(BRect rect)
+TSystemStatusView::_DrawChip(BRect r)
 {
-	// A small, scaled-down take on the beveled chip look drawn by Pulse's
-	// NormalPulseView::DrawChip() - that one assumes a much bigger canvas
-	// (its insets alone need ~26px per side), so this keeps the same "dark
-	// beveled rectangle" language with fewer, thinner layers.
+	// Identical to Pulse's NormalPulseView::DrawChip(): a dark die fill
+	// surrounded by beveled rings whose outer three have notched corners,
+	// giving the illusion of pins. The notches just shrink away at very
+	// small sizes instead of breaking anything.
 	SetDrawingMode(B_OP_COPY);
-
-	SetHighColor(0x78, 0x78, 0x78);
-	StrokeRect(rect);
-
-	rect.InsetBy(1, 1);
-	SetHighColor(0x40, 0x40, 0x40);
-	StrokeRect(rect);
-
-	rect.InsetBy(1, 1);
+	BRect innerRect = r.InsetByCopy(7, 7);
 	SetHighColor(0x20, 0x20, 0x20);
-	FillRect(rect);
+	FillRect(innerRect);
+
+	innerRect.InsetBy(-1, -1);
+	SetHighColor(0x40, 0x40, 0x40);
+	SetLowColor(0x48, 0x48, 0x48);
+	StrokeRect(innerRect, B_MIXED_COLORS);
+
+	innerRect.InsetBy(-1, -1);
+	SetHighColor(0x78, 0x78, 0x78);
+	StrokeRect(innerRect);
+
+	innerRect.InsetBy(-1, -1);
+	SetHighColor(0x08, 0x08, 0x08);
+	SetLowColor(0x20, 0x20, 0x20);
+	StrokeLine(BPoint(innerRect.left, innerRect.top + 1),
+		BPoint(innerRect.left, innerRect.bottom - 1), B_MIXED_COLORS);
+	StrokeLine(BPoint(innerRect.right, innerRect.top + 1),
+		BPoint(innerRect.right, innerRect.bottom - 1), B_MIXED_COLORS);
+	StrokeLine(BPoint(innerRect.left + 1, innerRect.top),
+		BPoint(innerRect.right - 1, innerRect.top), B_MIXED_COLORS);
+	StrokeLine(BPoint(innerRect.left + 1, innerRect.bottom),
+		BPoint(innerRect.right - 1, innerRect.bottom), B_MIXED_COLORS);
+
+	innerRect.InsetBy(-1, -1);
+	SetLowColor(0xff, 0xff, 0xff);
+	SetHighColor(0x20, 0x20, 0x20);
+	StrokeLine(BPoint(innerRect.left, innerRect.top + 6),
+		BPoint(innerRect.left, innerRect.bottom - 6), B_MIXED_COLORS);
+	StrokeLine(BPoint(innerRect.right, innerRect.top + 6),
+		BPoint(innerRect.right, innerRect.bottom - 6), B_MIXED_COLORS);
+	StrokeLine(BPoint(innerRect.left + 6, innerRect.top),
+		BPoint(innerRect.right - 6, innerRect.top), B_MIXED_COLORS);
+	StrokeLine(BPoint(innerRect.left + 6, innerRect.bottom),
+		BPoint(innerRect.right - 6, innerRect.bottom), B_MIXED_COLORS);
+
+	innerRect.InsetBy(-1, -1);
+	SetHighColor(0xa8, 0xa8, 0xa8);
+	SetLowColor(0x20, 0x20, 0x20);
+	StrokeLine(BPoint(innerRect.left, innerRect.top + 7),
+		BPoint(innerRect.left, innerRect.bottom - 7), B_MIXED_COLORS);
+	StrokeLine(BPoint(innerRect.right, innerRect.top + 7),
+		BPoint(innerRect.right, innerRect.bottom - 7), B_MIXED_COLORS);
+	StrokeLine(BPoint(innerRect.left + 7, innerRect.top),
+		BPoint(innerRect.right - 7, innerRect.top), B_MIXED_COLORS);
+	StrokeLine(BPoint(innerRect.left + 7, innerRect.bottom),
+		BPoint(innerRect.right - 7, innerRect.bottom), B_MIXED_COLORS);
+
+	innerRect.InsetBy(-1, -1);
+	SetLowColor(0x58, 0x58, 0x58);
+	SetHighColor(0x20, 0x20, 0x20);
+	StrokeLine(BPoint(innerRect.left, innerRect.top + 8),
+		BPoint(innerRect.left, innerRect.bottom - 8), B_MIXED_COLORS);
+	StrokeLine(BPoint(innerRect.right, innerRect.top + 8),
+		BPoint(innerRect.right, innerRect.bottom - 8), B_MIXED_COLORS);
+	StrokeLine(BPoint(innerRect.left + 8, innerRect.top),
+		BPoint(innerRect.right - 8, innerRect.top), B_MIXED_COLORS);
+	StrokeLine(BPoint(innerRect.left + 8, innerRect.bottom),
+		BPoint(innerRect.right - 8, innerRect.bottom), B_MIXED_COLORS);
 
 	SetDrawingMode(B_OP_OVER);
 }

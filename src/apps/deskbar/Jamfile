@@ -3,6 +3,9 @@ SubDir HAIKU_TOP src apps deskbar ;
 UsePrivateHeaders app interface locale shared tracker ;
 UsePrivateHeaders private shared ;
 SubDirHdrs $(HAIKU_TOP) src kits tracker ;
+SubDirHdrs $(HAIKU_TOP) src apps pulse ;
+	# for the vendor logo bitmap data in src/apps/pulse/Pictures,
+	# reused by SystemStatusView's chip drawing
 
 AddResources Deskbar : Deskbar.rdef icons.rdef ;
 

@@ -11,6 +11,8 @@
 #include <View.h>
 
 
+class BBitmap;
+
 class TSystemStatusView : public BView {
 public:
 							TSystemStatusView();
@@ -30,6 +32,7 @@ private:
 			void			_DrawVerticalBar(BRect rect, float percent,
 								rgb_color color);
 			void			_DrawChip(BRect rect);
+			void			_LoadBrandLogo();
 
 	static	rgb_color		_ColorForPercent(float percent);
 
@@ -51,7 +54,9 @@ private:
 			float*			fCPUPercent;
 
 			BString			fCPUVendor;
+			BString			fCPUModel;
 			BString			fCPUSpeedText;
+			BBitmap*		fBrandLogo;
 };
 
 
