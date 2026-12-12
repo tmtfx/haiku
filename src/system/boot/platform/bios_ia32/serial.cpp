@@ -95,10 +95,14 @@ serial_init(void)
 {
 	// copy the base ports of the optional 4 serial ports to the kernel args
 	// 0x0000:0x0400 is the location of that information in the BIOS data
-	// segment
-	uint16* ports = (uint16*)0x400;
-	memcpy(gKernelArgs.platform_args.serial_base_ports, ports,
-		sizeof(uint16) * MAX_SERIAL_PORTS);
+	// segment. The address is forced through an optimization barrier so the
+	// compiler can't constant-fold it and mistake the deliberately low,
+	// fixed hardware address for a null-pointer bug.
+	addr_t biosDataArea = 0x400;
+	asm volatile("" : "+r"(biosDataArea));
+	const volatile uint16* ports = (const volatile uint16*)biosDataArea;
+	for (int i = 0; i < MAX_SERIAL_PORTS; i++)
+		gKernelArgs.platform_args.serial_base_ports[i] = ports[i];
 
 	// only use the port if we could find one, else use the standard port
 	if (gKernelArgs.platform_args.serial_base_ports[0] != 0)

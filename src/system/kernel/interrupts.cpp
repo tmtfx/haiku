@@ -569,21 +569,27 @@ remove_io_interrupt_handler(int32 vector, interrupt_handler handler, void *data)
 		if (oldHandlersCount == 1) {
 			int32 oldCPU;
 			SpinLocker locker;
-			cpu_ent* cpu;
+			cpu_ent* cpu = NULL;
 
 			do {
 				locker.Unlock();
 
 				oldCPU = sVectors[vector].assigned_cpu->cpu;
 
-				ASSERT(oldCPU != -1);
+				if (oldCPU < 0) {
+					panic("remove_io_interrupt_handler(): IRQ assignment for "
+						"vector %" B_PRId32 " has no CPU assigned", vector);
+					break;
+				}
 				cpu = &gCPU[oldCPU];
 
 				locker.SetTo(cpu->irqs_lock, false);
 			} while (sVectors[vector].assigned_cpu->cpu != oldCPU);
 
-			sVectors[vector].assigned_cpu->cpu = -1;
-			cpu->irqs.Remove(sVectors[vector].assigned_cpu);
+			if (cpu != NULL) {
+				sVectors[vector].assigned_cpu->cpu = -1;
+				cpu->irqs.Remove(sVectors[vector].assigned_cpu);
+			}
 		}
 	}
 

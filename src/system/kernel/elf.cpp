@@ -1264,7 +1264,8 @@ insert_preloaded_image(preloaded_elf_image *preloadedImage, bool kernel)
 {
 	status_t status;
 
-	status = verify_eheader(&preloadedImage->elf_header);
+	elf_ehdr elfHeader = preloadedImage->elf_header;
+	status = verify_eheader(&elfHeader);
 	if (status != B_OK)
 		return status;
 

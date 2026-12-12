@@ -13,6 +13,7 @@
 #include <arch/x86/timer.h>
 
 #include <x86gprintrin.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -591,10 +592,15 @@ get_current_iframe(Thread* thread)
 }
 
 
+// Computed via offsetof() rather than "&frame->_member" directly: frame is
+// an iframe*, and iframe is a packed struct (to match the raw layout the
+// CPU pushes onto the stack), so forming the member's address directly
+// would trigger -Waddress-of-packed-member, even though every iframe
+// member is a naturally-aligned 32- or 64-bit integer.
 #define CHECK_DEBUG_VARIABLE(_name, _member, _settable) \
 	if (strcmp(variableName, _name) == 0) { \
 		settable = _settable; \
-		return (addr_t*)&_member; \
+		return (addr_t*)((char*)frame + offsetof(iframe, _member)); \
 	}
 
 
@@ -606,48 +612,48 @@ find_debug_variable(const char* variableName, bool& settable)
 		return NULL;
 
 #ifdef __x86_64__
-	CHECK_DEBUG_VARIABLE("cs", frame->cs, false);
-	CHECK_DEBUG_VARIABLE("ss", frame->ss, false);
-	CHECK_DEBUG_VARIABLE("r15", frame->r15, true);
-	CHECK_DEBUG_VARIABLE("r14", frame->r14, true);
-	CHECK_DEBUG_VARIABLE("r13", frame->r13, true);
-	CHECK_DEBUG_VARIABLE("r12", frame->r12, true);
-	CHECK_DEBUG_VARIABLE("r11", frame->r11, true);
-	CHECK_DEBUG_VARIABLE("r10", frame->r10, true);
-	CHECK_DEBUG_VARIABLE("r9", frame->r9, true);
-	CHECK_DEBUG_VARIABLE("r8", frame->r8, true);
-	CHECK_DEBUG_VARIABLE("rbp", frame->bp, true);
-	CHECK_DEBUG_VARIABLE("rsi", frame->si, true);
-	CHECK_DEBUG_VARIABLE("rdi", frame->di, true);
-	CHECK_DEBUG_VARIABLE("rdx", frame->dx, true);
-	CHECK_DEBUG_VARIABLE("rcx", frame->cx, true);
-	CHECK_DEBUG_VARIABLE("rbx", frame->bx, true);
-	CHECK_DEBUG_VARIABLE("rax", frame->ax, true);
-	CHECK_DEBUG_VARIABLE("rip", frame->ip, true);
-	CHECK_DEBUG_VARIABLE("rflags", frame->flags, true);
-	CHECK_DEBUG_VARIABLE("rsp", frame->sp, true);
+	CHECK_DEBUG_VARIABLE("cs", cs, false);
+	CHECK_DEBUG_VARIABLE("ss", ss, false);
+	CHECK_DEBUG_VARIABLE("r15", r15, true);
+	CHECK_DEBUG_VARIABLE("r14", r14, true);
+	CHECK_DEBUG_VARIABLE("r13", r13, true);
+	CHECK_DEBUG_VARIABLE("r12", r12, true);
+	CHECK_DEBUG_VARIABLE("r11", r11, true);
+	CHECK_DEBUG_VARIABLE("r10", r10, true);
+	CHECK_DEBUG_VARIABLE("r9", r9, true);
+	CHECK_DEBUG_VARIABLE("r8", r8, true);
+	CHECK_DEBUG_VARIABLE("rbp", bp, true);
+	CHECK_DEBUG_VARIABLE("rsi", si, true);
+	CHECK_DEBUG_VARIABLE("rdi", di, true);
+	CHECK_DEBUG_VARIABLE("rdx", dx, true);
+	CHECK_DEBUG_VARIABLE("rcx", cx, true);
+	CHECK_DEBUG_VARIABLE("rbx", bx, true);
+	CHECK_DEBUG_VARIABLE("rax", ax, true);
+	CHECK_DEBUG_VARIABLE("rip", ip, true);
+	CHECK_DEBUG_VARIABLE("rflags", flags, true);
+	CHECK_DEBUG_VARIABLE("rsp", sp, true);
 #else
-	CHECK_DEBUG_VARIABLE("gs", frame->gs, false);
-	CHECK_DEBUG_VARIABLE("fs", frame->fs, false);
-	CHECK_DEBUG_VARIABLE("es", frame->es, false);
-	CHECK_DEBUG_VARIABLE("ds", frame->ds, false);
-	CHECK_DEBUG_VARIABLE("cs", frame->cs, false);
-	CHECK_DEBUG_VARIABLE("edi", frame->di, true);
-	CHECK_DEBUG_VARIABLE("esi", frame->si, true);
-	CHECK_DEBUG_VARIABLE("ebp", frame->bp, true);
-	CHECK_DEBUG_VARIABLE("esp", frame->sp, true);
-	CHECK_DEBUG_VARIABLE("ebx", frame->bx, true);
-	CHECK_DEBUG_VARIABLE("edx", frame->dx, true);
-	CHECK_DEBUG_VARIABLE("ecx", frame->cx, true);
-	CHECK_DEBUG_VARIABLE("eax", frame->ax, true);
-	CHECK_DEBUG_VARIABLE("orig_eax", frame->orig_eax, true);
-	CHECK_DEBUG_VARIABLE("orig_edx", frame->orig_edx, true);
-	CHECK_DEBUG_VARIABLE("eip", frame->ip, true);
-	CHECK_DEBUG_VARIABLE("eflags", frame->flags, true);
+	CHECK_DEBUG_VARIABLE("gs", gs, false);
+	CHECK_DEBUG_VARIABLE("fs", fs, false);
+	CHECK_DEBUG_VARIABLE("es", es, false);
+	CHECK_DEBUG_VARIABLE("ds", ds, false);
+	CHECK_DEBUG_VARIABLE("cs", cs, false);
+	CHECK_DEBUG_VARIABLE("edi", di, true);
+	CHECK_DEBUG_VARIABLE("esi", si, true);
+	CHECK_DEBUG_VARIABLE("ebp", bp, true);
+	CHECK_DEBUG_VARIABLE("esp", sp, true);
+	CHECK_DEBUG_VARIABLE("ebx", bx, true);
+	CHECK_DEBUG_VARIABLE("edx", dx, true);
+	CHECK_DEBUG_VARIABLE("ecx", cx, true);
+	CHECK_DEBUG_VARIABLE("eax", ax, true);
+	CHECK_DEBUG_VARIABLE("orig_eax", orig_eax, true);
+	CHECK_DEBUG_VARIABLE("orig_edx", orig_edx, true);
+	CHECK_DEBUG_VARIABLE("eip", ip, true);
+	CHECK_DEBUG_VARIABLE("eflags", flags, true);
 
 	if (IFRAME_IS_USER(frame)) {
-		CHECK_DEBUG_VARIABLE("user_esp", frame->user_sp, true);
-		CHECK_DEBUG_VARIABLE("user_ss", frame->user_ss, false);
+		CHECK_DEBUG_VARIABLE("user_esp", user_sp, true);
+		CHECK_DEBUG_VARIABLE("user_ss", user_ss, false);
 	}
 #endif
 

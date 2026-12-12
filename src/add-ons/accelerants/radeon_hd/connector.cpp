@@ -756,14 +756,11 @@ connector_probe()
 				continue;
 			}
 
-			uint16 igpLaneInfo;
 			if ((info.chipsetFlags & CHIP_IGP) != 0) {
 				ERROR("%s: TODO: IGP chip connector detection\n", __func__);
 				// try non-IGP method for now
-				igpLaneInfo = 0;
 				connectorType = kConnectorConvert[connectorObjectID];
 			} else {
-				igpLaneInfo = 0;
 				connectorType = kConnectorConvert[connectorObjectID];
 			}
 
