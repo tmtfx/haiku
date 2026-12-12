@@ -71,6 +71,10 @@ struct accelerant_info {
 
 	int				device;
 	bool			is_clone;
+	char			deviceName[B_PATH_NAME_LENGTH];
+		// "graphics/radeon_hd_<bus><device><function>", as published by
+		// the kernel driver -- needed so B_GET_ACCELERANT_CLONE_INFO can
+		// hand it to a clone, which reopens the same device by this name.
 
 	struct fb_info	fb;	// used for frame buffer info within MC
 

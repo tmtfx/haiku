@@ -13,6 +13,7 @@
 #include <AGP.h>
 #include <Debug.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
@@ -168,6 +169,13 @@ init_common(int device, bool isClone)
 
 	if (ioctl(device, RADEON_GET_PRIVATE_DATA, &data,
 			sizeof(radeon_get_private_data)) != 0) {
+		return B_ERROR;
+	}
+
+	// needed for cloning (B_GET_ACCELERANT_CLONE_INFO) -- see the matching
+	// comment on RADEON_GET_DEVICE_NAME's kernel-side handler.
+	if (ioctl(device, RADEON_GET_DEVICE_NAME, gInfo->deviceName,
+			sizeof(gInfo->deviceName)) != 0) {
 		return B_ERROR;
 	}
 
@@ -380,6 +388,53 @@ radeon_get_accelerant_device_info(accelerant_device_info* di)
 
 	di->memory = gInfo->shared_info->graphics_memory_size;
 	return B_OK;
+}
+
+
+/*! Clone the accelerant: open the same device by name (handed to us in
+	\a data by B_GET_ACCELERANT_CLONE_INFO below) and run the same common
+	init path a second, independent accelerant instance would. Same
+	pattern as every other driver in this fork (see e.g. xgi's
+	xgi_clone_accelerant()).
+*/
+status_t
+radeon_clone_accelerant(void* data)
+{
+	char path[B_PATH_NAME_LENGTH];
+	snprintf(path, sizeof(path), "/dev/%s", (const char*)data);
+
+	int fd = open(path, O_RDWR);
+	if (fd < 0)
+		return errno;
+
+	status_t status = init_common(fd, true);
+	if (status != B_OK) {
+		close(fd);
+		return status;
+	}
+
+	return B_OK;
+}
+
+
+ssize_t
+radeon_accelerant_clone_info_size(void)
+{
+	return B_PATH_NAME_LENGTH;
+}
+
+
+void
+radeon_get_accelerant_clone_info(void* data)
+{
+	strlcpy((char*)data, gInfo->deviceName, B_PATH_NAME_LENGTH);
+}
+
+
+sem_id
+radeon_accelerant_retrace_semaphore(void)
+{
+	return B_ERROR;
 }
 
 
