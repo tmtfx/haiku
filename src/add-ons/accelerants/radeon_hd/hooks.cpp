@@ -23,7 +23,7 @@ get_accelerant_hook(uint32 feature, void* data)
 			return (void*)radeon_init_accelerant;
 		case B_UNINIT_ACCELERANT:
 			return (void*)radeon_uninit_accelerant;
-		/*case B_CLONE_ACCELERANT:
+		case B_CLONE_ACCELERANT:
 			return (void*)radeon_clone_accelerant;
 		case B_ACCELERANT_CLONE_INFO_SIZE:
 			return (void*)radeon_accelerant_clone_info_size;
@@ -31,7 +31,6 @@ get_accelerant_hook(uint32 feature, void* data)
 			return (void*)radeon_get_accelerant_clone_info;
 		case B_ACCELERANT_RETRACE_SEMAPHORE:
 			return (void*)radeon_accelerant_retrace_semaphore;
-		*/
 		case B_GET_ACCELERANT_DEVICE_INFO:
 			return (void*)radeon_get_accelerant_device_info;
 		case B_IS_BOOT_PRIMARY_PIRATI:
