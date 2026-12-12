@@ -13,6 +13,14 @@ UsePrivateHeaders
 	;
 UsePrivateSystemHeaders ;
 
+# SEARCH_SOURCE for these dirs is set per-architecture below (inside the
+# MultiArchSubDirSetup loop, required for multi-arch source grist
+# resolution), but that scoping means it isn't visible to the Object
+# rule's header search computation. Add the hpkg dir to SUBDIRHDRS here
+# (top-level, not "on"-scoped) so quoted #includes like
+# "HPKGIntegrityConstants.h" from src/kits/package/manager/*.cpp resolve.
+SubDirHdrs [ FDirName $(HAIKU_TOP) src kits package hpkg ] ;
+
 HPKG_SOURCES =
 	AttributeDataReader.cpp
 	BlockBufferPool.cpp
