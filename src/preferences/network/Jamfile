@@ -9,6 +9,7 @@ SEARCH_SOURCE += [ FDirName $(HAIKU_TOP) src apps networkstatus ]
 Application Network :
 	Network.cpp
 	NetworkWindow.cpp
+	QRCodeWindow.cpp
 	qrcodegen.cpp
 	NetworkProfile.cpp
 	NetworkSettingsAddOn.cpp
@@ -39,7 +40,7 @@ DoCatalogs Network :
 	NetworkWindow.cpp
 	NetworkProfile.cpp
 	NetworkSettingsAddOn.cpp
-	QRCodeWindow.h
+	QRCodeWindow.cpp
 	RadioView.cpp
 	WirelessNetworkMenuItem.cpp
 
