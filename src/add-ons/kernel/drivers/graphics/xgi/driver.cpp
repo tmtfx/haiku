@@ -405,6 +405,50 @@ map_device(DeviceInfo& device)
 	shared.ioBase = pciInfo.u.h0.base_registers[2] & 0xFFFC;
 	shared.ioSize = pciInfo.u.h0.base_register_sizes[2];
 
+	/* Diagnostic (temporary): round-trip test of CPU access to VRAM
+	 * through whatever PCI bridge/adapter chain this card sits behind, to
+	 * tell apart "the scan-out/display FIFO path is broken (e.g. an
+	 * underrun)" from "CPU read/write to this card's memory is itself
+	 * unreliable here". Writes a recognizable incrementing byte pattern
+	 * into the first 64KB of VRAM, reads it back immediately, and
+	 * reports any mismatch. Harmless: this area is overwritten by real
+	 * framebuffer content as soon as anything draws. */
+	{
+		const uint32 kTestSize = 64 * 1024;
+		uint32 testSize = (vramSize < kTestSize) ? vramSize : kTestSize;
+		vuint8* vram = (vuint8*)shared.frameBuffer;
+
+		for (uint32 i = 0; i < testSize; i++)
+			vram[i] = (uint8)i;
+
+		uint32 mismatches = 0;
+		uint32 firstMismatchOffset = 0;
+		uint8 firstExpected = 0, firstActual = 0;
+		for (uint32 i = 0; i < testSize; i++) {
+			uint8 expected = (uint8)i;
+			uint8 actual = vram[i];
+			if (actual != expected) {
+				if (mismatches == 0) {
+					firstMismatchOffset = i;
+					firstExpected = expected;
+					firstActual = actual;
+				}
+				mismatches++;
+			}
+		}
+
+		if (mismatches == 0) {
+			XGI_TRACE("map_device: VRAM round-trip test OK (%" B_PRIu32
+				" bytes, CPU read/write to VRAM is reliable through this "
+				"PCI path)\n", testSize);
+		} else {
+			XGI_TRACE("map_device: VRAM round-trip test FAILED: %" B_PRIu32
+				"/%" B_PRIu32 " bytes mismatched, first at offset %"
+				B_PRIu32 " (wrote 0x%02x, read back 0x%02x)\n", mismatches,
+				testSize, firstMismatchOffset, firstExpected, firstActual);
+		}
+	}
+
 	init_command_queue(device, vramSize);
 
 	/* refcode places the cursor shape buffer directly below the command
