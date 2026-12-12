@@ -383,14 +383,24 @@ map_device(DeviceInfo& device)
 			"disabled\n");
 	}
 
+	// B_KERNEL_READ_AREA/B_KERNEL_WRITE_AREA, not the plain (user-
+	// accessible, U/S=1) B_READ_AREA/B_WRITE_AREA this used to request:
+	// this mapping is for the kernel driver's own direct pointer access
+	// (e.g. init_command_queue() below, or a VRAM round-trip diagnostic)
+	// -- with SMAP enabled, the kernel touching a user-accessible page
+	// via a raw pointer (no stac/clac) faults. The accelerant already
+	// clones this same physical area with its own, independently
+	// specified B_READ_AREA|B_WRITE_AREA (InitAccelerant.cpp), so this
+	// doesn't affect userland access at all -- same pattern already used
+	// for regsArea just above.
 	shared.frameBufferArea = map_physical("xgi framebuffer", fbBase,
 		vramSize, B_ANY_KERNEL_BLOCK_ADDRESS | B_WRITE_COMBINING_MEMORY,
-		B_READ_AREA | B_WRITE_AREA | B_CLONEABLE_AREA,
+		B_KERNEL_READ_AREA | B_KERNEL_WRITE_AREA | B_CLONEABLE_AREA,
 		(void**)&shared.frameBuffer);
 	if (shared.frameBufferArea < B_OK) {
 		shared.frameBufferArea = map_physical("xgi framebuffer", fbBase,
 			vramSize, B_ANY_KERNEL_BLOCK_ADDRESS,
-			B_READ_AREA | B_WRITE_AREA | B_CLONEABLE_AREA,
+			B_KERNEL_READ_AREA | B_KERNEL_WRITE_AREA | B_CLONEABLE_AREA,
 			(void**)&shared.frameBuffer);
 	}
 	if (shared.frameBufferArea < B_OK) {
