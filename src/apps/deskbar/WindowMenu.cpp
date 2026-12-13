@@ -139,8 +139,7 @@ TWindowMenu::AttachedToWindow()
 				if (!fExpanded) {
 					TWindowMenuItem* item = new TWindowMenuItem(wInfo->name,
 						wInfo->server_token, wInfo->is_mini,
-						((1 << current_workspace()) & wInfo->workspaces) != 0,
-						dragging);
+						wInfo->workspaces, dragging);
 
 					// disable app's window dropping for now
 					if (dragging)
@@ -158,9 +157,7 @@ TWindowMenu::AttachedToWindow()
 							continue;
 
 						item->SetTo(wInfo->name, wInfo->server_token,
-							wInfo->is_mini,
-							((1 << current_workspace()) & wInfo->workspaces)
-								!= 0, dragging);
+							wInfo->is_mini, wInfo->workspaces, dragging);
 						parentMenuItems++;
 					}
 				}
@@ -176,7 +173,7 @@ TWindowMenu::AttachedToWindow()
 	int32 itemCount = CountItems() + parentMenuItems;
 	if (itemCount < 1) {
 		TWindowMenuItem* noWindowsItem
-			= new TWindowMenuItem(B_TRANSLATE("No windows"), -1, false, false);
+			= new TWindowMenuItem(B_TRANSLATE("No windows"), -1, false, 0);
 
 		noWindowsItem->SetEnabled(false);
 		AddItem(noWindowsItem);

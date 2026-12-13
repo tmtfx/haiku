@@ -48,11 +48,11 @@ class BBitmap;
 class TWindowMenuItem : public TTruncatableMenuItem {
 public:
 								TWindowMenuItem(const char* name, int32 id,
-									bool mini, bool currentWorkSpace,
+									bool mini, uint32 workspaces,
 									bool dragging = false);
 
 			void				SetTo(const char* name, int32 id, bool minimized,
-									bool local, bool dragging = false);
+									uint32 workspaces, bool dragging = false);
 
 			bool				Expanded() const { return fExpanded; };
 			void				SetExpanded(bool expand) { fExpanded = expand; };
@@ -88,6 +88,7 @@ private:
 			bool				fIsModified : 1;
 			bool				fIsMinimized : 1;
 			bool				fIsLocal : 1;
+			int32				fHomeWorkspace;
 			bool				fDragging : 1;
 			bool				fExpanded : 1;
 			bool				fRequireUpdate : 1;

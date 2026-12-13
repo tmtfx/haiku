@@ -1020,8 +1020,7 @@ TExpandoMenuBar::monitor_team_windows(void* arg)
 								if (item != NULL) {
 									item->SetTo(windowName,
 										wInfo->server_token, wInfo->is_mini,
-										((1 << current_workspace())
-											& wInfo->workspaces) != 0);
+										wInfo->workspaces);
 
 									if (strcasecmp(item->Label(), windowName)
 											> 0) {
@@ -1033,8 +1032,7 @@ TExpandoMenuBar::monitor_team_windows(void* arg)
 									// Add the item
 									item = new TWindowMenuItem(windowName,
 										wInfo->server_token, wInfo->is_mini,
-										((1 << current_workspace())
-											& wInfo->workspaces) != 0, false);
+										wInfo->workspaces, false);
 									item->SetExpanded(true);
 									teamMenu->AddItem(item,
 										TWindowMenuItem::InsertIndexFor(

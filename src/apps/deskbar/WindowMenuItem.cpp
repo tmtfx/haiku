@@ -39,6 +39,7 @@ All rights reserved.
 #include <Bitmap.h>
 #include <ControlLook.h>
 #include <Debug.h>
+#include <GraphicsDefs.h>
 #include <NaturalCompare.h>
 
 #include "BarApp.h"
@@ -54,19 +55,92 @@ All rights reserved.
 
 static float sHPad, sVPad, sLabelOffset = 0.0f;
 
+// Number of pure colors from the 3-bit RGB cube usable as a tint (one of
+// black/white is skipped depending on the theme, to keep label text legible)
+static const int32 kBaseTintCount = 7;
+// Extra variants from a 6-bit RGB cube (4 levels per channel), excluding the
+// 8 pure corners already covered by the base tints
+static const int32 kExtendedTintCount = 56;
+static const int32 kTintPaletteSize = kBaseTintCount + kExtendedTintCount;
+// How strongly a workspace tint is mixed into the default gray background
+static const uint8 kWorkspaceTintAmount = 36;
+
+
+static int32
+HomeWorkspace(uint32 workspaces)
+{
+	if (workspaces == 0)
+		return 0;
+
+	int32 workspace = 0;
+	while ((workspaces & 1) == 0) {
+		workspaces >>= 1;
+		workspace++;
+	}
+	return workspace;
+}
+
+
+static rgb_color
+WorkspaceTintSeed(int32 paletteIndex, bool darkTheme)
+{
+	if (paletteIndex < kBaseTintCount) {
+		// 3-bit RGB cube corners 0..7 (bit layout R<<2 | G<<1 | B), skipping
+		// black (0) on a light theme or white (7) on a dark theme
+		int32 skipped = darkTheme ? 7 : 0;
+		int32 cubeValue = paletteIndex + (paletteIndex >= skipped ? 1 : 0);
+		return make_color((cubeValue & 0x4) ? 255 : 0,
+			(cubeValue & 0x2) ? 255 : 0, (cubeValue & 0x1) ? 255 : 0);
+	}
+
+	// Extended 6-bit palette: 4 levels per channel, skipping the 8 pure
+	// corners (every channel at level 0 or 3) already used above
+	int32 extendedIndex = paletteIndex - kBaseTintCount;
+	int32 count = 0;
+	for (int32 r = 0; r < 4; r++) {
+		for (int32 g = 0; g < 4; g++) {
+			for (int32 b = 0; b < 4; b++) {
+				bool isPureCorner = (r == 0 || r == 3) && (g == 0 || g == 3)
+					&& (b == 0 || b == 3);
+				if (isPureCorner)
+					continue;
+
+				if (count == extendedIndex)
+					return make_color(r * 85, g * 85, b * 85);
+				count++;
+			}
+		}
+	}
+
+	return make_color(128, 128, 128);
+}
+
+
+static rgb_color
+WorkspaceBackgroundColor(rgb_color base, int32 homeWorkspace)
+{
+	if (homeWorkspace <= 0)
+		return base;
+
+	int32 paletteIndex = (homeWorkspace - 1) % kTintPaletteSize;
+	rgb_color seed = WorkspaceTintSeed(paletteIndex, base.IsDark());
+	return mix_color(base, seed, kWorkspaceTintAmount);
+}
+
 
 //	#pragma mark - TWindowMenuItem
 
 
 TWindowMenuItem::TWindowMenuItem(const char* name, int32 id, bool minimized,
-	bool local, bool dragging)
+	uint32 workspaces, bool dragging)
 	:
 	TTruncatableMenuItem(name, NULL),
 	fBitmap(NULL),
 	fID(id),
 	fIsModified(false),
 	fIsMinimized(minimized),
-	fIsLocal(local),
+	fIsLocal((workspaces & (1 << current_workspace())) != 0),
+	fHomeWorkspace(HomeWorkspace(workspaces)),
 	fDragging(dragging),
 	fExpanded(false),
 	fRequireUpdate(false)
@@ -109,9 +183,8 @@ TWindowMenuItem::Draw()
 		return;
 	}
 
-	// TODO: Tint this smartly based on the low color, this does
-	// nothing to black.
 	rgb_color menuColor = tint_color(ui_color(B_MENU_BACKGROUND_COLOR), 1.07);
+	menuColor = WorkspaceBackgroundColor(menuColor, fHomeWorkspace);
 	BRect frame(Frame());
 	BMenu* menu = Menu();
 
@@ -227,13 +300,18 @@ TWindowMenuItem::Invoke(BMessage* /*message*/)
 
 void
 TWindowMenuItem::SetTo(const char* name, int32 id, bool minimized,
-	bool local, bool dragging)
+	uint32 workspaces, bool dragging)
 {
-	fIsModified = fIsLocal != local || fIsMinimized != minimized;
+	bool local = (workspaces & (1 << current_workspace())) != 0;
+	int32 homeWorkspace = HomeWorkspace(workspaces);
+
+	fIsModified = fIsLocal != local || fIsMinimized != minimized
+		|| fHomeWorkspace != homeWorkspace;
 
 	fID = id;
 	fIsMinimized = minimized;
 	fIsLocal = local;
+	fHomeWorkspace = homeWorkspace;
 	fDragging = dragging;
 	fRequireUpdate = false;
 
