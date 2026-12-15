@@ -754,7 +754,7 @@ get_boot_file_system(stage2_args* args, BootVolume& _bootVolume)
 			if (error != B_OK) {
 				// this partition doesn't contain any known file system; we
 				// don't need it anymore
-				gPartitions.Remove(partition);
+				bootPartitions.Remove(partition);
 				delete partition;
 				continue;
 			}
@@ -792,6 +792,7 @@ get_boot_file_system(stage2_args* args, BootVolume& _bootVolume)
 				continue;
 
 			sBootDevice = device;
+			gPartitions.TakeFrom(&bootPartitions);
 			return B_OK;
 		}
 	}
