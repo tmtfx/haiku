@@ -1366,6 +1366,19 @@ control_hook (void* dev, uint32 msg, void *buf, size_t len) {
 			}
 		} break;
 #endif
+
+		/* Multi-GPU: whether this device owns the boot loader's
+		 * FRAME_BUFFER_BOOT_INFO (see boot_primary_ownership.h). Only the
+		 * kernel driver can call get_boot_item(), so the accelerant asks
+		 * via this ioctl. Returns a single bool, no magic-wrapped struct
+		 * (same wire shape as every other driver's *_IS_BOOT_PRIMARY). */
+		case GX00_IS_BOOT_PRIMARY: {
+			bool isPrimary;
+			if (len != sizeof(bool))
+				return B_BAD_DATA;
+			isPrimary = boot_framebuffer_belongs_to_this_device(&di->pcii);
+			result = user_memcpy(buf, &isPrimary, sizeof(bool));
+		} break;
 	}
 	return result;
 }
