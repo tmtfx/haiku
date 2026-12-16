@@ -1355,6 +1355,21 @@ control_hook (void* dev, uint32 msg, void *buf, size_t len) {
 			if (user_memcpy(&ged, buf, sizeof(gx00_get_edid)) < B_OK)
 				return B_BAD_ADDRESS;
 			if (ged.magic == GX00_PRIVATE_DATA_MAGIC) {
+				/* Multi-GPU: GetEdidFromBIOS() issues a real int10h BIOS
+				 * call through the kernel's BIOS module/emulator. That is
+				 * only ever safe for the card the boot loader/firmware
+				 * actually POSTed in real mode -- the same ownership gate
+				 * already used for the VESA_EDID_BOOT_INFO fallback in
+				 * open_hook(), just missing here. A secondary card that
+				 * was never POSTed has no valid real-mode BIOS environment
+				 * to call into; doing so anyway hung boot on real hardware
+				 * (confirmed: card works standalone/primary, hangs right
+				 * after this ioctl fires when used as a secondary). */
+				if (!boot_framebuffer_belongs_to_this_device(&di->pcii)) {
+					result = B_NOT_SUPPORTED;
+					break;
+				}
+
 				edid1_raw rawEdid;
 				status_t status = GetEdidFromBIOS(&rawEdid);
 				if (status == B_OK) {
