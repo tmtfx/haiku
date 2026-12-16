@@ -78,7 +78,12 @@ enum {
     ET6000_CURSOR_SET_ENABLE,
     ET6000_CURSOR_SET_POSITION,
     ET6000_CURSOR_SET_COLORS,
-    ET6000_CURSOR_SET_ADDRESS
+    ET6000_CURSOR_SET_ADDRESS,
+    /* Multi-GPU: whether this device owns the boot loader's
+     * FRAME_BUFFER_BOOT_INFO (see boot_primary_ownership.h). Only the
+     * kernel driver can call get_boot_item(), so the accelerant asks via
+     * this ioctl. Returns a single bool. */
+    ET6000_IS_BOOT_PRIMARY
 };
 /*****************************************************************************/
 /* settings loaded from et6x00.settings, shared so the accelerant can see them */
