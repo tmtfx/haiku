@@ -317,7 +317,7 @@ BSecureSocket::Private::_CreateContext()
 	SSL_CTX_set_cipher_list(sContext, "HIGH:!aNULL:!PSK:!SRP:!MD5:!RC4");
 
 	// Setup certificate verification
-	SSL_CTX_set_default_verify_file(sContext);
+	SSL_CTX_set_default_verify_paths(sContext);
 
 	// OpenSSL 1.0.2 and later: use the alternate "trusted first" algorithm to
 	// validate certificate chains. This makes the validation stop as soon as a
