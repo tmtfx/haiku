@@ -564,6 +564,25 @@ pci_info *pcii = &(di->pcii);
         di->pcii.vendor_id, di->pcii.device_id,
         di->pcii.bus, di->pcii.device, di->pcii.function);
 
+    /* Multi-GPU: a BAR can report a non-zero size (how big it would be)
+     * while base_registers[] (where it's actually mapped) is still 0,
+     * because this card was never assigned a real physical address --
+     * seen in practice for a non-boot-primary card on some chipsets.
+     * Mapping that "address" maps physical address 0, which can hang the
+     * system outright. Same guard already applied to matrox's
+     * map_device()/copy_rom() for the identical bug class. */
+    if (di->pcii.u.h0.base_registers[0] == 0
+            || di->pcii.u.h0.base_register_sizes[0] == 0) {
+        ddprintf(("ET6000: et6000MapDevice: device %04X_%04X_%02X%02X%02X "
+            "has no framebuffer BAR assigned (base=0x%08lx size=0x%08lx) "
+            "-- not mapping\n",
+            di->pcii.vendor_id, di->pcii.device_id,
+            di->pcii.bus, di->pcii.device, di->pcii.function,
+            (uint32)di->pcii.u.h0.base_registers[0],
+            (uint32)di->pcii.u.h0.base_register_sizes[0]));
+        return B_ERROR;
+    }
+
     /* original comment:
      * We map the whole graphics card memory area (which consist of RAM memory
      * and memory mapped registers) at once. Memory mapped registers must not
@@ -929,6 +948,18 @@ status_t result = B_DEV_INVALID_IOCTL;
             if (user_memcpy(&ged, buf, sizeof(ET6000GetEDID)) < B_OK)
                 return B_BAD_ADDRESS;
             if (ged.magic == ET6000_PRIVATE_DATA_MAGIC) {
+                /* Multi-GPU: et6000GetEdidFromBIOS() issues a real int10h
+                 * BIOS call through the kernel's BIOS module/emulator --
+                 * only ever safe for the card the boot loader/firmware
+                 * actually POSTed in real mode. Same gate already applied
+                 * to matrox's identical GX00_GET_EDID fallback, after
+                 * this exact class of call hung real hardware when
+                 * attempted for a non-primary card. */
+                if (!boot_framebuffer_belongs_to_this_device(&di->pcii)) {
+                    result = B_NOT_SUPPORTED;
+                    break;
+                }
+
                 edid1_raw rawEdid;
                 status_t status = et6000GetEdidFromBIOS(&rawEdid);
                 if (status == B_OK) {
@@ -940,6 +971,18 @@ status_t result = B_DEV_INVALID_IOCTL;
             }
         } break;
 #endif
+
+        /* Multi-GPU: whether this device owns the boot loader's
+         * FRAME_BUFFER_BOOT_INFO (see boot_primary_ownership.h). Returns
+         * a single bool, same wire shape as every other driver's own
+         * *_IS_BOOT_PRIMARY ioctl. */
+        case ET6000_IS_BOOT_PRIMARY: {
+            bool isPrimary;
+            if (len != sizeof(bool))
+                return B_BAD_DATA;
+            isPrimary = boot_framebuffer_belongs_to_this_device(&di->pcii);
+            result = user_memcpy(buf, &isPrimary, sizeof(bool));
+        } break;
 
         case ET6000_CURSOR_SET_ENABLE: {
             ET6000CursorEnable ce;
