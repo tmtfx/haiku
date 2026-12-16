@@ -646,9 +646,24 @@ status_t gx00_crtc_cursor_set_frame_address(uint32 offset)
 	 * hit this because its address was programmed exactly once; loading an
 	 * animated cursor's N frames calls this back-to-back, right into the
 	 * danger zone. */
-	while (ACCR(STATUS) & 0x08)
+	/* Multi-GPU: this status bit never clears on a card whose CRTC clock
+	 * isn't actually running -- the normal case for a secondary card at
+	 * this point in init, since no SET_DISPLAY_MODE has happened yet and
+	 * it was never POSTed by firmware either. Without a bound, that spins
+	 * forever (confirmed on real hardware: hangs here specifically when
+	 * used as a secondary card, works fine as primary, where the boot
+	 * loader already had the CRTC running). Bounded to a generous 50ms --
+	 * comfortably longer than a single retrace interval at any real
+	 * refresh rate, so the legitimate glitch-avoidance wait is unaffected
+	 * when the CRTC is actually active. */
 	{
-		snooze(4);
+		bigtime_t start = system_time();
+		while (ACCR(STATUS) & 0x08)
+		{
+			if (system_time() - start > 50000)
+				break;
+			snooze(4);
+		}
 	}
 
 	/* Every upload that worked (static cursor, every single switch) always
@@ -748,9 +763,24 @@ status_t gx00_crtc_cursor_position(uint16 x ,uint16 y)
 
 	/* make sure we are not in retrace, because the register(s) might get copied
 	 * during our reprogramming them (double buffering feature) */
-	while (ACCR(STATUS) & 0x08)
+	/* Multi-GPU: this status bit never clears on a card whose CRTC clock
+	 * isn't actually running -- the normal case for a secondary card at
+	 * this point in init, since no SET_DISPLAY_MODE has happened yet and
+	 * it was never POSTed by firmware either. Without a bound, that spins
+	 * forever (confirmed on real hardware: hangs here specifically when
+	 * used as a secondary card, works fine as primary, where the boot
+	 * loader already had the CRTC running). Bounded to a generous 50ms --
+	 * comfortably longer than a single retrace interval at any real
+	 * refresh rate, so the legitimate glitch-avoidance wait is unaffected
+	 * when the CRTC is actually active. */
 	{
-		snooze(4);
+		bigtime_t start = system_time();
+		while (ACCR(STATUS) & 0x08)
+		{
+			if (system_time() - start > 50000)
+				break;
+			snooze(4);
+		}
 	}
 
 	DACW(CURSPOSXL,x&0xFF);

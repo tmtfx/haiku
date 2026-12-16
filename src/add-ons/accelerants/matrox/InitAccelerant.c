@@ -141,6 +141,9 @@ status_t INIT_ACCELERANT(int the_fd)
 				si->ps.card_type, si->ps.memory_size, si->ps.secondary_head ? "SI" : "NO");
 
 
+	debug_printf("matrox_acc: TRACE: gx00_general_powerup() -> result=%d\n",
+		(int)result);
+
 	/* bail out if it failed */
 	if (result != B_OK)
 		goto error1;
@@ -152,7 +155,10 @@ status_t INIT_ACCELERANT(int the_fd)
 	initialized with this routine) will own the "one true copy" of the list.
 	Everybody else get's a read-only clone.
 	*/
+	debug_printf("matrox_acc: TRACE: before create_mode_list()\n");
 	result = create_mode_list();
+	debug_printf("matrox_acc: TRACE: after create_mode_list() -> result=%d\n",
+		(int)result);
 	if (result != B_OK)
 		goto error1;
 
@@ -161,6 +167,8 @@ status_t INIT_ACCELERANT(int the_fd)
 	   the boot loader's own decoded EDID) -- same shared_info area. If
 	   neither applied, probe DDC, then fall back to a video BIOS replay
 	   via the kernel driver. */
+	debug_printf("matrox_acc: TRACE: before EDID cascade, bypass_edid=%d\n",
+		si->bypass_edid);
 	if (!si->bypass_edid) {
 		if (Matrox_GetEdidInfo(&si->edid_info))
 			si->has_edid = true;
@@ -177,6 +185,8 @@ status_t INIT_ACCELERANT(int the_fd)
 			si->has_edid = true;
 		}
 	}
+	debug_printf("matrox_acc: TRACE: after EDID cascade -> has_edid=%d\n",
+		si->has_edid);
 
 	/*
 	Put the cursor at the start of the frame buffer.  The typical 64x64 4 color
@@ -213,7 +223,9 @@ status_t INIT_ACCELERANT(int the_fd)
 	INIT_BEN(si->cursor.reg_lock);
 
 	/* initialise various cursor stuff - this fills in si->cursor_frame_count */
+	debug_printf("matrox_acc: TRACE: before gx00_crtc_cursor_init()\n");
 	gx00_crtc_cursor_init();
+	debug_printf("matrox_acc: TRACE: after gx00_crtc_cursor_init()\n");
 
 	/*
 	MIL 1/2 cards have a separate buffer for the cursor bitmap inside the
@@ -234,7 +246,9 @@ status_t INIT_ACCELERANT(int the_fd)
 	si->fbc.frame_buffer_dma = (void *)((char *)si->framebuffer_pci+pointer_reservation);
 
 	/* ensure cursor state */
+	debug_printf("matrox_acc: TRACE: before SHOW_CURSOR(false)\n");
 	SHOW_CURSOR(false);
+	debug_printf("matrox_acc: TRACE: after SHOW_CURSOR(false)\n");
 
 	/* ensure DPMS state */
 	si->dpms_flags = B_DPMS_ON;
@@ -243,6 +257,8 @@ status_t INIT_ACCELERANT(int the_fd)
 	result = B_OK;
 	/* ensure that INIT_ACCELERANT won't be executed again (copies should be clones) */
 	si->accelerant_in_use = true;
+	debug_printf("matrox_acc: TRACE: INIT_ACCELERANT() leave, result=%d\n",
+		(int)result);
 	goto error0;
 
 error1:
