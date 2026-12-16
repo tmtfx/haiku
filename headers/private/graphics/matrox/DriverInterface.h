@@ -73,7 +73,12 @@ enum {
 	GX00_SET_PCI,
 	GX00_DEVICE_NAME,
 	GX00_RUN_INTERRUPTS,
-	GX00_GET_EDID
+	GX00_GET_EDID,
+	// Multi-GPU: whether this device owns the boot loader's
+	// FRAME_BUFFER_BOOT_INFO (see boot_primary_ownership.h). Only the
+	// kernel driver can call get_boot_item(), so the accelerant asks via
+	// this ioctl. Returns a single bool.
+	GX00_IS_BOOT_PRIMARY
 };
 
 /* max. number of overlay buffers */
