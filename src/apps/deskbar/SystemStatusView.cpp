@@ -430,18 +430,19 @@ TSystemStatusView::Draw(BRect updateRect)
 void
 TSystemStatusView::Pulse()
 {
-	// The window pulses every 500ms so the CPU bars can refresh at twice
-	// the original 1Hz cadence; network stays at the original rate by only
-	// updating every other tick, and memory is halved by updating every
-	// fourth tick. CPU and network already derive their values from actual
-	// elapsed wall-clock time, so sampling them at a different cadence
-	// doesn't affect the numbers, only how often they're refreshed.
+	// The window pulses every 250ms, the same cadence ProcessController uses
+	// for its CPU bars, so this view's CPU bars refresh just as smoothly.
+	// Network and memory keep their original, slower cadences (1Hz and
+	// 0.5Hz respectively) by only updating every 4th/8th tick. CPU and
+	// network already derive their values from actual elapsed wall-clock
+	// time, so sampling them at a different cadence doesn't affect the
+	// numbers, only how often they're refreshed.
 	fPulseCount++;
 
 	_UpdateCPU();
-	if (fPulseCount % 2 == 0)
-		_UpdateNetwork();
 	if (fPulseCount % 4 == 0)
+		_UpdateNetwork();
+	if (fPulseCount % 8 == 0)
 		_UpdateMemory();
 
 	Invalidate();
