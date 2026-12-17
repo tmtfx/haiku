@@ -35,6 +35,22 @@ else
 fi
 
 CONFIGURE_SCRIPT="$HAIKU_ROOT/configure"
+
+# Se si usa --build-cross-tools e non è già stato specificato un -j,
+# aggiungi automaticamente -j$(nproc) per parallelizzare la compilazione
+ARGS=("$@")
+has_build_cross_tools=0
+has_j=0
+for arg in "${ARGS[@]}"; do
+	case "$arg" in
+		--build-cross-tools) has_build_cross_tools=1 ;;
+		-j*) has_j=1 ;;
+	esac
+done
+if [ $has_build_cross_tools -eq 1 ] && [ $has_j -eq 0 ]; then
+	ARGS+=("-j$(nproc)")
+fi
+
 START_TIME=$(date +%s)
 LOG_FILE="/tmp/haiku_configure_$$.log"
 PHASES_LOG="/tmp/haiku_phases_$$.log"
@@ -133,20 +149,20 @@ show_log_lines() {
 
 # Intestazione
 echo -e "${BOLD}${BLUE}╔════════════════════════════════════════════════════════════════╗${NC}"
-echo -e "${BLUE}║${NC}  Haiku Configure - Monitoraggio Live"
+echo -e "${BLUE}║${NC}  Orthros Configure - Monitoraggio Live"
 echo -e "${BLUE}║${NC}  $(date '+%Y-%m-%d %H:%M:%S')"
 echo -e "${BOLD}${BLUE}╚════════════════════════════════════════════════════════════════╝${NC}"
 echo ""
-echo -e "${CYAN}Parametri:${NC} $@"
+echo -e "${CYAN}Parametri:${NC} ${ARGS[@]}"
 echo -e "${CYAN}Log:${NC} $LOG_FILE"
 echo ""
 
 # Avvia il configure
-"$CONFIGURE_SCRIPT" "$@" > "$LOG_FILE" 2>&1 &
+"$CONFIGURE_SCRIPT" "${ARGS[@]}" > "$LOG_FILE" 2>&1 &
 configure_pid=$!
 
 # Mostra il numero iniziale di parametri
-arch_count=$(echo "$@" | grep -o -- "--build-cross-tools" | wc -l)
+arch_count=$(echo "${ARGS[@]}" | grep -o -- "--build-cross-tools" | wc -l)
 if [ $arch_count -eq 0 ]; then
 	arch_count=1
 fi
@@ -209,9 +225,9 @@ if [ $exit_code -eq 0 ]; then
 		echo -e "${CYAN}Prossimi passi:${NC}"
 		
 		# Determina l'architettura
-		if echo "$@" | grep -q "x86_64"; then
+		if echo "${ARGS[@]}" | grep -q "x86_64"; then
 			echo -e "  ${BOLD}cd generated.x86_64${NC}"
-		elif echo "$@" | grep -q "x86_gcc2"; then
+		elif echo "${ARGS[@]}" | grep -q "x86_gcc2"; then
 			echo -e "  ${BOLD}cd generated.x86_gcc2${NC}"
 		else
 			echo -e "  ${BOLD}cd generated.*${NC}"
