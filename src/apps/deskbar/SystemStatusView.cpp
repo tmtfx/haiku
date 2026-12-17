@@ -87,6 +87,7 @@ TSystemStatusView::TSystemStatusView()
 	fMaxSendRate(0.0),
 	fReceivePercent(0.0f),
 	fSendPercent(0.0f),
+	fPulseCount(0),
 	fLastCPUTime(0),
 	fBrandLogo(NULL)
 {
@@ -429,9 +430,20 @@ TSystemStatusView::Draw(BRect updateRect)
 void
 TSystemStatusView::Pulse()
 {
-	_UpdateMemory();
-	_UpdateNetwork();
+	// The window pulses every 500ms so the CPU bars can refresh at twice
+	// the original 1Hz cadence; network stays at the original rate by only
+	// updating every other tick, and memory is halved by updating every
+	// fourth tick. CPU and network already derive their values from actual
+	// elapsed wall-clock time, so sampling them at a different cadence
+	// doesn't affect the numbers, only how often they're refreshed.
+	fPulseCount++;
+
 	_UpdateCPU();
+	if (fPulseCount % 2 == 0)
+		_UpdateNetwork();
+	if (fPulseCount % 4 == 0)
+		_UpdateMemory();
+
 	Invalidate();
 }
 

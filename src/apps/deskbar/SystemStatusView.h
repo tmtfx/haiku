@@ -53,6 +53,8 @@ private:
 			float			fReceivePercent;
 			float			fSendPercent;
 
+			uint32			fPulseCount;
+
 			uint32			fCPUCount;
 			bigtime_t*		fPreviousActiveTime;
 			bigtime_t		fLastCPUTime;

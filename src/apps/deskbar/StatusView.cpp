@@ -182,7 +182,10 @@ TReplicantTray::AttachedToWindow()
 	AdoptParentColors();
 	SetDrawingMode(B_OP_COPY);
 
-	Window()->SetPulseRate(1000000);
+	// 500ms base tick: lets TSystemStatusView::Pulse() refresh its CPU bars
+	// at twice the rate while still updating network/memory at their
+	// original/halved cadence via internal counters.
+	Window()->SetPulseRate(500000);
 
 	fTrayPadding = ceilf(be_control_look->ComposeSpacing(kTrayPadding) / 2);
 	fClockMargin = fTrayPadding * 4;
