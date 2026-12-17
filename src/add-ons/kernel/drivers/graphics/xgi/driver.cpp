@@ -54,12 +54,14 @@
  * XFree86 introduced a materially different "License 1.1" with a
  * GPLv2-incompatible acknowledgment clause. The permission text actually
  * written in 1998-99, reproduced below, predates and lacks that clause:
- * it is the license SPDX catalogs as HPND, not XFree86-1.1.
- * VOLARI_CURSOR_SHAPE_SIZE/maxPixelClock reference xgi.h:453 and the
- * compute_vclk() range (xgi_dac.c:66-167); those are Copyright (C)
- * 2001-2004 Thomas Winischhofer and licensed BSD-3-Clause. Neither is
- * MIT (an earlier commit in this module's history mistakenly assumed
- * this reference driver was MIT-licensed throughout; it is not).
+ * it is the license SPDX catalogs as HPND, not XFree86-1.1. The
+ * XGI_WAIT_VRETRACE ioctl ports vWaitCRT1VerticalRetrace()
+ * (xgi_dac.c:633-657), and VOLARI_CURSOR_SHAPE_SIZE/maxPixelClock
+ * reference xgi.h:453 and the compute_vclk() range (xgi_dac.c:66-167);
+ * those are Copyright (C) 2001-2004 Thomas Winischhofer and licensed
+ * BSD-3-Clause. Neither is MIT (an earlier commit in this module's
+ * history mistakenly assumed this reference driver was MIT-licensed
+ * throughout; it is not).
  *
  * Redistribution and use in source and binary forms, with or without
  * modification, are permitted provided that the following conditions
@@ -118,6 +120,8 @@
 #include <PCI.h>
 #include <driver_settings.h>
 #include <graphic_driver.h>
+#include <lock.h>
+#include <util/AutoLock.h>
 #include <malloc.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -149,6 +153,14 @@ struct DeviceInfo {
 static DeviceInfo		gDeviceInfo[MAX_DEVICES];
 static const char*		gDeviceNames[MAX_DEVICES + 1];
 static pci_module_info*	gPCI;
+
+/* Serializes the "check openCount, init/uninit_device, update openCount"
+ * sequence in device_open()/device_free() across all devices. Without it,
+ * two concurrent opens/closes of the same device could race past the
+ * openCount == 0 check together (double init_device()) or past the
+ * decrement-to-zero check together (uninit_device() torn down under a
+ * handle still relying on sharedInfo/regs/frameBuffer). */
+static mutex gDeviceOpenLock = MUTEX_INITIALIZER("xgi device open/close");
 
 static xgi_settings gSettings = {
 	XGI_ACCELERANT_NAME,
@@ -390,6 +402,19 @@ map_device(DeviceInfo& device)
 
 	uint32 vramSize = fbSize;
 	unlock_and_detect_vram(device, vramSize);
+
+	/* SR14 can report more VRAM than BAR0 actually apertures (e.g. a board
+	 * with less VRAM physically wired than the chip's memory-config field
+	 * supports, or a BIOS/bridge that sized BAR0 down). Mapping more than
+	 * the BAR's own size reads/writes physical memory beyond the aperture -
+	 * whatever happens to be next in the PCI address space - instead of
+	 * failing cleanly. */
+	if (vramSize > fbSize) {
+		XGI_TRACE("map_device: SR14 reports %" B_PRIu32 " MB but BAR0 is only "
+			"%" B_PRIu32 " MB - capping to BAR0 size\n",
+			(uint32)(vramSize / (1024 * 1024)), (uint32)(fbSize / (1024 * 1024)));
+		vramSize = fbSize;
+	}
 
 	XGI_TRACE("map_device BAR0 fb=0x%" B_PRIxPHYSADDR " size=%" B_PRIu32
 		" BAR1 regs=0x%" B_PRIxPHYSADDR " size=%" B_PRIu32 "\n",
@@ -826,6 +851,8 @@ device_open(const char* name, uint32 flags, void** cookie)
 	if (device == NULL)
 		return B_ENTRY_NOT_FOUND;
 
+	MutexLocker locker(gDeviceOpenLock);
+
 	if (device->openCount == 0) {
 		/* Enable PCI Bus Mastering, Memory Space, and I/O Space */
 		uint16 command = gPCI->read_pci_config(device->pciInfo.bus,
@@ -858,6 +885,8 @@ device_free(void* cookie)
 	DeviceInfo* device = (DeviceInfo*)cookie;
 	if (device == NULL)
 		return B_BAD_VALUE;
+
+	MutexLocker locker(gDeviceOpenLock);
 
 	if (device->openCount > 0)
 		device->openCount--;
@@ -935,6 +964,40 @@ device_ioctl(void* cookie, uint32 msg, void* buf, size_t len)
 			bool isPrimary = boot_framebuffer_belongs_to_this_device(
 				&device->pciInfo);
 			return user_memcpy(buf, &isPrimary, sizeof(bool));
+		}
+
+		case XGI_WAIT_VRETRACE: {
+			XgiWaitVretrace wv;
+			if (user_memcpy(&wv, buf, sizeof(wv)) != B_OK)
+				return B_BAD_ADDRESS;
+			if (wv.magic != XGI_PRIVATE_DATA_MAGIC)
+				return B_BAD_VALUE;
+
+			/* Porting of vWaitCRT1VerticalRetrace() (xf86-video-xgi's
+			 * xgi_dac.c:633-657): wait for a full retrace cycle (not yet in retrace
+			 * -> enters retrace -> exits retrace) via the standard VGA
+			 * Input Status 1 register, bit 3 (IS_BIT_VERT_ACTIVE). Done
+			 * here in-kernel, with a single direct in8() per poll, instead
+			 * of one GET_PIO ioctl round-trip per poll (up to ~131000 of
+			 * them from the accelerant side) and bounded by wall-clock
+			 * time rather than a raw iteration count, so it costs the
+			 * same regardless of CPU speed. */
+			uint16 relIO = device->sharedInfo->ioBase;
+			uint16 pStat = (relIO != 0) ? (relIO + 0x5A) : 0x3DA;
+
+			bigtime_t deadline = system_time() + 50000;	/* 50ms: >1 frame
+				even at a 20Hz refresh, which is already far below any
+				real display mode */
+			while (!(in8(pStat) & 0x08)) {
+				if (system_time() >= deadline)
+					break;
+			}
+			deadline = system_time() + 50000;
+			while (in8(pStat) & 0x08) {
+				if (system_time() >= deadline)
+					break;
+			}
+			return B_OK;
 		}
 
 		default:
