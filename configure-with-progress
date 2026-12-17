@@ -32,6 +32,22 @@ else
 fi
 
 CONFIGURE_SCRIPT="$HAIKU_ROOT/configure"
+
+# Se si usa --build-cross-tools e non è già stato specificato un -j,
+# aggiungi automaticamente -j$(nproc) per parallelizzare la compilazione
+ARGS=("$@")
+has_build_cross_tools=0
+has_j=0
+for arg in "${ARGS[@]}"; do
+	case "$arg" in
+		--build-cross-tools) has_build_cross_tools=1 ;;
+		-j*) has_j=1 ;;
+	esac
+done
+if [ $has_build_cross_tools -eq 1 ] && [ $has_j -eq 0 ]; then
+	ARGS+=("-j$(nproc)")
+fi
+
 START_TIME=$(date +%s)
 CURRENT_PHASE=""
 TOTAL_PHASES=0
@@ -151,7 +167,7 @@ echo -e "${BOLD}${BLUE}╚══════════════════
 echo ""
 
 # Mostra i parametri
-echo -e "${CYAN}Parametri:${NC} $@"
+echo -e "${CYAN}Parametri:${NC} ${ARGS[@]}"
 echo ""
 
 # Mostra le fasi
@@ -166,7 +182,7 @@ print_status "Avvio della configurazione..." "⏳" "$BLUE"
 show_progress 1 "Validazione prerequisiti..."
 
 # Redireziona l'output del configure al log file
-"$CONFIGURE_SCRIPT" "$@" > "$LOG_FILE" 2>&1 &
+"$CONFIGURE_SCRIPT" "${ARGS[@]}" > "$LOG_FILE" 2>&1 &
 configure_pid=$!
 
 # Monitora il progresso
@@ -186,7 +202,7 @@ while kill -0 $configure_pid 2>/dev/null; do
 	
 	if grep -q "build_cross_tools\|Configuring\|Making cross" "$LOG_FILE" 2>/dev/null; then
 		# Estrai l'architettura che si sta compilando
-		local current_arch=$(grep -oE "cross-tools-[a-z0-9_]+" "$LOG_FILE" | tail -1 | sed 's/cross-tools-//')
+		current_arch=$(grep -oE "cross-tools-[a-z0-9_]+" "$LOG_FILE" | tail -1 | sed 's/cross-tools-//')
 		show_progress 4 "Compilazione cross-tools${current_arch:+ ($current_arch)}..."
 	fi
 	
