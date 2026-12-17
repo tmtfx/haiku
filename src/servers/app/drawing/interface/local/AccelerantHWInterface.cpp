@@ -1505,13 +1505,23 @@ AccelerantHWInterface::GetDriverPath(BString& string)
 	used by ati, sm750, and others). virtio names its devices with a
 	plain incrementing index instead, so this returns B_NOT_SUPPORTED for
 	it (and for vesa/framebuffer, which have no fixed PCI identity at all).
+
+	Prefers the pinned device path set by the multi-GPU constructor (the
+	exact /dev/graphics path ScreenManager opened this instance with)
+	over GetDriverPath(), which round-trips through the accelerant's
+	B_GET_ACCELERANT_CLONE_INFO hook -- radeon_hd has that hook commented
+	out (never implemented the clone-accelerant feature at all), so
+	GetDriverPath() always fails for it and this would otherwise always
+	return B_NOT_SUPPORTED for a radeon_hd screen, regardless of its real
+	PCI location. Falls back to GetDriverPath() when unpinned (the legacy
+	no-arg constructor, e.g. vesa/framebuffer).
 */
 status_t
 AccelerantHWInterface::GetPciLocation(uint8* bus, uint8* device,
 	uint8* function)
 {
-	BString path;
-	if (GetDriverPath(path) != B_OK)
+	BString path = DevicePath();
+	if (path.IsEmpty() && GetDriverPath(path) != B_OK)
 		return B_NOT_SUPPORTED;
 
 	int32 length = path.Length();
