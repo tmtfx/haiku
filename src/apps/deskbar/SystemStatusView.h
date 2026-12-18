@@ -31,6 +31,7 @@ public:
 private:
 			void			_UpdateMemory();
 			void			_UpdateNetwork();
+			void			_UpdateNetworkStatus();
 			void			_UpdateCPU();
 			void			_ShowNetworkMenu(BPoint screenWhere);
 			void			_ShowInterfaceInfo(const char* name);
@@ -39,6 +40,7 @@ private:
 			void			_DrawBar(BRect rect, float percent, rgb_color color);
 			void			_DrawVerticalBar(BRect rect, float percent,
 								rgb_color color);
+			void			_DrawNetworkStatusSymbol(BRect rect);
 			void			_DrawChip(BRect rect);
 			void			_LoadBrandLogo();
 			void			_DrawSectionLabel(const char* text, float left,
@@ -57,6 +59,7 @@ private:
 
 			float			fReceivePercent;
 			float			fSendPercent;
+			int32			fNetworkStatus;
 
 			uint32			fPulseCount;
 

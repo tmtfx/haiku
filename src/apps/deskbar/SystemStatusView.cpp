@@ -119,6 +119,7 @@ TSystemStatusView::TSystemStatusView()
 	fMaxSendRate(0.0),
 	fReceivePercent(0.0f),
 	fSendPercent(0.0f),
+	fNetworkStatus(kIfaceStatusUnknown),
 	fPulseCount(0),
 	fLastCPUTime(0),
 	fBrandLogo(NULL)
@@ -152,6 +153,7 @@ TSystemStatusView::TSystemStatusView()
 	// against instead of reporting a bogus spike.
 	_UpdateMemory();
 	_UpdateNetwork();
+	_UpdateNetworkStatus();
 	_UpdateCPU();
 }
 
@@ -364,6 +366,11 @@ TSystemStatusView::Draw(BRect updateRect)
 	float networkTop = top;
 
 	_DrawSectionLabel(B_TRANSLATE("Network"), left, top + baseline);
+
+	float statusSymbolSize = labelHeight - 2.0f;
+	_DrawNetworkStatusSymbol(BRect(right - statusSymbolSize, top + 1.0f,
+		right, top + 1.0f + statusSymbolSize));
+
 	top += labelHeight + kRowGap;
 
 	BFont tagFont(be_plain_font);
@@ -492,8 +499,10 @@ TSystemStatusView::Pulse()
 	fPulseCount++;
 
 	_UpdateCPU();
-	if (fPulseCount % 4 == 0)
+	if (fPulseCount % 4 == 0) {
 		_UpdateNetwork();
+		_UpdateNetworkStatus();
+	}
 	if (fPulseCount % 8 == 0)
 		_UpdateMemory();
 
@@ -567,6 +576,30 @@ TSystemStatusView::_UpdateNetwork()
 	fLastBytesReceived = bytesReceived;
 	fLastBytesSent = bytesSent;
 	fLastNetworkTime = now;
+}
+
+
+void
+TSystemStatusView::_UpdateNetworkStatus()
+{
+	// Same per-interface status NetworkStatusView computes, reduced to the
+	// best one found, exactly like NetworkStatusView::Draw() does to pick
+	// which single tray icon/dot color to show.
+	int32 status = kIfaceStatusNoLink;
+
+	BNetworkRoster& roster = BNetworkRoster::Default();
+	BNetworkInterface interface;
+	uint32 cookie = 0;
+	while (roster.GetNextInterface(&cookie, interface) == B_OK) {
+		if ((interface.Flags() & IFF_LOOPBACK) != 0)
+			continue;
+
+		int32 interfaceStatus = _DetermineInterfaceStatus(interface);
+		if (interfaceStatus > status)
+			status = interfaceStatus;
+	}
+
+	fNetworkStatus = status;
 }
 
 
@@ -766,6 +799,49 @@ TSystemStatusView::_DrawVerticalBar(BRect rect, float percent, rgb_color color)
 		SetHighColor(color);
 		FillRect(fillRect);
 	}
+}
+
+
+void
+TSystemStatusView::_DrawNetworkStatusSymbol(BRect rect)
+{
+	// Same three-way meaning as NetworkStatus's own dot colors: green for
+	// a fully up and configured interface (its green dot / kStatusReady),
+	// dark gray for a device that's on but not yet passing traffic (its
+	// gray dot / kStatusLinkNoConfig or kStatusConnecting), red when none
+	// of the interfaces have an active link (kStatusNoLink/kStatusUnknown).
+	SetDrawingMode(B_OP_OVER);
+
+	if (fNetworkStatus == kIfaceStatusReady) {
+		SetHighColor(20, 170, 40);
+		SetPenSize(2.0f);
+		BPoint bottom(rect.left + rect.Width() * 0.35f, rect.bottom - 1);
+		StrokeLine(BPoint(rect.left, rect.top + rect.Height() * 0.55f),
+			bottom);
+		StrokeLine(bottom, BPoint(rect.right, rect.top + 1));
+	} else if (fNetworkStatus == kIfaceStatusLinkNoConfig
+			|| fNetworkStatus == kIfaceStatusConnecting) {
+		SetHighColor(90, 90, 90);
+		SetPenSize(1.5f);
+		float midY = rect.top + rect.Height() / 2.0f;
+		float width = rect.Width();
+		BPoint points[6];
+		points[0].Set(rect.left, midY);
+		points[1].Set(rect.left + width * 0.25f, midY);
+		points[2].Set(rect.left + width * 0.4f, rect.top);
+		points[3].Set(rect.left + width * 0.6f, rect.bottom);
+		points[4].Set(rect.left + width * 0.75f, midY);
+		points[5].Set(rect.right, midY);
+		for (int32 i = 0; i < 5; i++)
+			StrokeLine(points[i], points[i + 1]);
+	} else {
+		SetHighColor(210, 30, 30);
+		SetPenSize(2.0f);
+		StrokeLine(BPoint(rect.left, rect.top), BPoint(rect.right, rect.bottom));
+		StrokeLine(BPoint(rect.left, rect.bottom), BPoint(rect.right, rect.top));
+	}
+
+	SetPenSize(1.0f);
 }
 
 
