@@ -160,10 +160,41 @@ monitor_build() {
 }
 
 # Intestazione
-echo -e "${BOLD}${BLUE}╔════════════════════════════════════════════════════════════════╗${NC}"
-echo -e "${BLUE}║${NC}  Haiku Configure con Barra di Progresso"
-echo -e "${BLUE}║${NC}  $(date '+%Y-%m-%d %H:%M:%S')"
-echo -e "${BOLD}${BLUE}╚════════════════════════════════════════════════════════════════╝${NC}"
+W=64
+TITLE="Orthros Configure con Barra di Progresso"
+TS="$(date '+%Y-%m-%d %H:%M:%S')"
+
+# Crea una stringa di W spazi e sostituisce ogni spazio con '═'
+printf -v border_line '%*s' "$W" ''
+border_line="${border_line// /═}"
+
+pad_line() {
+  local text="$1"
+  # 2 spazi fissi a sinistra dopo '║', quindi spazio disponibile = W - 2
+  local inner_max=$(( W - 2 ))
+  local len=${#text}
+
+  # Se il testo supera inner_max, lo tronca per non rompere il bordo destro
+  if (( len > inner_max )); then
+    text="${text:0:inner_max}"
+    len=${#text}
+  fi
+
+  local pad=$(( inner_max - len ))
+  printf "%b║%b  %s%*s%b║%b\n" \
+    "$BLUE" "$NC" "$text" "$pad" "" "$BOLD$BLUE" "$NC"
+}
+
+printf "%b╔%s╗%b\n" "$BOLD$BLUE" "$border_line" "$NC"
+pad_line "$TITLE"
+pad_line "$TS"
+printf "%b╚%s╝%b\n" "$BOLD$BLUE" "$border_line" "$NC"
+
+# oppure con echo -e non viene allineato
+# echo -e "${BOLD}${BLUE}╔════════════════════════════════════════════════════════════════╗${NC}"
+# echo -e "${BLUE}║${NC}  Orthros Configure con Barra di Progresso                    ${BOLD}${BLUE}║${NC}"
+# echo -e "${BLUE}║${NC}  $(date '+%Y-%m-%d %H:%M:%S')                                             ${BOLD}${BLUE}║${NC}"
+# echo -e "${BOLD}${BLUE}╚════════════════════════════════════════════════════════════════╝${NC}"
 echo ""
 
 # Mostra i parametri
@@ -188,25 +219,25 @@ configure_pid=$!
 # Monitora il progresso
 while kill -0 $configure_pid 2>/dev/null; do
 	# Controlla le varie fasi leggendo il log
-	if grep -q "python.*--version" "$LOG_FILE" 2>/dev/null; then
+	if grep -aq "python.*--version" "$LOG_FILE" 2>/dev/null; then
 		show_progress 1 "Validazione prerequisiti..."
 	fi
-	
-	if grep -q "HOST_PLATFORM" "$LOG_FILE" 2>/dev/null; then
+
+	if grep -aq "HOST_PLATFORM" "$LOG_FILE" 2>/dev/null; then
 		show_progress 2 "Impostazione variabili..."
 	fi
-	
-	if grep -q "targetArchs\|determinating" "$LOG_FILE" 2>/dev/null; then
+
+	if grep -aq "targetArchs\|determinating" "$LOG_FILE" 2>/dev/null; then
 		show_progress 3 "Determinazione architetture..."
 	fi
-	
-	if grep -q "build_cross_tools\|Configuring\|Making cross" "$LOG_FILE" 2>/dev/null; then
+
+	if grep -aq "build_cross_tools\|Configuring\|Making cross" "$LOG_FILE" 2>/dev/null; then
 		# Estrai l'architettura che si sta compilando
-		current_arch=$(grep -oE "cross-tools-[a-z0-9_]+" "$LOG_FILE" | tail -1 | sed 's/cross-tools-//')
+		current_arch=$(grep -aoE "cross-tools-[a-z0-9_]+" "$LOG_FILE" | tail -1 | sed 's/cross-tools-//')
 		show_progress 4 "Compilazione cross-tools${current_arch:+ ($current_arch)}..."
 	fi
-	
-	if grep -q "BuildConfig\|Jamfile" "$LOG_FILE" 2>/dev/null; then
+
+	if grep -aq "BuildConfig\|Jamfile" "$LOG_FILE" 2>/dev/null; then
 		show_progress 5 "Generazione file di build..."
 	fi
 	
@@ -231,7 +262,7 @@ if [ $exit_code -eq 0 ]; then
 	echo ""
 	
 	# Estrai informazioni utili dal log
-	if grep -q "Configured successfully!" "$LOG_FILE"; then
+	if grep -aq "Configured successfully!" "$LOG_FILE"; then
 		echo -e "${CYAN}Prossimo passo:${NC}"
 		echo -e "  ${BOLD}cd generated.x86_64 && jam -q${NC}"
 	fi

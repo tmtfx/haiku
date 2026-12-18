@@ -76,40 +76,40 @@ extract_phase_from_log() {
 	local log_file=$1
 	
 	# Controlla vari pattern nel log per determinare la fase
-	if grep -q "build_cross_tools_gcc4" "$log_file" 2>/dev/null; then
+	if grep -aq "build_cross_tools_gcc4" "$log_file" 2>/dev/null; then
 		# Estrai l'architettura
-		local arch=$(grep -oE "build_cross_tools_gcc4.*" "$log_file" | head -1 | sed 's/.*cross-tools_gcc4 \([^ ]*\).*/\1/' | sed 's/-..haiku.*//')
+		local arch=$(grep -aoE "build_cross_tools_gcc4.*" "$log_file" | head -1 | sed 's/.*cross-tools_gcc4 \([^ ]*\).*/\1/' | sed 's/-..haiku.*//')
 		echo "Building cross-tools (GCC 4) - $arch"
 		return 0
 	fi
-	
-	if grep -q "Configuring binutils" "$log_file" 2>/dev/null; then
+
+	if grep -aq "Configuring binutils" "$log_file" 2>/dev/null; then
 		echo "Building cross-tools (binutils)"
 		return 0
 	fi
-	
-	if grep -q "Building cross" "$log_file" 2>/dev/null; then
-		local arch=$(grep -oE "cross-tools-[a-z0-9_]+" "$log_file" | sed 's/cross-tools-//' | tail -1)
+
+	if grep -aq "Building cross" "$log_file" 2>/dev/null; then
+		local arch=$(grep -aoE "cross-tools-[a-z0-9_]+" "$log_file" | sed 's/cross-tools-//' | tail -1)
 		echo "Building cross-tools${arch:+ ($arch)}"
 		return 0
 	fi
-	
-	if grep -q "Configuring gcc" "$log_file" 2>/dev/null; then
+
+	if grep -aq "Configuring gcc" "$log_file" 2>/dev/null; then
 		echo "Building cross-tools (GCC)"
 		return 0
 	fi
-	
-	if grep -q "Generating BuildConfig" "$log_file" 2>/dev/null; then
+
+	if grep -aq "Generating BuildConfig" "$log_file" 2>/dev/null; then
 		echo "Generating BuildConfig and Jamfile"
 		return 0
 	fi
-	
-	if grep -q "Configured successfully" "$log_file" 2>/dev/null; then
+
+	if grep -aq "Configured successfully" "$log_file" 2>/dev/null; then
 		echo "Finalizing"
 		return 0
 	fi
-	
-	if tail -1 "$log_file" 2>/dev/null | grep -q "checking\|verifying\|configure"; then
+
+	if tail -1 "$log_file" 2>/dev/null | grep -aq "checking\|verifying\|configure"; then
 		tail -1 "$log_file" | head -c 60
 		return 0
 	fi
@@ -221,7 +221,7 @@ if [ $exit_code -eq 0 ]; then
 	echo ""
 	
 	# Estrai informazioni utili dal log
-	if grep -q "Configured successfully!" "$LOG_FILE"; then
+	if grep -aq "Configured successfully!" "$LOG_FILE"; then
 		echo -e "${CYAN}Prossimi passi:${NC}"
 		
 		# Determina l'architettura
