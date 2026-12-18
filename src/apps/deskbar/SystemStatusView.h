@@ -12,6 +12,7 @@
 
 
 class BBitmap;
+class BNetworkInterface;
 
 class TSystemStatusView : public BView {
 public:
@@ -31,6 +32,10 @@ private:
 			void			_UpdateMemory();
 			void			_UpdateNetwork();
 			void			_UpdateCPU();
+			void			_ShowNetworkMenu(BPoint screenWhere);
+			void			_ShowInterfaceInfo(const char* name);
+	static	int32			_DetermineInterfaceStatus(
+								const BNetworkInterface& interface);
 			void			_DrawBar(BRect rect, float percent, rgb_color color);
 			void			_DrawVerticalBar(BRect rect, float percent,
 								rgb_color color);
@@ -66,6 +71,7 @@ private:
 			BBitmap*		fBrandLogo;
 
 			BRect			fChipRect;
+			BRect			fNetworkRect;
 };
 
 

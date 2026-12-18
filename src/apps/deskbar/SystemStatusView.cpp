@@ -10,16 +10,22 @@
 
 #include <algorithm>
 
+#include <net/if.h>
+
+#include <Alert.h>
 #include <Bitmap.h>
 #include <Catalog.h>
 #include <Font.h>
 #include <IconUtils.h>
 #include <InterfaceDefs.h>
+#include <MenuItem.h>
 #include <Message.h>
 #include <NetworkInterface.h>
 #include <NetworkRoster.h>
 #include <OS.h>
+#include <PopUpMenu.h>
 #include <Screen.h>
+#include <TextView.h>
 #include <Window.h>
 
 #include <cpu_type.h>
@@ -60,6 +66,32 @@ static const rgb_color kProcessorColor = {100, 140, 230, 255};
 // Network bar colors, reused from ActivityMonitor's NetworkUsageDataSource.
 static const rgb_color kSendColor = {200, 220, 0, 255};
 static const rgb_color kReceiveColor = {200, 150, 0, 255};
+
+// Clicking the Network section pops up a menu listing the connected network
+// interfaces, same list NetworkStatus shows (minus its wireless-network,
+// preferences and quit entries). Picking one shows the same IP/broadcast/
+// netmask info NetworkStatus's own menu item shows.
+static const uint32 kMsgShowNetworkInfo = 'shni';
+
+// Mirrors networkstatus's kStatus* enum/order (NetworkStatusView.h), kept as
+// a local copy since that app's headers aren't shared with Deskbar.
+enum {
+	kIfaceStatusUnknown = 0,
+	kIfaceStatusNoLink,
+	kIfaceStatusLinkNoConfig,
+	kIfaceStatusConnecting,
+	kIfaceStatusReady,
+
+	kIfaceStatusCount
+};
+
+static const char* kIfaceStatusDescriptions[] = {
+	B_TRANSLATE("Unknown"),
+	B_TRANSLATE("No link"),
+	B_TRANSLATE("No stateful configuration"),
+	B_TRANSLATE("Configuring"),
+	B_TRANSLATE("Connected")
+};
 
 
 static rgb_color
@@ -244,6 +276,14 @@ TSystemStatusView::MouseDown(BPoint where)
 		return;
 	}
 
+	if (fNetworkRect.Contains(where)) {
+		BPoint screenWhere(where);
+		ConvertToScreen(&screenWhere);
+
+		_ShowNetworkMenu(screenWhere);
+		return;
+	}
+
 	BView::MouseDown(where);
 }
 
@@ -253,6 +293,13 @@ TSystemStatusView::MessageReceived(BMessage* message)
 {
 	if (HandleProcessMenuMessage(message))
 		return;
+
+	if (message->what == kMsgShowNetworkInfo) {
+		const char* name;
+		if (message->FindString("interface", &name) == B_OK)
+			_ShowInterfaceInfo(name);
+		return;
+	}
 
 	BView::MessageReceived(message);
 }
@@ -314,6 +361,8 @@ TSystemStatusView::Draw(BRect updateRect)
 		_ColorForPercent(fMemoryPercent));
 	top += kBarHeight + kSectionGap;
 
+	float networkTop = top;
+
 	_DrawSectionLabel(B_TRANSLATE("Network"), left, top + baseline);
 	top += labelHeight + kRowGap;
 
@@ -344,6 +393,9 @@ TSystemStatusView::Draw(BRect updateRect)
 	_DrawBar(BRect(barLeft, top + (labelHeight - kBarHeight) / 2.0f, right,
 		top + (labelHeight - kBarHeight) / 2.0f + kBarHeight),
 		fReceivePercent, kReceiveColor);
+
+	fNetworkRect = BRect(left, networkTop, right, top + labelHeight);
+
 	top += labelHeight + kSectionGap;
 
 	SetFont(be_plain_font);
@@ -515,6 +567,117 @@ TSystemStatusView::_UpdateNetwork()
 	fLastBytesReceived = bytesReceived;
 	fLastBytesSent = bytesSent;
 	fLastNetworkTime = now;
+}
+
+
+void
+TSystemStatusView::_ShowNetworkMenu(BPoint screenWhere)
+{
+	// Same interface listing NetworkStatusView::MouseDown() puts at the top
+	// of its popup menu, minus the wireless-network, preferences and quit
+	// entries that don't apply here.
+	BPopUpMenu* menu = new BPopUpMenu(B_EMPTY_STRING, false, false);
+	menu->SetAsyncAutoDestruct(true);
+	menu->SetFont(be_plain_font);
+
+	BNetworkRoster& roster = BNetworkRoster::Default();
+	BNetworkInterface interface;
+	uint32 cookie = 0;
+	int32 count = 0;
+	while (roster.GetNextInterface(&cookie, interface) == B_OK) {
+		if ((interface.Flags() & IFF_LOOPBACK) != 0)
+			continue;
+
+		BString label = interface.Name();
+		label += ": ";
+		label += kIfaceStatusDescriptions[_DetermineInterfaceStatus(interface)];
+
+		BMessage* info = new BMessage(kMsgShowNetworkInfo);
+		info->AddString("interface", interface.Name());
+		menu->AddItem(new BMenuItem(label.String(), info));
+		count++;
+	}
+
+	if (count == 0) {
+		BMenuItem* item = new BMenuItem(
+			B_TRANSLATE("<no network interfaces found>"), NULL);
+		item->SetEnabled(false);
+		menu->AddItem(item);
+	}
+
+	menu->SetTargetForItems(this);
+	menu->Go(screenWhere, true, true, true);
+}
+
+
+void
+TSystemStatusView::_ShowInterfaceInfo(const char* name)
+{
+	// Same info text as NetworkStatusView::_ShowConfiguration().
+	BNetworkInterface interface(name);
+	if (!interface.Exists())
+		return;
+
+	BString text(B_TRANSLATE("%ifaceName information:\n"));
+	text.ReplaceFirst("%ifaceName", name);
+
+	size_t boldLength = text.Length();
+
+	int32 numAddrs = interface.CountAddresses();
+	for (int32 i = 0; i < numAddrs; i++) {
+		BNetworkInterfaceAddress address;
+		interface.GetAddressAt(i, address);
+		switch (address.Address().Family()) {
+			case AF_INET:
+				text << "\n" << B_TRANSLATE("IPv4 address:") << " "
+					<< address.Address().ToString()
+					<< "\n" << B_TRANSLATE("Broadcast:") << " "
+					<< address.Broadcast().ToString()
+					<< "\n" << B_TRANSLATE("Netmask:") << " "
+					<< address.Mask().ToString()
+					<< "\n";
+				break;
+			case AF_INET6:
+				text << "\n" << B_TRANSLATE("IPv6 address:") << " "
+					<< address.Address().ToString()
+					<< "/" << address.Mask().PrefixLength()
+					<< "\n";
+				break;
+			default:
+				break;
+		}
+	}
+
+	BAlert* alert = new BAlert(name, text.String(), B_TRANSLATE("OK"));
+	alert->SetFlags(alert->Flags() | B_CLOSE_ON_ESCAPE);
+	BTextView* view = alert->TextView();
+	BFont font;
+
+	view->SetStylable(true);
+	view->GetFont(&font);
+	font.SetFace(B_BOLD_FACE);
+	view->SetFontAndColor(0, boldLength, &font);
+
+	alert->Go(NULL);
+}
+
+
+/*static*/ int32
+TSystemStatusView::_DetermineInterfaceStatus(const BNetworkInterface& interface)
+{
+	// Same logic as NetworkStatusView::_DetermineInterfaceStatus().
+	uint32 flags = interface.Flags();
+
+	if ((flags & IFF_LINK) == 0)
+		return kIfaceStatusNoLink;
+	if ((flags & (IFF_UP | IFF_LINK | IFF_CONFIGURING)) == IFF_LINK)
+		return kIfaceStatusLinkNoConfig;
+	if ((flags & IFF_CONFIGURING) == IFF_CONFIGURING)
+		return kIfaceStatusConnecting;
+	if ((flags & (IFF_UP | IFF_LINK)) == (IFF_UP | IFF_LINK))
+		return kIfaceStatusReady;
+
+	return kIfaceStatusUnknown;
 }
 
 
