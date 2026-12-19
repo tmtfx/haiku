@@ -23,6 +23,7 @@
 #include <Drivers.h>
 #include <PCI.h>
 #include <OS.h>
+#include <edid.h>
 #include "AGP.h"
 
 #define DRIVER_PREFIX "via"
@@ -76,7 +77,17 @@ enum {
 	ENG_GET_NTH_AGP_INFO,
 	ENG_ENABLE_AGP,
 	ENG_ISA_OUT,
-	ENG_ISA_IN
+	ENG_ISA_IN,
+	/* Retrieve the EDID info, probed via the video BIOS (see
+	   GetEdidFromBIOS() in driver.c) -- used as the last-resort fallback
+	   when neither an override nor the boot loader's own EDID produced
+	   one. */
+	ENG_GET_EDID,
+	// Multi-GPU: whether this device owns the boot loader's
+	// FRAME_BUFFER_BOOT_INFO (see boot_primary_ownership.h). Only the
+	// kernel driver can call get_boot_item(), so the accelerant asks via
+	// this ioctl. Returns a single bool.
+	ENG_IS_BOOT_PRIMARY
 };
 
 /* max. number of overlay buffers */
@@ -312,7 +323,29 @@ typedef struct {
 		uint32 v_ifactor;					/* current 'unclipped' vertical inverse scaling factor */
 	} overlay;
 
+	/* EDID info, see the cascade in driver.c open_hook() and
+	   InitAccelerant.c: via.settings override -> boot loader's decoded
+	   VESA/VBE EDID (if this card is boot-primary) -> video BIOS replay
+	   (GetEdidFromBIOS(), driver.c) -> vga_rom_post (emulated VBIOS POST,
+	   secondary cards only, opt-in). No DDC tier: unlike matrox's
+	   Matrox_GetEdidInfo(), this driver's own engine/i2c.c is dead
+	   template code (register access commented out, carried over from
+	   a different chip family), not a working DDC implementation. */
+	edid1_info	edid_info;
+	bool		has_edid;		/* true = edid_info is populated */
+	bool		bypass_edid;	/* edid_info is an override (via.settings
+									"edid" or B_SET_EDID_INFO): don't
+									probe the BIOS */
+
 } shared_info;
+
+/* Retrieve the EDID info, probed via the video BIOS (see GetEdidFromBIOS()
+   in driver.c) -- used as the last-resort fallback when neither an
+   override nor the boot loader's own EDID produced one. */
+typedef struct {
+	uint32		magic;		/* magic number to make sure the caller groks us */
+	edid1_raw	raw_edid;	/* raw EDID info to obtain */
+} eng_get_edid;
 
 /* Read or write a value in PCI configuration space */
 typedef struct {

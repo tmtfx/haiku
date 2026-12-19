@@ -26,6 +26,21 @@
 #include <stdlib.h> // for strtoXX
 #include "AGP.h"
 
+#include <boot_item.h>
+#include <frame_buffer_console.h>
+#include <boot_primary_ownership.h>
+#include <edid_override.h>
+#include <vga_rom_post.h>
+#ifdef __HAIKU__
+// <drivers/bios.h> refers to "bios_regs" without the "struct" keyword in
+// its own bios_module_info::interrupt member (fine in C++, invalid in
+// this plain C file) -- pre-declare it so the header's own internal use
+// resolves before this file goes on to use the type itself. Same
+// workaround already applied in matrox/driver.c.
+typedef struct bios_regs bios_regs;
+#include <drivers/bios.h>
+#endif
+
 /* this is for the standardized portion of the driver API */
 /* currently only one operation is defined: B_GET_ACCELERANT_SIGNATURE */
 #include <graphic_driver.h>
@@ -46,6 +61,8 @@
 #define MAX_DEVICES	  8
 
 #define DEVICE_FORMAT "%04x_%04x_%02x%02x%02x" // apsed
+
+#define VESA_EDID_BOOT_INFO "vesa_edid/v1"
 
 #define LOG_PREFIX "[VIA Graphics] "
 bool enableDebug = false;
@@ -443,6 +460,95 @@ static uint32 probe_vram(device_info *di)
 	}
 	return detectedVideoRAM;
 }
+
+#ifdef __HAIKU__
+
+static status_t
+GetEdidFromBIOS(edid1_raw* edidRaw)
+{
+	// Get the EDID info from the video BIOS, and return B_OK if successful.
+	// Generic VBE/VESA DDC-via-BIOS service (int 10h, function 4f15h) --
+	// nothing VIA-specific in here, same approach as s3/matrox's own
+	// GetEdidFromBIOS().
+
+#define ADDRESS_SEGMENT(address) ((addr_t)(address) >> 4)
+#define ADDRESS_OFFSET(address) ((addr_t)(address) & 0xf)
+
+	struct bios_module_info* biosModule;
+	status_t status = get_module(B_BIOS_MODULE_NAME, (module_info**)&biosModule);
+	if (status != B_OK)
+		return status;
+
+	bios_state* state;
+	status = biosModule->prepare(&state);
+	if (status != B_OK) {
+		put_module(B_BIOS_MODULE_NAME);
+		return status;
+	}
+
+	struct bios_regs regs = {0};
+	regs.eax = 0x4f15;
+	regs.ebx = 0;			// 0 = report DDC service
+	regs.ecx = 0;
+	regs.es = 0;
+	regs.edi = 0;
+
+	status = biosModule->interrupt(state, 0x10, &regs);
+	if (status == B_OK) {
+		if (regs.eax != 0x4f)
+			status = B_NOT_SUPPORTED;
+		if ((regs.ebx & 3) == 0)
+			status = B_NOT_SUPPORTED;
+	}
+
+	if (status == B_OK) {
+		edid1_raw* edid = (edid1_raw*)biosModule->allocate_mem(state,
+			sizeof(edid1_raw));
+		if (edid == NULL) {
+			status = B_NO_MEMORY;
+			goto out;
+		}
+
+		regs.eax = 0x4f15;
+		regs.ebx = 1;		// 1 = read EDID
+		regs.ecx = 0;
+		regs.edx = 0;
+		regs.es  = ADDRESS_SEGMENT(edid);
+		regs.edi = ADDRESS_OFFSET(edid);
+
+		status = biosModule->interrupt(state, 0x10, &regs);
+		if (status == B_OK) {
+			if (regs.eax != 0x4f) {
+				status = B_NOT_SUPPORTED;
+			} else {
+				uint8 sum = 0;
+				uint8 allOr = 0;
+				uint8* dest = (uint8*)edidRaw;
+				uint8* src = (uint8*)edid;
+
+				for (uint32 j = 0; j < sizeof(*edidRaw); j++) {
+					sum += *src;
+					allOr |= *src;
+					*dest++ = *src++;
+				}
+
+				if (allOr == 0 || sum != 0)
+					status = B_ERROR;
+			}
+		}
+	}
+
+out:
+	biosModule->finish(state);
+	put_module(B_BIOS_MODULE_NAME);
+
+	return status;
+
+#undef ADDRESS_SEGMENT
+#undef ADDRESS_OFFSET
+}
+
+#endif	// __HAIKU__
 
 static status_t map_device(device_info *di)
 {
@@ -870,7 +976,75 @@ static status_t open_hook (const char* name, uint32 flags, void** cookie) {
 	/* device at bus #0, device #0, function #0 holds byte value at byte-index 0xf6 */
 	si->ps.chip_rev = ((*pci_bus->read_pci_config)(0, 0, 0, 0xf6, 1));
 	if (enableDebug) dprintf(LOG_PREFIX "open_hook: Chip Revision reg 0xF6 = 0x%02x\n", si->ps.chip_rev);
-	
+
+	/* EDID override from via.settings ("edid <path>") */
+	si->bypass_edid = load_edid_override("via.settings", &si->edid_info) == B_OK;
+	si->has_edid = si->bypass_edid;
+
+	if (!si->bypass_edid && boot_framebuffer_belongs_to_this_device(&di->pcii)) {
+		// This card is the actual boot-primary display: the bootloader
+		// may already have a decoded EDID from VESA/VBE (frame_buffer_
+		// console.cpp). Multi-GPU: on a secondary card this boot item
+		// belongs to whichever card the boot loader actually used, not
+		// this one -- inheriting it unconditionally steals that other
+		// card's monitor's EDID (confirmed on real hardware for this
+		// same pattern in the ati driver). Falls through to this card's
+		// own GetEdidFromBIOS() path instead.
+		edid1_info* bootEdid = (edid1_info*)get_boot_item(VESA_EDID_BOOT_INFO,
+			NULL);
+		if (bootEdid != NULL) {
+			si->edid_info = *bootEdid;
+			si->bypass_edid = true;
+			si->has_edid = true;
+		}
+	}
+
+	// Multi-GPU: as a last resort for a secondary card with no EDID yet,
+	// try waking it via an emulated VBIOS POST (vga_rom_post) -- gated by
+	// both this driver's own opt-in (via.settings "tryVgaRomPost",
+	// default false: not every machine needs this) and the module's own
+	// global "enable" switch (vga_rom_post.settings). Run for the entry
+	// point's hardware side effects regardless of whether it also
+	// reports a usable EDID; GetEdidFromBIOS() (below, on demand) remains
+	// the normal path.
+	if (!si->has_edid && !boot_framebuffer_belongs_to_this_device(&di->pcii)) {
+		bool tryVgaRomPost = false;
+		void* settingsHandle = load_driver_settings("via.settings");
+		if (settingsHandle != NULL) {
+			tryVgaRomPost = get_driver_boolean_parameter(settingsHandle,
+				"tryVgaRomPost", false, false);
+			unload_driver_settings(settingsHandle);
+		}
+
+		if (tryVgaRomPost) {
+			vga_rom_post_module_info* vgaRomPost;
+			status_t vgaRomPostStatus = get_module(B_VGA_ROM_POST_MODULE_NAME,
+				(module_info**)&vgaRomPost);
+			if (vgaRomPostStatus != B_OK) {
+				if (enableDebug) dprintf(LOG_PREFIX "open_hook: "
+					"vga_rom_post module not available (status=0x%" B_PRIx32
+					"), skipping emulated VBIOS POST\n", vgaRomPostStatus);
+			} else {
+				edid1_raw emulatedEdid;
+				status_t edidStatus = vgaRomPost->get_edid(di->pcii.bus,
+					di->pcii.device, di->pcii.function, &emulatedEdid);
+				if (enableDebug) dprintf(LOG_PREFIX "open_hook: "
+					"vga_rom_post entry point ran (EDID query status=0x%"
+					B_PRIx32 ")\n", edidStatus);
+				if (edidStatus == B_OK) {
+					// vga_rom_post_get_edid() already validates the
+					// header itself before ever returning B_OK. Only
+					// block 0 is available, so don't let edid_decode()
+					// read past it.
+					emulatedEdid.num_sections = 0;
+					edid_decode(&si->edid_info, &emulatedEdid);
+					si->has_edid = true;
+				}
+				put_module(B_VGA_ROM_POST_MODULE_NAME);
+			}
+		}
+	}
+
 	/* map the device */
 	result = map_device(di);
 	if (result < 0){
@@ -1189,7 +1363,38 @@ control_hook (void* dev, uint32 msg, void *buf, size_t len) {
 				RELEASE_BEN(pd->kernel);
    			}
 		} break;
-		
+
+#ifdef __HAIKU__
+		case ENG_GET_EDID: {
+			eng_get_edid ged;
+			if (user_memcpy(&ged, buf, sizeof(eng_get_edid)) < B_OK)
+				return B_BAD_ADDRESS;
+			if (ged.magic == VIA_PRIVATE_DATA_MAGIC) {
+				edid1_raw rawEdid;
+				status_t status = GetEdidFromBIOS(&rawEdid);
+				if (status == B_OK) {
+					memcpy(&ged.raw_edid, &rawEdid, sizeof(rawEdid));
+					if (user_memcpy(buf, &ged, sizeof(eng_get_edid)) < B_OK)
+						return B_BAD_ADDRESS;
+				}
+				result = status;
+			}
+		} break;
+#endif
+
+		/* Multi-GPU: whether this device owns the boot loader's
+		 * FRAME_BUFFER_BOOT_INFO (see boot_primary_ownership.h). Only the
+		 * kernel driver can call get_boot_item(), so the accelerant asks
+		 * via this ioctl. Returns a single bool, no magic-wrapped struct
+		 * (same wire shape as every other driver's *_IS_BOOT_PRIMARY). */
+		case ENG_IS_BOOT_PRIMARY: {
+			bool isPrimary;
+			if (len != sizeof(bool))
+				return B_BAD_DATA;
+			isPrimary = boot_framebuffer_belongs_to_this_device(&di->pcii);
+			result = user_memcpy(buf, &isPrimary, sizeof(bool));
+		} break;
+
 		default:
             if (enableDebug) dprintf(LOG_PREFIX "ioctl: UNKNOWN IOCTL command received = 0x%08" B_PRIx32 "\n", msg);
             break;

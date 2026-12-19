@@ -153,6 +153,24 @@ status_t INIT_ACCELERANT(int the_fd) {
         goto error1;
     }
 
+	/* EDID: si->has_edid/si->bypass_edid already carry forward whatever
+	   the kernel driver's open_hook() found (via.settings override, the
+	   boot loader's own decoded EDID, or vga_rom_post). If none of those
+	   applied, fall back to a video BIOS replay via the kernel driver --
+	   no DDC tier here (unlike matrox): this driver has no working I2C
+	   implementation to probe DDC with. */
+	if (!si->has_edid) {
+		eng_get_edid ged;
+		ged.magic = VIA_PRIVATE_DATA_MAGIC;
+		if (ioctl(fd, ENG_GET_EDID, &ged, sizeof(ged)) == B_OK
+				&& ged.raw_edid.version.version == 1
+				&& ged.raw_edid.version.revision <= 4) {
+			ged.raw_edid.num_sections = 0;
+			edid_decode(&si->edid_info, &ged.raw_edid);
+			si->has_edid = true;
+		}
+	}
+
 	/*
 	Put the cursor at the start of the frame buffer.
 	VIA cursor takes up 4096 bytes of RAM.

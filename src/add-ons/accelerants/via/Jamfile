@@ -2,11 +2,13 @@ SubDir HAIKU_TOP src add-ons accelerants via ;
 
 UsePrivateHeaders graphics ;
 UsePrivateHeaders [ FDirName graphics via ] ;
+UsePrivateHeaders [ FDirName graphics common ] ;
 UseHeaders [ FDirName $(SUBDIR) engine ] ;
 
 Addon via.accelerant :
 	Acceleration.c
 	Cursor.c
+	Edid.c
 	EngineManagement.c
 	GetAccelerantHook.c
 	GetDeviceInfo.c
@@ -16,7 +18,7 @@ Addon via.accelerant :
 	Overlay.c
 	ProposeDisplayMode.c
 	SetDisplayMode.c
-	: libvia_engine.a
+	: libvia_engine.a libaccelerantscommon.a
 ;
 
 Depends via.accelerant : via ;
