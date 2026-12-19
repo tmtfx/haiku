@@ -37,6 +37,7 @@ typedef struct BIOSState bios_state;
 
 
 // Registers to pass to a BIOS interrupt.
+typedef struct bios_regs bios_regs;
 struct bios_regs {
 	uint32	eax;
 	uint32	ebx;
