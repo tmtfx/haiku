@@ -16,6 +16,14 @@ dumprom    false        			# dump bios rom to file (in home folder)
 # not a raw 128 byte EDID block. Remove or comment out to disable.
 #edid /boot/home/config/non-packaged/settings/edid/dumped_edid.bin
 
+# Multi-GPU: try waking this card via an emulated VBIOS POST (vga_rom_post)
+# when it is NOT the boot primary and no EDID was found any other way.
+# Default false -- not every machine needs this, so it's an opt-in per card
+# rather than an always-on fallback. Also requires "enable true" in
+# vga_rom_post.settings (a separate, global switch covering every driver
+# that can use it) -- both must be true for this to actually run.
+tryVgaRomPost false
+
 # mga.accelerant parameters:
 usebios    false				# if true rely on bios to coldstart the card instead of driver
 #memory     2				# in MB, override builtin memory size detection
