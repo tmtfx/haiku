@@ -9,3 +9,12 @@ cursorbits 2
 # cannot provide an EDID. The file must be an edid1_info dumped by Screen,
 # not a raw 128 byte EDID block. Remove or comment out to disable.
 #edid /boot/home/config/non-packaged/settings/edid/dumped_edid.bin
+
+# Multi-GPU: try waking this card via an emulated VBIOS POST (vga_rom_post)
+# when it is NOT the boot primary and no EDID was found any other way.
+# Default false -- confirmed inconsistent machine to machine whether a
+# secondary Kyro needs this at all, so it's an opt-in per machine rather
+# than an always-on fallback. Also requires "enable true" in
+# vga_rom_post.settings (a separate, global switch covering every driver
+# that can use it) -- both must be true for this to actually run.
+tryVgaRomPost false

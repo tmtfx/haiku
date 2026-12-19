@@ -13,4 +13,9 @@ UsePrivateKernelHeaders ;
 
 KernelAddon kyro :
 	driver.cpp
+	decode_edid.c
 ;
+
+# edid_decode() for the raw EDID read via vga_rom_post
+SEARCH on [ FGristFiles decode_edid.c ]
+	= [ FDirName $(HAIKU_TOP) src add-ons accelerants common ] ;
