@@ -1016,6 +1016,30 @@ vga_rom_post_modify_legacy_register(uint8 bus, uint8 device, uint8 function,
 }
 
 
+// General form of vga_rom_post_modify_legacy_register(): holds the same
+// routed window open for an arbitrary caller-supplied callback, for a
+// bring-up sequence too involved to decompose into individual register
+// pokes. See the doc comment on this entry point in vga_rom_post.h.
+static status_t
+vga_rom_post_run_while_routed(uint8 bus, uint8 device, uint8 function,
+	void (*callback)(void* cookie), void* cookie)
+{
+	if (!sEnabled) {
+		ERROR("run_while_routed(%u:%u.%u): disabled (vga_rom_post.settings: "
+			"\"enable true\" to turn on)\n", bus, device, function);
+		return B_NOT_SUPPORTED;
+	}
+
+	acquire_sem(sLock);
+	vga_rom_post_save_and_route_vga(bus);
+	callback(cookie);
+	vga_rom_post_restore_vga();
+	release_sem(sLock);
+
+	return B_OK;
+}
+
+
 static status_t
 std_ops(int32 op, ...)
 {
@@ -1067,7 +1091,8 @@ static vga_rom_post_module_info sModule = {
 	},
 
 	vga_rom_post_get_edid,
-	vga_rom_post_modify_legacy_register
+	vga_rom_post_modify_legacy_register,
+	vga_rom_post_run_while_routed
 };
 
 

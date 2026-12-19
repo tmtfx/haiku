@@ -62,6 +62,20 @@
 	Register, read at 0x3CC but written at 0x3C2). To write an exact
 	value rather than set/clear a few bits, pass clearBits=0xFF and
 	setBits=the desired byte.
+
+	run_while_routed() is the general form of the same idea: instead of
+	one register poke, it holds the routed window open for an arbitrary
+	caller-supplied callback -- for a driver whose own bring-up sequence
+	mixes several legacy-port reads/writes with private, per-device I/O
+	(e.g. a PCI I/O BAR unique to that card, unaffected by VGA routing)
+	in a way that's awkward or fragile to decompose into individual
+	modify_legacy_register() calls (confirmed need: a card's own onboard
+	-memory-size detection routine, which both reads the shared VGA
+	Miscellaneous Output Register *and* probes its own private extended
+	registers and framebuffer in the same pass). The callback runs in
+	the caller's own kernel code with full access to whatever I/O
+	primitives it already uses; this module does not need to know
+	anything about them.
 */
 typedef struct vga_rom_post_module_info {
 	module_info	info;
@@ -72,6 +86,8 @@ typedef struct vga_rom_post_module_info {
 					uint8 function, uint16 indexPort, uint8 index,
 					uint16 readPort, uint16 writePort, uint8 setBits,
 					uint8 clearBits);
+	status_t	(*run_while_routed)(uint8 bus, uint8 device, uint8 function,
+					void (*callback)(void* cookie), void* cookie);
 } vga_rom_post_module_info;
 
 
