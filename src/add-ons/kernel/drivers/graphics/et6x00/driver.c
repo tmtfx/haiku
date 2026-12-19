@@ -24,6 +24,7 @@
 #include <frame_buffer_console.h>
 #include <boot_primary_ownership.h>
 #include <edid_override.h>
+#include <vga_rom_post.h>
 #ifdef __HAIKU__
 #include <drivers/bios.h>
 #endif
@@ -394,6 +395,38 @@ uint32 memSize = 0;
     return memSize;
 }
 /*****************************************************************************/
+/*
+ * Multi-GPU: et6000GetOnboardMemorySize() above reads the shared, legacy
+ * VGA Miscellaneous Output Register (0x3C2) to pick the memory-type branch
+ * -- a card that isn't the boot-primary doesn't own that port at all once
+ * vga_rom_post's own temporary routing (see the get_edid() call in
+ * et6000MapDevice()) has already come and gone, so calling this function
+ * normally reads whatever the real primary's register shows (or a floating
+ * bus), not this card's own. Wrapped in vga_rom_post's run_while_routed()
+ * instead for a secondary card, so the *entire*, unmodified detection
+ * sequence -- including its own private-I/O-BAR reads and the raw
+ * framebuffer probe, neither of which needs this, but both of which are
+ * harmless to run inside the window too -- executes while this card
+ * legitimately owns those shared ports. Confirmed real-hardware symptom
+ * this fixes: a card reporting 256KB (the minimum possible MDRAM-branch
+ * result once its own private bank-count registers are read as their
+ * post-reset default of 0, something only a real POST -- which this
+ * window's get_edid() call triggers first -- would otherwise configure)
+ * instead of the card's real, larger size.
+ */
+struct et6000_memsize_cookie {
+    uint16 pciConfigSpace;
+    volatile void* memory;
+    uint32 memSize;
+};
+
+static void
+et6000_memsize_callback(void* cookie)
+{
+    struct et6000_memsize_cookie* c = (struct et6000_memsize_cookie*)cookie;
+    c->memSize = et6000GetOnboardMemorySize(c->pciConfigSpace, c->memory);
+}
+/*****************************************************************************/
 #ifdef __HAIKU__
 /*
  * GetEdidFromBIOS() - Get the EDID info from the video BIOS, and return
@@ -613,7 +646,57 @@ pci_info *pcii = &(di->pcii);
     si->physMemory = si->physFramebuffer =
         (void *)(addr_t)di->pcii.u.h0.base_registers_pci[0];
 
-    si->memSize = et6000GetOnboardMemorySize(si->pciConfigSpace, si->memory);
+    /* Wake this card via an emulated VBIOS POST (vga_rom_post, disabled
+     * by default -- see vga_rom_post.settings) when it is NOT the boot
+     * primary, before probing its onboard memory size: a secondary GPU
+     * is never really POSTed by firmware, which leaves its own
+     * private extended registers (read by et6000GetOnboardMemorySize()
+     * below) at their post-reset default rather than what a real POST
+     * would have configured from the board's actual strapping. Run for
+     * the entry point's hardware side effects regardless of whether it
+     * also manages to report a usable EDID -- this driver's existing
+     * EDID fallback chain (settings override -> boot loader EDID if
+     * primary -> GetEdidFromBIOS()) already covers EDID on its own and
+     * doesn't need this module's help, EDID here is purely a bonus. */
+    if (!boot_framebuffer_belongs_to_this_device(&di->pcii)) {
+        vga_rom_post_module_info* vgaRomPost;
+        status_t vgaRomPostStatus = get_module(B_VGA_ROM_POST_MODULE_NAME,
+            (module_info**)&vgaRomPost);
+        if (vgaRomPostStatus != B_OK) {
+            dprintf("ET6000: vga_rom_post module not available "
+                "(status=0x%x), skipping emulated VBIOS POST\n",
+                (uint32)vgaRomPostStatus);
+            si->memSize = et6000GetOnboardMemorySize(si->pciConfigSpace,
+                si->memory);
+        } else {
+            edid1_raw emulatedEdid;
+            status_t edidStatus = vgaRomPost->get_edid(di->pcii.bus,
+                di->pcii.device, di->pcii.function, &emulatedEdid);
+            dprintf("ET6000: vga_rom_post entry point ran (EDID query "
+                "status=0x%x)\n", (uint32)edidStatus);
+
+            struct et6000_memsize_cookie cookie;
+            cookie.pciConfigSpace = si->pciConfigSpace;
+            cookie.memory = si->memory;
+            cookie.memSize = 0;
+            status_t routedStatus = vgaRomPost->run_while_routed(di->pcii.bus,
+                di->pcii.device, di->pcii.function,
+                et6000_memsize_callback, &cookie);
+            if (routedStatus == B_OK) {
+                si->memSize = cookie.memSize;
+            } else {
+                dprintf("ET6000: run_while_routed failed (0x%x), "
+                    "falling back to an unrouted memory-size probe\n",
+                    (uint32)routedStatus);
+                si->memSize = et6000GetOnboardMemorySize(si->pciConfigSpace,
+                    si->memory);
+            }
+
+            put_module(B_VGA_ROM_POST_MODULE_NAME);
+        }
+    } else {
+        si->memSize = et6000GetOnboardMemorySize(si->pciConfigSpace, si->memory);
+    }
 
     /* in any case, return the result */
     return B_OK;
