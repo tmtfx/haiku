@@ -26,6 +26,7 @@
 #include <boot_item.h>
 #include <frame_buffer_console.h>
 #include <boot_primary_ownership.h>
+#include <vga_rom_post.h>
 
 #include "DriverInterface.h"
 #include <edid_override.h>
@@ -465,6 +466,49 @@ InitDevice(DeviceInfo& di)
 			si.edidInfo = *bootEdid;
 			si.bypassEdid = true;
 			si.bHaveEDID = true;
+		}
+	}
+
+	// Multi-GPU: as a last resort for a secondary card with no EDID yet,
+	// try waking it via an emulated VBIOS POST (vga_rom_post) -- gated by
+	// both this driver's own opt-in (trident.settings "tryVgaRomPost",
+	// default false: not every machine needs this) and the module's own
+	// global "enable" switch (vga_rom_post.settings). Run for the entry
+	// point's hardware side effects regardless of whether it also reports
+	// a usable EDID; GetEdidFromBIOS()/DDC (below, on demand) remain the
+	// normal path.
+	if (!si.bHaveEDID && !boot_framebuffer_belongs_to_this_device(&pciInfo)) {
+		bool tryVgaRomPost = false;
+		void* settingsHandle = load_driver_settings("trident.settings");
+		if (settingsHandle != NULL) {
+			tryVgaRomPost = get_driver_boolean_parameter(settingsHandle,
+				"tryVgaRomPost", false, false);
+			unload_driver_settings(settingsHandle);
+		}
+
+		if (tryVgaRomPost) {
+			vga_rom_post_module_info* vgaRomPost;
+			status_t vgaRomPostStatus = get_module(B_VGA_ROM_POST_MODULE_NAME,
+				(module_info**)&vgaRomPost);
+			if (vgaRomPostStatus != B_OK) {
+				TRACE("vga_rom_post module not available (status=0x%" B_PRIx32
+					"), skipping emulated VBIOS POST\n", vgaRomPostStatus);
+			} else {
+				edid1_raw emulatedEdid;
+				status_t edidStatus = vgaRomPost->get_edid(pciInfo.bus,
+					pciInfo.device, pciInfo.function, &emulatedEdid);
+				TRACE("vga_rom_post entry point ran (EDID query status=0x%"
+					B_PRIx32 ")\n", edidStatus);
+				if (edidStatus == B_OK) {
+					// vga_rom_post_get_edid() already validates the header
+					// itself before ever returning B_OK. Only block 0 is
+					// available, so don't let edid_decode() read past it.
+					emulatedEdid.num_sections = 0;
+					edid_decode(&si.edidInfo, &emulatedEdid);
+					si.bHaveEDID = true;
+				}
+				put_module(B_VGA_ROM_POST_MODULE_NAME);
+			}
 		}
 	}
 
