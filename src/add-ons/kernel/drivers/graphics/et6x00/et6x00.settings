@@ -10,3 +10,11 @@
 # Useful as an escape hatch if the hardware cursor register mapping
 # turns out to be wrong for a given card revision.
 hardcursor true
+
+# Multi-GPU: try waking this card via an emulated VBIOS POST (vga_rom_post)
+# when it is NOT the boot primary, before probing its onboard memory size.
+# Default false -- not every machine needs this, so it's an opt-in per card
+# rather than an always-on fallback. Also requires "enable true" in
+# vga_rom_post.settings (a separate, global switch covering every driver
+# that can use it) -- both must be true for this to actually run.
+tryVgaRomPost false

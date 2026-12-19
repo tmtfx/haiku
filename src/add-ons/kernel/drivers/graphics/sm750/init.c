@@ -400,11 +400,15 @@ void sm750_init_chip(DeviceInfo *di) {
         }
     }
 
-    // This card's own legacy VBIOS, run through an x86 emulator
-    // (disabled by default, see vga_rom_post.settings). Only reachable
-    // if every path above found nothing -- expected for a secondary
-    // card with no EFI/GOP image and no legacy VGA resources of its own.
-    if (!foundEdid) {
+    // This card's own legacy VBIOS, run through an x86 emulator. Gated
+    // two ways: si->settings.tryVgaRomPost is this driver's own opt-in
+    // (sm750.settings, default false -- some machines bring a secondary
+    // SM750 up fine on their own, see sm750.settings for why this isn't
+    // on by default), and vga_rom_post.settings "enable" is a separate,
+    // global kill switch on top of that. Only reachable if every path
+    // above found nothing -- expected for a secondary card with no
+    // EFI/GOP image and no legacy VGA resources of its own.
+    if (!foundEdid && si->settings.tryVgaRomPost) {
         vga_rom_post_module_info* vgaRomPost;
         status_t vgaRomPostStatus = get_module(B_VGA_ROM_POST_MODULE_NAME,
             (module_info**)&vgaRomPost);

@@ -132,7 +132,8 @@ static struct {
 };
 /*****************************************************************************/
 static ET6000Settings currentSettings = {
-    true /* hardcursor: use the on-chip hardware cursor by default */
+    true, /* hardcursor: use the on-chip hardware cursor by default */
+    false /* tryVgaRomPost: opt-in per card, see et6x00.settings */
 };
 
 static void loadSettings(void) {
@@ -140,6 +141,9 @@ static void loadSettings(void) {
     if (handle != NULL) {
         currentSettings.hardcursor = get_driver_boolean_parameter(handle,
             "hardcursor", currentSettings.hardcursor, currentSettings.hardcursor);
+        currentSettings.tryVgaRomPost = get_driver_boolean_parameter(handle,
+            "tryVgaRomPost", currentSettings.tryVgaRomPost,
+            currentSettings.tryVgaRomPost);
         unload_driver_settings(handle);
     }
 }
@@ -657,8 +661,12 @@ pci_info *pcii = &(di->pcii);
      * also manages to report a usable EDID -- this driver's existing
      * EDID fallback chain (settings override -> boot loader EDID if
      * primary -> GetEdidFromBIOS()) already covers EDID on its own and
-     * doesn't need this module's help, EDID here is purely a bonus. */
-    if (!boot_framebuffer_belongs_to_this_device(&di->pcii)) {
+     * doesn't need this module's help, EDID here is purely a bonus.
+     * Gated on si->settings.tryVgaRomPost (et6x00.settings, default
+     * false) on top of the boot-primary check: not every machine needs
+     * this, so it's an opt-in per card, same reasoning as sm750/s3. */
+    if (!boot_framebuffer_belongs_to_this_device(&di->pcii)
+            && si->settings.tryVgaRomPost) {
         vga_rom_post_module_info* vgaRomPost;
         status_t vgaRomPostStatus = get_module(B_VGA_ROM_POST_MODULE_NAME,
             (module_info**)&vgaRomPost);

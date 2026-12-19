@@ -138,6 +138,9 @@ typedef struct {
     bool	force_Panel;
 	bool	dualhead;
 	bool	force_pci;
+	bool	tryVgaRomPost;	// per-driver opt-in, see sm750.settings; the
+							// vga_rom_post.settings "enable" flag is a
+							// separate, global kill switch on top of this
 } sm750_settings;
 
 

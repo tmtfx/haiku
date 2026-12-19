@@ -49,6 +49,7 @@ static sm750_settings current_settings = {
     false,					// force_panel, force panel layer usage
     true,					// dualhead, support for both crt and panel, not implemented
     true,					// force_pci
+    false,					// tryVgaRomPost, per-driver opt-in (see sm750.settings)
 };
 
 static DeviceInfo *devices[8];
@@ -132,7 +133,10 @@ load_settings(void)
         
         current_settings.usealphacursor = get_driver_boolean_parameter(
             handle, "usealphacursor", current_settings.usealphacursor, current_settings.usealphacursor);
-		
+
+        current_settings.tryVgaRomPost = get_driver_boolean_parameter(
+            handle, "tryVgaRomPost", current_settings.tryVgaRomPost, current_settings.tryVgaRomPost);
+
 		const char* value_str = get_driver_parameter(handle, "cursorbits", "2", "2"); //default HC bits on SM750
 
         if (value_str != nullptr) {

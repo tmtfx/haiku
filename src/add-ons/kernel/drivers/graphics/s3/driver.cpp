@@ -18,6 +18,7 @@
 #include <graphic_driver.h>
 
 #include <boot_item.h>
+#include <driver_settings.h>
 #include <frame_buffer_console.h>
 #include <boot_primary_ownership.h>
 #include <vga_rom_post.h>
@@ -513,7 +514,17 @@ FRAME_BUFFER_BOOT_INFO, NULL);
 	// already unconditionally enables this card's own PCI_command
 	// I/O+memory+bus-master bits, which the emulated VBIOS's own BAR0
 	// accesses (if any) need to actually reach real hardware too.
-	if (!si.isBootPrimary) {
+	bool tryVgaRomPost = false;
+	{
+		void* settingsHandle = load_driver_settings("s3.settings");
+		if (settingsHandle != NULL) {
+			tryVgaRomPost = get_driver_boolean_parameter(settingsHandle,
+				"tryVgaRomPost", false, false);
+			unload_driver_settings(settingsHandle);
+		}
+	}
+
+	if (!si.isBootPrimary && tryVgaRomPost) {
 		vga_rom_post_module_info* vgaRomPost;
 		status_t vgaRomPostStatus = get_module(B_VGA_ROM_POST_MODULE_NAME,
 			(module_info**)&vgaRomPost);

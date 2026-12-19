@@ -89,6 +89,9 @@ enum {
 /* settings loaded from et6x00.settings, shared so the accelerant can see them */
 typedef struct {
     bool hardcursor; /* if true, use the on-chip hardware cursor */
+    bool tryVgaRomPost; /* per-driver opt-in, see et6x00.settings; the
+        vga_rom_post.settings "enable" flag is a separate, global kill
+        switch on top of this */
 } ET6000Settings;
 /*****************************************************************************/
 typedef struct {
