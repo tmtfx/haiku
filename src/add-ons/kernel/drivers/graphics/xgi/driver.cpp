@@ -954,7 +954,7 @@ device_ioctl(void* cookie, uint32 msg, void* buf, size_t len)
 				return B_BAD_ADDRESS;
 			if (pio.magic != XGI_PRIVATE_DATA_MAGIC)
 				return B_BAD_VALUE;
-		out8(pio.value, pio.port);
+			out8(pio.value, pio.port);
 			return B_OK;
 		}
 
