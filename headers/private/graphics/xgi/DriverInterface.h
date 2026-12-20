@@ -48,8 +48,13 @@
  * design) described in the upstream XFree86/X.Org xf86-video-xgi
  * reference driver (https://gitlab.freedesktop.org/xorg/driver/
  * xf86-video-xgi; not vendored in this tree) - specifically xgi_accel.c,
- * licensed by Alan Hourihane and others under the XFree86 License -
- * without copying code or data tables from it. This driver/accelerant
+ * licensed by Alan Hourihane and others under HPND (that file's own
+ * comment calls it "the XFree86 license," but that label was added in
+ * 2006, three years after XFree86 introduced a materially different,
+ * GPLv2-incompatible "License 1.1" - the actual 1998-99 permission
+ * text lacks that license's acknowledgment clause and is what SPDX
+ * catalogs as HPND) - without copying code or data tables from it.
+ * This driver/accelerant
  * module as a whole is licensed BSD-3-Clause; see DisplayModes.cpp,
  * Pll.cpp, Engine.cpp and driver.cpp for the specific ported
  * algorithms/tables and their exact upstream licenses (an earlier

@@ -54,14 +54,12 @@
  * XFree86 introduced a materially different "License 1.1" with a
  * GPLv2-incompatible acknowledgment clause. The permission text actually
  * written in 1998-99, reproduced below, predates and lacks that clause:
- * it is the license SPDX catalogs as HPND, not XFree86-1.1. The
- * XGI_WAIT_VRETRACE ioctl ports vWaitCRT1VerticalRetrace()
- * (xgi_dac.c:633-657), and VOLARI_CURSOR_SHAPE_SIZE/maxPixelClock
- * reference xgi.h:453 and the compute_vclk() range (xgi_dac.c:66-167);
- * those are Copyright (C) 2001-2004 Thomas Winischhofer and licensed
- * BSD-3-Clause. Neither is MIT (an earlier commit in this module's
- * history mistakenly assumed this reference driver was MIT-licensed
- * throughout; it is not).
+ * it is the license SPDX catalogs as HPND, not XFree86-1.1.
+ * VOLARI_CURSOR_SHAPE_SIZE/maxPixelClock reference xgi.h:453 and the
+ * compute_vclk() range (xgi_dac.c:66-167); those are Copyright (C)
+ * 2001-2004 Thomas Winischhofer and licensed BSD-3-Clause. Neither is
+ * MIT (an earlier commit in this module's history mistakenly assumed
+ * this reference driver was MIT-licensed throughout; it is not).
  *
  * Redistribution and use in source and binary forms, with or without
  * modification, are permitted provided that the following conditions
