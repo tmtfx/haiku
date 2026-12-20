@@ -42,23 +42,44 @@
  * Copyright (C) 2000-2003 ATI Technologies Inc.
  * Copyright 2026, Fabio Tomat <f.t.public@gmail.com>
  *
- * Permission is hereby granted, free of charge, to any person obtaining a
- * copy of this software and associated documentation files (the "Software"),
- * to deal in the Software without restriction, including without limitation
- * the rights to use, copy, modify, merge, publish, distribute, sublicense,
- * and/or sell copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following conditions:
+ * SPDX-License-Identifier: BSD-3-Clause
  *
- * The above copyright notice and this permission notice shall be included in
- * all copies or substantial portions of the Software.
+ * xgi_calc_cr_registers() below is a direct port of XGI_CalcCRRegisters()
+ * (xf86-video-xgi's init.c:1843-1894), and the kXgiExtSeq/kXgiExtCrtc/
+ * kXgiExtAttr/kXgiExtGrc tables are a literal copy of the "ExtVGATable"/
+ * StandTable[0x0F] entry (xf86-video-xgi's vb_table.h:491-505).
+ * xgi_program_crt1() also follows the call sequence of
+ * XGI_New_SetCRT1Group() (xf86-video-xgi's init.c:1373-1439), simplified
+ * to CRT1-only. xf86-video-xgi (not vendored in this tree; see
+ * https://gitlab.freedesktop.org/xorg/driver/xf86-video-xgi) is, per
+ * init.c's own header, copyright Thomas Winischhofer and dual-licensed
+ * GNU GPL v2 (or later) /
+ * BSD-3-Clause-style, at the distributor's option, when not distributed
+ * as part of the Linux kernel - the BSD-3-Clause option is used here.
+ * (An earlier commit in this module's history mistakenly assumed this
+ * reference driver was MIT-licensed; it is not.)
  *
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions
+ * are met:
+ * 1) Redistributions of source code must retain the above copyright
+ *    notice, this list of conditions and the following disclaimer.
+ * 2) Redistributions in binary form must reproduce the above copyright
+ *    notice, this list of conditions and the following disclaimer in the
+ *    documentation and/or other materials provided with the distribution.
+ * 3) The name of the author may not be used to endorse or promote products
+ *    derived from this software without specific prior written permission.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE AUTHOR ``AS IS'' AND ANY EXPRESSED OR
  * IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES
  * OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED.
- * IN NO EVENT SHALL THE COPYRIGHT HOLDER(S) OR AUTHOR(S) BE LIABLE FOR ANY
- * CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT
- * OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR
- * THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+ * IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY DIRECT, INDIRECT,
+ * INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT
+ * NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+ * DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+ * THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+ * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
+ * THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
 #include "accelerant.h"
