@@ -42,23 +42,45 @@
  * Copyright (C) 2000-2003 ATI Technologies Inc.
  * Copyright 2026, Fabio Tomat <f.t.public@gmail.com>
  *
- * Permission is hereby granted, free of charge, to any person obtaining a
- * copy of this software and associated documentation files (the "Software"),
- * to deal in the Software without restriction, including without limitation
- * the rights to use, copy, modify, merge, publish, distribute, sublicense,
- * and/or sell copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following conditions:
+ * SPDX-License-Identifier: BSD-3-Clause
  *
- * The above copyright notice and this permission notice shall be included in
- * all copies or substantial portions of the Software.
+ * xgi_calc_cr_registers() below is a direct port of XGI_CalcCRRegisters()
+ * (xf86-video-xgi's init.c:1843-1894), and the kXgiExtSeq/kXgiExtCrtc/
+ * kXgiExtAttr/kXgiExtGrc tables are a literal copy of the "ExtVGATable"/
+ * StandTable[0x0F] entry (xf86-video-xgi's vb_table.h:491-505), both
+ * from the upstream XFree86/X.Org xf86-video-xgi reference driver
+ * (https://gitlab.freedesktop.org/xorg/driver/xf86-video-xgi; not
+ * vendored in this tree). xgi_program_crt1() also follows the call
+ * sequence of XGI_New_SetCRT1Group() (xf86-video-xgi's
+ * init.c:1373-1439), simplified to CRT1-only. xf86-video-xgi is, per
+ * init.c's own header, copyright Thomas Winischhofer and dual-licensed
+ * GNU GPL v2 (or later) / BSD-3-Clause-style, at the distributor's
+ * option, when not distributed as part of the Linux kernel - the
+ * BSD-3-Clause option is used here. (An earlier commit in this
+ * module's history mistakenly assumed this reference driver was
+ * MIT-licensed; it is not.)
  *
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions
+ * are met:
+ * 1) Redistributions of source code must retain the above copyright
+ *    notice, this list of conditions and the following disclaimer.
+ * 2) Redistributions in binary form must reproduce the above copyright
+ *    notice, this list of conditions and the following disclaimer in the
+ *    documentation and/or other materials provided with the distribution.
+ * 3) The name of the author may not be used to endorse or promote products
+ *    derived from this software without specific prior written permission.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE AUTHOR ``AS IS'' AND ANY EXPRESSED OR
  * IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES
  * OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED.
- * IN NO EVENT SHALL THE COPYRIGHT HOLDER(S) OR AUTHOR(S) BE LIABLE FOR ANY
- * CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT
- * OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR
- * THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+ * IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY DIRECT, INDIRECT,
+ * INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT
+ * NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+ * DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+ * THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+ * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
+ * THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
 #include "accelerant.h"
@@ -121,8 +143,8 @@ in_gr(uint8 index)
 }
 
 /* Attribute Controller: read the input-status register first to reset its
- * address/data flip-flop (refcode/init.c, e.g. XGI_New_SetATTRegs), then
- * write index and data in sequence. */
+ * address/data flip-flop (xf86-video-xgi's init.c, e.g. XGI_New_SetATTRegs),
+ * then write index and data in sequence. */
 void
 out_att(uint8 index, uint8 val)
 {
@@ -144,9 +166,10 @@ out_misc(uint8 val)
 
 /*
  * CRT1 static baseline registers ("ExtVGATable" / StandTable[0x0F],
- * refcode/vb_table.h:491-505). Used for any extended (non-text) mode on
- * the Volari family, independent of resolution/depth - XGI_New_GetModePtr()
- * (refcode/init.c:595-607) always resolves to this table entry for
+ * xf86-video-xgi's vb_table.h:491-505). Used for any extended (non-text)
+ * mode on the Volari family, independent of resolution/depth -
+ * XGI_New_GetModePtr() (xf86-video-xgi's init.c:595-607) always resolves
+ * to this table entry for
  * ModeNo > 0x13. The MISC byte from that table entry (0x23) is omitted:
  * XGI_New_SetMiscRegs() writes it first, but XGI_SetCRT1Sync() always
  * overwrites P3c2 afterwards with the real sync-polarity value before the
@@ -178,12 +201,12 @@ bit_at(uint32 value, int from, int to)
 }
 
 /*
- * Porting of XGI_CalcCRRegisters() (refcode/init.c:1843-1894). Pure
- * arithmetic from CRTC timing to the 17 bytes CR0-CR7/CR10-12/CR15-16
+ * Porting of XGI_CalcCRRegisters() (xf86-video-xgi's init.c:1843-1894).
+ * Pure arithmetic from CRTC timing to the 17 bytes CR0-CR7/CR10-12/CR15-16
  * (indices 0-12) and SRA-SRC (indices 13-15), plus the extra CR9/SR0E bit
  * (index 16). No BIOS or table dependency - this is what lets us drive
  * arbitrary (non-VESA-standard) modes, matching what
- * XGI_CheckBuildCustomMode() does for "custom mode" in the refcode.
+ * XGI_CheckBuildCustomMode() does for "custom mode" in xf86-video-xgi.
  */
 static void
 xgi_calc_cr_registers(const XgiCrtcTiming& t, int depth, uint8 cr[17])
@@ -237,12 +260,13 @@ xgi_calc_cr_registers(const XgiCrtcTiming& t, int depth, uint8 cr[17])
 
 /*
  * Full CRT1 programming sequence for Volari, porting
- * XGI_New_SetCRT1Group() (refcode/init.c:1373-1439) and the functions it
- * calls. Simplified for Haiku's use case: single head (CRT1 only, no
- * video-bridge/CRT2/LCD/TV handling), always a "custom" (non-VESA-table)
- * mode, never text/EGA/interlace/doublescan.
+ * XGI_New_SetCRT1Group() (xf86-video-xgi's init.c:1373-1439) and the
+ * functions it calls. Simplified for Haiku's use case: single head
+ * (CRT1 only, no video-bridge/CRT2/LCD/TV handling), always a "custom"
+ * (non-VESA-table) mode, never text/EGA/interlace/doublescan.
  *
- * XGI_ResetCRT1VCLK() (refcode/init.c) is intentionally not ported: it
+ * XGI_ResetCRT1VCLK() (xf86-video-xgi's init.c) is intentionally not
+ * ported: it
  * only pre-loads a known-safe low clock before the real one as a glitch
  * precaution, requires VCLK table data we don't carry, and is unnecessary
  * here since the screen stays blanked (SR01 bit5) for the whole sequence

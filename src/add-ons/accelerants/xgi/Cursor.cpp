@@ -42,23 +42,39 @@
  * Copyright (C) 2000-2003 ATI Technologies Inc.
  * Copyright 2026, Fabio Tomat <f.t.public@gmail.com>
  *
- * Permission is hereby granted, free of charge, to any person obtaining a
- * copy of this software and associated documentation files (the "Software"),
- * to deal in the Software without restriction, including without limitation
- * the rights to use, copy, modify, merge, publish, distribute, sublicense,
- * and/or sell copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following conditions:
+ * SPDX-License-Identifier: BSD-3-Clause
  *
- * The above copyright notice and this permission notice shall be included in
- * all copies or substantial portions of the Software.
+ * xgi_wait_vertical_retrace() below ports vWaitCRT1VerticalRetrace()
+ * (xf86-video-xgi's xgi_dac.c:633-657), called from the same places
+ * Volari_ShowCursor()/Volari_HideCursor() (xf86-video-xgi's xgi_cursor.c)
+ * call it. xf86-video-xgi (https://gitlab.freedesktop.org/xorg/driver/
+ * xf86-video-xgi; not vendored in this tree) is, per xgi_dac.c's and
+ * xgi_cursor.c's own headers, copyright Thomas Winischhofer and
+ * licensed BSD-3-Clause. (An earlier commit in this module's history
+ * mistakenly assumed this reference driver was MIT-licensed; it is
+ * not.)
  *
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions
+ * are met:
+ * 1) Redistributions of source code must retain the above copyright
+ *    notice, this list of conditions and the following disclaimer.
+ * 2) Redistributions in binary form must reproduce the above copyright
+ *    notice, this list of conditions and the following disclaimer in the
+ *    documentation and/or other materials provided with the distribution.
+ * 3) The name of the author may not be used to endorse or promote products
+ *    derived from this software without specific prior written permission.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE AUTHOR ``AS IS'' AND ANY EXPRESSED OR
  * IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES
  * OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED.
- * IN NO EVENT SHALL THE COPYRIGHT HOLDER(S) OR AUTHOR(S) BE LIABLE FOR ANY
- * CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT
- * OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR
- * THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+ * IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY DIRECT, INDIRECT,
+ * INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT
+ * NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+ * DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+ * THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+ * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
+ * THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
 #include "accelerant.h"
@@ -159,14 +175,14 @@ xgi_ensure_animation_thread(void)
 }
 
 /*
- * Porting of vWaitCRT1VerticalRetrace() (refcode/xgi_dac.c:633-657): wait
- * for a full retrace cycle (not yet in retrace -> enters retrace -> exits
- * retrace) via the standard VGA Input Status 1 register, bit 3
- * (IS_BIT_VERT_ACTIVE). Same I/O port as out_att()'s flip-flop reset
- * (relIO+0x5A / 0x3DA), already proven correct by the working CRTC/PLL
- * code in DisplayModes.cpp.
+ * Porting of vWaitCRT1VerticalRetrace() (xf86-video-xgi's
+ * xgi_dac.c:633-657): wait for a full retrace cycle (not yet in retrace
+ * -> enters retrace -> exits retrace) via the standard VGA Input Status 1
+ * register, bit 3 (IS_BIT_VERT_ACTIVE). Same I/O port as out_att()'s
+ * flip-flop reset (relIO+0x5A / 0x3DA), already proven correct by the
+ * working CRTC/PLL code in DisplayModes.cpp.
  *
- * The refcode calls this from Volari_ShowCursor()/Volari_HideCursor()
+ * xf86-video-xgi calls this from Volari_ShowCursor()/Volari_HideCursor()
  * (not from LoadCursorImage) - i.e. right after flipping the cursor
  * enable bit, matching xgi_show_cursor() here. If the hardware only
  * latches the enable/address bits at the next vblank, writing them
@@ -192,7 +208,7 @@ xgi_wait_vertical_retrace(void)
  * planes directly: the Xorg reference driver declares
  * HARDWARE_CURSOR_INVERT_MASK | HARDWARE_CURSOR_AND_SOURCE_WITH_MASK |
  * HARDWARE_CURSOR_SWAP_SOURCE_AND_MASK for this chip
- * (refcode/xgi_cursor.c:198-204), which describe a transform relative to
+ * (xf86-video-xgi's xgi_cursor.c:198-204), which describe a transform relative to
  * X11's own (source, mask) cursor convention - not BeOS' AND/XOR one.
  * Traced against the actual transform code (Xorg xf86HWCurs.c,
  * RealizeCursorInterleave0(), formerly xf86Cursor.c) to derive the
@@ -397,7 +413,7 @@ xgi_show_cursor(bool isVisible)
 
 	gInfo.sharedInfo->cursor.visible = isVisible;
 
-	/* refcode/xgi_cursor.c:68,82 - Volari_ShowCursor/HideCursor both wait
+	/* xf86-video-xgi's xgi_cursor.c:68,82 - Volari_ShowCursor/HideCursor both wait
 	 * for a full retrace cycle right after flipping the enable bit. */
 	xgi_wait_vertical_retrace();
 
