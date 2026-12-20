@@ -5,7 +5,7 @@
  * Copyright (C) 1999-2004 The XFree86 Project, Inc.
  * Copyright 2026, Fabio Tomat <f.t.public@gmail.com>
  *
- * SPDX-License-Identifier: BSD-3-Clause AND XFree86-1.1
+ * SPDX-License-Identifier: BSD-3-Clause AND HPND
  *
  * xgi_calc_pll() below ports compute_vclk() and XGICalcClock() from
  * xf86-video-xgi's xgi_dac.c:66-293
@@ -14,11 +14,15 @@
  * BSD-3-Clause by Thomas Winischhofer, its own header carves these two
  * functions (and parts of XGIMclk()) out as a separate, earlier
  * contribution: "Copyright (C) 1998, 1999 by Alan Hourihane... Licensed
- * under the terms of the XFree86 license." That notice, reproduced
- * below, therefore governs this port - not Winischhofer's BSD-3-Clause
- * terms, and not MIT (an earlier commit in this module's history
- * mistakenly assumed this reference driver was MIT-licensed throughout;
- * it is not).
+ * under the terms of the XFree86 license." That upstream comment line
+ * was added in 2006 - three years after XFree86 introduced a materially
+ * different "License 1.1" with a GPLv2-incompatible acknowledgment
+ * clause. The permission text actually written in 1998-99, reproduced
+ * below, predates and lacks that clause: it is the license SPDX
+ * catalogs as HPND, not XFree86-1.1, and that is what governs this
+ * port - not Winischhofer's BSD-3-Clause terms, and not MIT (an earlier
+ * commit in this module's history mistakenly assumed this reference
+ * driver was MIT-licensed throughout; it is not).
  *
  * Redistribution and use in source and binary forms, with or without
  * modification, are permitted provided that the following conditions
@@ -42,7 +46,7 @@
  * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
  * THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  *
- * The XFree86 License notice governing compute_vclk()/XGICalcClock()
+ * The HPND license notice governing compute_vclk()/XGICalcClock()
  * specifically (xf86-video-xgi's xgi_dac.c, Copyright (C) 1998, 1999 by Alan
  * Hourihane, Wigan, England; written by Alan Hourihane, Mike Chapman,
  * Juanjo Santamarta, Mitani Hiroshi, David Thomas, Thomas Winischhofer):
