@@ -13,7 +13,6 @@
 #include <boot_item.h>
 #include <frame_buffer_console.h>
 #include <boot_primary_ownership.h>
-#include <vga_rom_post.h>
 
 #include <Drivers.h>
 #include <KernelExport.h>
@@ -609,51 +608,6 @@ init_device(DeviceInfo& device)
 	} else {
 		device.sharedInfo->hasEdid = false;
 		KYRO_TRACE("init_device: no bootloader EDID available\n");
-
-		// Multi-GPU: as a last resort for a secondary card with no EDID
-		// yet, try waking it via an emulated VBIOS POST (vga_rom_post) --
-		// confirmed behavior is inconsistent machine to machine for this
-		// exact card (works fine as secondary on its own on some
-		// hardware, not at all on others), hence the opt-in per machine
-		// (kyro.settings "tryVgaRomPost", default false) rather than an
-		// always-on fallback. Also requires vga_rom_post's own global
-		// "enable" switch (vga_rom_post.settings).
-		bool tryVgaRomPost = false;
-		void* settingsHandle = load_driver_settings("kyro.settings");
-		if (settingsHandle != NULL) {
-			tryVgaRomPost = get_driver_boolean_parameter(settingsHandle,
-				"tryVgaRomPost", false, false);
-			unload_driver_settings(settingsHandle);
-		}
-
-		if (tryVgaRomPost && !boot_framebuffer_belongs_to_this_device(
-				&device.pciInfo)) {
-			vga_rom_post_module_info* vgaRomPost;
-			status_t vgaRomPostStatus = get_module(B_VGA_ROM_POST_MODULE_NAME,
-				(module_info**)&vgaRomPost);
-			if (vgaRomPostStatus != B_OK) {
-				KYRO_TRACE("init_device: vga_rom_post module not available "
-					"(status=0x%" B_PRIx32 "), skipping emulated VBIOS "
-					"POST\n", vgaRomPostStatus);
-			} else {
-				edid1_raw emulatedEdid;
-				status_t edidStatus = vgaRomPost->get_edid(
-					device.pciInfo.bus, device.pciInfo.device,
-					device.pciInfo.function, &emulatedEdid);
-				KYRO_TRACE("init_device: vga_rom_post entry point ran "
-					"(EDID query status=0x%" B_PRIx32 ")\n", edidStatus);
-				if (edidStatus == B_OK) {
-					// vga_rom_post_get_edid() already validates the
-					// header itself before ever returning B_OK. Only
-					// block 0 is available, so don't let edid_decode()
-					// read past it.
-					emulatedEdid.num_sections = 0;
-					edid_decode(&device.sharedInfo->edidInfo, &emulatedEdid);
-					device.sharedInfo->hasEdid = true;
-				}
-				put_module(B_VGA_ROM_POST_MODULE_NAME);
-			}
-		}
 	}
 
 	KYRO_TRACE("init_device done sharedArea=%" B_PRId32
