@@ -264,6 +264,17 @@ TSystemStatusView::DetachedFromWindow()
 void
 TSystemStatusView::MouseDown(BPoint where)
 {
+	if (fMemoryRect.Contains(where)) {
+		BPoint screenWhere(where);
+		ConvertToScreen(&screenWhere);
+
+		BRect clickToOpenRect(fMemoryRect);
+		ConvertToScreen(&clickToOpenRect);
+
+		ShowMemoryMenu(screenWhere, clickToOpenRect);
+		return;
+	}
+
 	if (fChipRect.Contains(where)) {
 		BPoint screenWhere(where);
 		ConvertToScreen(&screenWhere);
@@ -356,11 +367,16 @@ TSystemStatusView::Draw(BRect updateRect)
 	float right = bounds.right - kSideMargin;
 	float top = bounds.top + kTopMargin;
 
+	float memoryTop = top;
+
 	_DrawSectionLabel(B_TRANSLATE("Memory"), left, top + baseline);
 	top += labelHeight + kRowGap;
 
-	_DrawBar(BRect(left, top, right, top + kBarHeight), fMemoryPercent,
-		_ColorForPercent(fMemoryPercent));
+	BRect memoryBarRect(left, top, right, top + kBarHeight);
+	_DrawBar(memoryBarRect, fMemoryPercent, _ColorForPercent(fMemoryPercent));
+
+	fMemoryRect = BRect(left, memoryTop, right, memoryBarRect.bottom);
+
 	top += kBarHeight + kSectionGap;
 
 	float networkTop = top;

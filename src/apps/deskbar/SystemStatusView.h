@@ -74,6 +74,7 @@ private:
 			BBitmap*		fBrandLogo;
 
 			BRect			fChipRect;
+			BRect			fMemoryRect;
 			BRect			fNetworkRect;
 };
 

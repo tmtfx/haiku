@@ -21,6 +21,7 @@
 #include <String.h>
 
 #include <scheduler.h>
+#include <StringForSize.h>
 #include <syscalls.h>
 
 // Relative paths on purpose, instead of a Deskbar-wide SubDirHdrs for
@@ -30,6 +31,7 @@
 // sibling #includes (e.g. ProcessController.h's "AutoIcon.h") still resolve
 // fine on their own, relative to processcontroller's directory.
 #include "../processcontroller/Colors.h"
+#include "../processcontroller/KernelMemoryBarMenuItem.h"
 #include "../processcontroller/MemoryBarMenu.h"
 #include "../processcontroller/MemoryBarMenuItem.h"
 #include "../processcontroller/ProcessController.h"
@@ -83,11 +85,13 @@ struct ProcessMenuParams {
 	BPoint	where;
 	BRect	clickToOpenRect;
 	bool	openAbove;
+	bool	memoryOnly;
 };
 
 
 static void build_and_show_menu(BPoint where, BRect clickToOpenRect,
 	bool openAbove);
+static void build_and_show_memory_menu(BPoint where, BRect clickToOpenRect);
 
 
 void
@@ -118,8 +122,12 @@ static status_t
 process_menu_thread(void* arg)
 {
 	ProcessMenuParams* params = (ProcessMenuParams*)arg;
-	build_and_show_menu(params->where, params->clickToOpenRect,
-		params->openAbove);
+	if (params->memoryOnly)
+		build_and_show_memory_menu(params->where, params->clickToOpenRect);
+	else {
+		build_and_show_menu(params->where, params->clickToOpenRect,
+			params->openAbove);
+	}
 	delete params;
 
 	atomic_add(&sPopupFlag, -1);
@@ -143,8 +151,29 @@ ShowProcessMenu(BHandler* target, BPoint where, BRect clickToOpenRect,
 	params->where = where;
 	params->clickToOpenRect = clickToOpenRect;
 	params->openAbove = openAbove;
+	params->memoryOnly = false;
 
 	sPopupThreadID = spawn_thread(process_menu_thread, "Process menu",
+		B_URGENT_DISPLAY_PRIORITY, params);
+	resume_thread(sPopupThreadID);
+}
+
+
+void
+ShowMemoryMenu(BPoint where, BRect clickToOpenRect)
+{
+	if (atomic_add(&sPopupFlag, 1) > 0) {
+		atomic_add(&sPopupFlag, -1);
+		return;
+	}
+
+	ProcessMenuParams* params = new ProcessMenuParams;
+	params->where = where;
+	params->clickToOpenRect = clickToOpenRect;
+	params->openAbove = false;
+	params->memoryOnly = true;
+
+	sPopupThreadID = spawn_thread(process_menu_thread, "Memory menu",
 		B_URGENT_DISPLAY_PRIORITY, params);
 	resume_thread(sPopupThreadID);
 }
@@ -198,22 +227,7 @@ build_and_show_menu(BPoint where, BRect clickToOpenRect, bool top)
 	quitPopup->SetFont(be_plain_font);
 	popup->AddItem(quitPopup);
 
-	MemoryBarMenu* memoryPopup = new MemoryBarMenu(B_TRANSLATE("Memory usage"),
-		infos, systemInfo);
-	int64 committedMemory = (int64)systemInfo.used_pages * B_PAGE_SIZE / 1024;
-	for (m = 0; m < systemInfo.used_teams; m++) {
-		if (infos[m].team_info.team >= 0) {
-			MemoryBarMenuItem* memoryItem = new MemoryBarMenuItem(
-				infos[m].team_name, infos[m].team_info.team,
-				infos[m].team_icon, false, NULL);
-			memoryPopup->AddItem(memoryItem);
-			memoryItem->UpdateSituation(committedMemory);
-		}
-	}
-
 #define addtopbottom(x) if (top) popup->AddItem(x); else popup->AddItem(x, 0)
-
-	addtopbottom(memoryPopup);
 
 	TeamBarMenu* cpuPopup = new TeamBarMenu(
 		B_TRANSLATE("Threads and CPU usage"), infos, systemInfo.used_teams);
@@ -273,6 +287,71 @@ build_and_show_menu(BPoint where, BRect clickToOpenRect, bool top)
 			delete[] infos[m].thread_info;
 			delete infos[m].team_icon;
 		}
+	}
+	delete[] infos;
+}
+
+
+// Builds the same per-team memory breakdown ShowProcessMenu() used to nest
+// under a "Memory usage" submenu, but as the popup's own top level, shown
+// from Deskbar's Memory section instead of the chip. The items involved
+// (KernelMemoryBarMenuItem, MemoryBarMenuItem) are purely informational -
+// they're built the same way ProcessController's own menu construction
+// builds them (manual UpdateSituation() call, no target), just added
+// directly to a BPopUpMenu instead of to a nested MemoryBarMenu.
+static void
+build_and_show_memory_menu(BPoint where, BRect clickToOpenRect)
+{
+	system_info systemInfo;
+	get_system_info(&systemInfo);
+
+	info_pack* infos = new info_pack[systemInfo.used_teams];
+	int32 mcookie = 0;
+	uint32 m;
+	for (m = 0; m < systemInfo.used_teams; m++) {
+		infos[m].team_icon = NULL;
+		infos[m].team_name[0] = 0;
+		infos[m].thread_info = NULL;
+		if (get_next_team_info(&mcookie, &infos[m].team_info) == B_OK)
+			get_team_name_and_icon(infos[m], true);
+		else {
+			systemInfo.used_teams = m;
+			infos[m].team_info.team = -1;
+		}
+	}
+
+	BPopUpMenu* popup = new BPopUpMenu(B_TRANSLATE("Memory usage"), false,
+		false);
+	popup->SetFont(be_plain_font);
+
+	// Same text-column width heuristic MemoryBarMenu's constructor computes
+	// for its items - gMemoryTextWidth is a shared global, recomputed fresh
+	// by whichever menu is built last.
+	char buffer[64];
+	string_for_size(99999999.9, buffer, sizeof(buffer));
+	gMemoryTextWidth = 2 * popup->StringWidth(buffer) + 32;
+
+	popup->AddItem(new KernelMemoryBarMenuItem(systemInfo));
+
+	int64 committedMemory = (int64)systemInfo.used_pages * B_PAGE_SIZE / 1024;
+	for (m = 0; m < systemInfo.used_teams; m++) {
+		if (infos[m].team_info.team >= 0) {
+			MemoryBarMenuItem* memoryItem = new MemoryBarMenuItem(
+				infos[m].team_name, infos[m].team_info.team,
+				infos[m].team_icon, false, NULL);
+			popup->AddItem(memoryItem);
+			memoryItem->UpdateSituation(committedMemory);
+		}
+	}
+
+	where.x -= 5;
+	where.y -= 8;
+	popup->Go(where, true, true, clickToOpenRect);
+
+	delete popup;
+	for (m = 0; m < systemInfo.used_teams; m++) {
+		if (infos[m].team_info.team >= 0)
+			delete infos[m].team_icon;
 	}
 	delete[] infos;
 }

@@ -17,7 +17,8 @@ class BMessage;
 // Reuses ProcessController's menu classes (TeamBarMenu, MemoryBarMenu,
 // QuitMenu, ...) to show the same process/CPU/memory management menu from
 // Deskbar's Processor chip, without needing ProcessController installed or
-// running.
+// running. The memory usage breakdown is left out of this menu and shown
+// separately by ShowMemoryMenu(), from the Memory section instead.
 
 void			InitProcessMenuGlobals();
 
@@ -28,6 +29,12 @@ void			InitProcessMenuGlobals();
 // HandleProcessMenuMessage().
 void			ShowProcessMenu(BHandler* target, BPoint where,
 					BRect clickToOpenRect, bool openAbove);
+
+// Spawns a thread that builds and shows the per-team memory usage popup
+// (the same breakdown ShowProcessMenu() used to nest under "Memory usage"),
+// from Deskbar's Memory section. A no-op if a process/memory popup is
+// already open. Purely informational - its items carry no target.
+void			ShowMemoryMenu(BPoint where, BRect clickToOpenRect);
 
 // Call from DetachedFromWindow() so a still-open popup's thread doesn't
 // outlive the view.
