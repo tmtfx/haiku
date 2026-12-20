@@ -42,21 +42,26 @@
  * Copyright (C) 2000-2003 ATI Technologies Inc.
  * Copyright 2026, Fabio Tomat <f.t.public@gmail.com>
  *
- * SPDX-License-Identifier: BSD-3-Clause AND XFree86-1.1
+ * SPDX-License-Identifier: BSD-3-Clause AND HPND
  *
  * init_command_queue() below ports Volari_InitCmdQueue() from the
  * upstream XFree86/X.Org xf86-video-xgi reference driver
  * (https://gitlab.freedesktop.org/xorg/driver/xf86-video-xgi; not
  * vendored in this tree), xgi_accel.c:106-257, which is Copyright (C)
  * 1998, 1999 by Alan Hourihane, Wigan, England (parts Copyright (C)
- * 2001-2004 Thomas Winischhofer) and licensed under the XFree86 License
- * reproduced below. The XGI_WAIT_VRETRACE ioctl ports
- * vWaitCRT1VerticalRetrace() (xgi_dac.c:633-657), and
- * VOLARI_CURSOR_SHAPE_SIZE/maxPixelClock reference xgi.h:453 and the
- * compute_vclk() range (xgi_dac.c:66-167); those are Copyright (C)
- * 2001-2004 Thomas Winischhofer and licensed BSD-3-Clause. Neither is
- * MIT (an earlier commit in this module's history mistakenly assumed
- * this reference driver was MIT-licensed throughout; it is not).
+ * 2001-2004 Thomas Winischhofer). Upstream's own comment calls this "the
+ * XFree86 license," but that line was added in 2006 - three years after
+ * XFree86 introduced a materially different "License 1.1" with a
+ * GPLv2-incompatible acknowledgment clause. The permission text actually
+ * written in 1998-99, reproduced below, predates and lacks that clause:
+ * it is the license SPDX catalogs as HPND, not XFree86-1.1. The
+ * XGI_WAIT_VRETRACE ioctl ports vWaitCRT1VerticalRetrace()
+ * (xgi_dac.c:633-657), and VOLARI_CURSOR_SHAPE_SIZE/maxPixelClock
+ * reference xgi.h:453 and the compute_vclk() range (xgi_dac.c:66-167);
+ * those are Copyright (C) 2001-2004 Thomas Winischhofer and licensed
+ * BSD-3-Clause. Neither is MIT (an earlier commit in this module's
+ * history mistakenly assumed this reference driver was MIT-licensed
+ * throughout; it is not).
  *
  * Redistribution and use in source and binary forms, with or without
  * modification, are permitted provided that the following conditions
@@ -80,7 +85,7 @@
  * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
  * THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  *
- * The XFree86 License notice governing xf86-video-xgi's xgi_accel.c (Copyright
+ * The HPND license notice governing xf86-video-xgi's xgi_accel.c (Copyright
  * (C) 1998, 1999 by Alan Hourihane, Wigan, England; parts Copyright (C)
  * 2001-2004 Thomas Winischhofer; written by Alan Hourihane, Mike
  * Chapman, Juanjo Santamarta, Mitani Hiroshi, David Thomas, Thomas
