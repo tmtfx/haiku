@@ -48,11 +48,16 @@
  * XFree86/X.Org xf86-video-xgi reference driver
  * (https://gitlab.freedesktop.org/xorg/driver/xf86-video-xgi; not
  * vendored in this tree) - specifically xgi_accel.h and xgi_cursor.c,
- * licensed by Alan Hourihane/Thomas Winischhofer under the XFree86
- * License and BSD-3-Clause respectively; xgi_dac.c, licensed
+ * licensed by Alan Hourihane/Thomas Winischhofer under HPND and
+ * BSD-3-Clause respectively (xgi_accel.h's own comment calls its
+ * license "the XFree86 license," but that label was added in 2006,
+ * three years after XFree86 introduced a materially different,
+ * GPLv2-incompatible "License 1.1" - the actual 1998-99 permission
+ * text lacks that license's acknowledgment clause and is what SPDX
+ * catalogs as HPND); xgi_dac.c, licensed
  * BSD-3-Clause by Thomas Winischhofer except for compute_vclk()/
  * XGICalcClock(), which it separately attributes to Alan Hourihane
- * under the XFree86 License - without copying code or data tables from
+ * under that same HPND text - without copying code or data tables from
  * them. This driver/accelerant module as a whole is licensed
  * BSD-3-Clause; see DisplayModes.cpp, Pll.cpp, Engine.cpp and
  * driver.cpp for the specific ported algorithms/tables and their exact
