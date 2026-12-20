@@ -42,23 +42,45 @@
  * Copyright (C) 2000-2003 ATI Technologies Inc.
  * Copyright 2026, Fabio Tomat <f.t.public@gmail.com>
  *
- * Permission is hereby granted, free of charge, to any person obtaining a
- * copy of this software and associated documentation files (the "Software"),
- * to deal in the Software without restriction, including without limitation
- * the rights to use, copy, modify, merge, publish, distribute, sublicense,
- * and/or sell copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following conditions:
+ * SPDX-License-Identifier: BSD-3-Clause
  *
- * The above copyright notice and this permission notice shall be included in
- * all copies or substantial portions of the Software.
+ * This header documents hardware behavior described in the upstream
+ * XFree86/X.Org xf86-video-xgi reference driver
+ * (https://gitlab.freedesktop.org/xorg/driver/xf86-video-xgi; not
+ * vendored in this tree) - specifically xgi_accel.h and xgi_cursor.c,
+ * licensed by Alan Hourihane/Thomas Winischhofer under the XFree86
+ * License and BSD-3-Clause respectively; xgi_dac.c, licensed
+ * BSD-3-Clause by Thomas Winischhofer except for compute_vclk()/
+ * XGICalcClock(), which it separately attributes to Alan Hourihane
+ * under the XFree86 License - without copying code or data tables from
+ * them. This driver/accelerant module as a whole is licensed
+ * BSD-3-Clause; see DisplayModes.cpp, Pll.cpp, Engine.cpp and
+ * driver.cpp for the specific ported algorithms/tables and their exact
+ * upstream licenses (an earlier commit in this module's history
+ * mistakenly assumed the whole reference driver was MIT-licensed; it
+ * is not).
  *
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions
+ * are met:
+ * 1) Redistributions of source code must retain the above copyright
+ *    notice, this list of conditions and the following disclaimer.
+ * 2) Redistributions in binary form must reproduce the above copyright
+ *    notice, this list of conditions and the following disclaimer in the
+ *    documentation and/or other materials provided with the distribution.
+ * 3) The name of the author may not be used to endorse or promote products
+ *    derived from this software without specific prior written permission.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE AUTHOR ``AS IS'' AND ANY EXPRESSED OR
  * IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES
  * OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED.
- * IN NO EVENT SHALL THE COPYRIGHT HOLDER(S) OR AUTHOR(S) BE LIABLE FOR ANY
- * CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT
- * OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR
- * THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+ * IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY DIRECT, INDIRECT,
+ * INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT
+ * NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+ * DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+ * THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+ * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
+ * THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 #ifndef XGI_ACCELERANT_H
 #define XGI_ACCELERANT_H
@@ -132,7 +154,7 @@
 #define XGI_STATUS_2D_IDLE		0x80000000
 
 /* 2D engine command queue (ring buffer in VRAM) control registers -
- * refcode/xgi_accel.h. The BitBlt registers (XGI_BR_*) are never poked
+ * xf86-video-xgi's xgi_accel.h. The BitBlt registers (XGI_BR_*) are never poked
  * directly; each "register write" is a (header, value) pair pushed into
  * the ring at SharedInfo::cmdQueue.swWP, see Engine.cpp:xgi_queue_push(). */
 #define XGI_REG_CMDQUEUE_BASE	0x85C0	/* ring buffer VRAM offset (set once at init) */
@@ -154,7 +176,7 @@
  * (AND, XOR) planes - see Cursor.cpp:xgi_build_cursor_bitmap() for the
  * derivation (traced against Xorg's xf86HWCurs.c, which implements the
  * HARDWARE_CURSOR_* flags declared for this chip in
- * refcode/xgi_cursor.c:198-204). Mask-plane-first is what that trace
+ * xf86-video-xgi's xgi_cursor.c:198-204). Mask-plane-first is what that trace
  * gives for XGI's flag combination; kept as a #define rather than
  * hardcoded in case a detail doesn't hold on actual silicon. */
 #define XGI_CURSOR_SWAP_PLANES	1
@@ -276,7 +298,7 @@ void		out_att(uint8 index, uint8 val);
 void		out_misc(uint8 val);
 
 /* PLL (VCLK) divider calculation - Pll.cpp. Porting of compute_vclk()/
- * XGICalcClock() from refcode/xgi_dac.c. */
+ * XGICalcClock() from xf86-video-xgi's xgi_dac.c. */
 struct XgiPllParams {
 	uint8	sr2b;
 	uint8	sr2c;

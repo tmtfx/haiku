@@ -5,34 +5,76 @@
  * Copyright (C) 1999-2004 The XFree86 Project, Inc.
  * Copyright 2026, Fabio Tomat <f.t.public@gmail.com>
  *
- * Permission is hereby granted, free of charge, to any person obtaining a
- * copy of this software and associated documentation files (the "Software"),
- * to deal in the Software without restriction, including without limitation
- * the rights to use, copy, modify, merge, publish, distribute, sublicense,
- * and/or sell copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following conditions:
+ * SPDX-License-Identifier: BSD-3-Clause AND XFree86-1.1
  *
- * The above copyright notice and this permission notice shall be included in
- * all copies or substantial portions of the Software.
+ * xgi_calc_pll() below ports compute_vclk() and XGICalcClock() from
+ * xgi_dac.c:66-293, from the upstream XFree86/X.Org xf86-video-xgi
+ * reference driver (https://gitlab.freedesktop.org/xorg/driver/
+ * xf86-video-xgi; not vendored in this tree). Although xgi_dac.c is
+ * itself licensed BSD-3-Clause by Thomas Winischhofer, its own header
+ * carves these two functions (and parts of XGIMclk()) out as a
+ * separate, earlier contribution: "Copyright (C) 1998, 1999 by Alan
+ * Hourihane... Licensed under the terms of the XFree86 license." That
+ * notice, reproduced below, therefore governs this port - not
+ * Winischhofer's BSD-3-Clause terms, and not MIT (an earlier commit in
+ * this module's history mistakenly assumed this reference driver was
+ * MIT-licensed throughout; it is not).
  *
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions
+ * are met:
+ * 1) Redistributions of source code must retain the above copyright
+ *    notice, this list of conditions and the following disclaimer.
+ * 2) Redistributions in binary form must reproduce the above copyright
+ *    notice, this list of conditions and the following disclaimer in the
+ *    documentation and/or other materials provided with the distribution.
+ * 3) The name of the author may not be used to endorse or promote products
+ *    derived from this software without specific prior written permission.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE AUTHOR ``AS IS'' AND ANY EXPRESSED OR
  * IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES
  * OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED.
- * IN NO EVENT SHALL THE COPYRIGHT HOLDER(S) OR AUTHOR(S) BE LIABLE FOR ANY
- * CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT
- * OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR
- * THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+ * IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY DIRECT, INDIRECT,
+ * INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT
+ * NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+ * DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+ * THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+ * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
+ * THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ *
+ * The XFree86 License notice governing compute_vclk()/XGICalcClock()
+ * specifically (xf86-video-xgi's xgi_dac.c, Copyright (C) 1998, 1999 by Alan
+ * Hourihane, Wigan, England; written by Alan Hourihane, Mike Chapman,
+ * Juanjo Santamarta, Mitani Hiroshi, David Thomas, Thomas Winischhofer):
+ *
+ * Permission to use, copy, modify, distribute, and sell this software and
+ * its documentation for any purpose is hereby granted without fee,
+ * provided that the above copyright notice appears in all copies and that
+ * both that copyright notice and this permission notice appear in
+ * supporting documentation, and that the name of the copyright holder not
+ * be used in advertising or publicity pertaining to distribution of the
+ * software without specific, written prior permission. The copyright
+ * holder makes no representations about the suitability of this software
+ * for any purpose. It is provided "as is" without expressed or implied
+ * warranty.
+ *
+ * THE COPYRIGHT HOLDER DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS
+ * SOFTWARE, INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND
+ * FITNESS. IN NO EVENT SHALL THE COPYRIGHT HOLDER BE LIABLE FOR ANY
+ * SPECIAL, INDIRECT OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER
+ * RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF
+ * CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN
+ * CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
  */
 
 /*
  * VCLK (pixel clock PLL) divider computation for XGI Volari.
  *
- * Porting of compute_vclk() and XGICalcClock() from
- * refcode/xgi_dac.c:66-293 (XFree86/X.Org xgi driver, MIT license). Both
- * are pure arithmetic searches for the M/N/divider values that produce the
- * requested pixel clock from the 14.31818 MHz reference - no BIOS or table
- * dependency, which is why they can be ported directly instead of the
- * VBIOS-table based path used for standard VESA modes.
+ * Both compute_vclk() and XGICalcClock() are pure arithmetic searches for
+ * the M/N/divider values that produce the requested pixel clock from the
+ * 14.31818 MHz reference - no BIOS or table dependency, which is why they
+ * can be ported directly instead of the VBIOS-table based path used for
+ * standard VESA modes.
  */
 
 #include "accelerant.h"
@@ -99,8 +141,8 @@ xgi_compute_vclk_simple(uint32 clockKHz, int* outN, int* outDn, int* outDiv,
 
 /* M/N/VLD/P exhaustive search, fd = Fref*(M/N)*(VLD/P). Covers a wider
  * range than compute_vclk() (used as fallback). Porting of XGICalcClock(),
- * xgi_dac.c:169-293 (maxVld hardcoded to 2, as called from
- * XGI_CheckBuildCustomMode(), refcode/init.c:2070).
+ * xf86-video-xgi's xgi_dac.c:169-293 (maxVld hardcoded to 2, as called
+ * from XGI_CheckBuildCustomMode(), xgi_dac.c's sibling init.c:2070).
  */
 static void
 xgi_calc_clock_fallback(uint32 clockKHz, int maxVld, unsigned int vclk[5])
@@ -175,14 +217,14 @@ xgi_calc_pll(uint32 pixelClockKHz, XgiPllParams* out)
 	int n, dn, div, sbit, scale;
 	if (xgi_compute_vclk_simple(pixelClockKHz, &n, &dn, &div, &sbit,
 			&scale)) {
-		/* refcode/init.c:2059-2064 */
+		/* xf86-video-xgi's init.c:2059-2064 */
 		out->sr2b = (div == 2 ? 0x80 : 0x00) | ((n - 1) & 0x7F);
 		out->sr2c = ((dn - 1) & 0x1F) | (((scale - 1) & 3) << 5)
 			| ((sbit & 0x01) << 7);
 		return true;
 	}
 
-	/* refcode/init.c:2069-2081 */
+	/* xf86-video-xgi's init.c:2069-2081 */
 	unsigned int vclk[5];
 	xgi_calc_clock_fallback(pixelClockKHz, 2, vclk);
 
@@ -201,9 +243,9 @@ xgi_calc_pll(uint32 pixelClockKHz, XgiPllParams* out)
 void
 xgi_program_vclk(const XgiPllParams& params)
 {
-	/* refcode/init.c:1068-1100. All Volari chips are jChipType >=
-	 * XGI_315H in the refcode's chip enum, so the "new chip" branch
-	 * (SR2D=0x01) always applies here. */
+	/* xf86-video-xgi's init.c:1068-1100. All Volari chips are
+	 * jChipType >= XGI_315H in that project's chip enum, so the "new
+	 * chip" branch (SR2D=0x01) always applies here. */
 	out_seq(0x31, in_seq(0x31) & 0xCF);
 	out_seq(0x2B, params.sr2b);
 	out_seq(0x2C, params.sr2c);
