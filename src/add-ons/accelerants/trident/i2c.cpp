@@ -1,7 +1,35 @@
 /*
  * Copyright 1992-2003, Alan Hourihane. All rights reserved.
+ * Copyright 2026, Fabio Tomat. All rights reserved.
  * Copyright 2026, Gemini CLI. All rights reserved.
- * Distributed under the terms of the MIT License.
+ *
+ * SPDX-License-Identifier: HPND
+ *
+ * GetI2CSignals()/SetI2CSignals() port the bit-banging convention of
+ * TRIDENTI2CGetBits()/TRIDENTI2CPutBits(), xf86-video-trident's
+ * trident_i2c.c:17-55 (https://gitlab.freedesktop.org/xorg/driver/
+ * xf86-video-trident; not vendored in this tree) - same I2C register,
+ * bit1=clock/bit0=data, 0x0C idle base value. The Haiku ddc2_bus
+ * plumbing around them is original. (An earlier commit in this
+ * module's history declared the whole module MIT-licensed; it is not.)
+ *
+ * Permission to use, copy, modify, distribute, and sell this software and
+ * its documentation for any purpose is hereby granted without fee, provided
+ * that the above copyright notice appear in all copies and that both that
+ * copyright notice and this permission notice appear in supporting
+ * documentation, and that the name of Alan Hourihane not be used in
+ * advertising or publicity pertaining to distribution of the software
+ * without specific, written prior permission. Alan Hourihane makes no
+ * representations about the suitability of this software for any purpose.
+ * It is provided "as is" without express or implied warranty.
+ *
+ * ALAN HOURIHANE DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS SOFTWARE,
+ * INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS, IN NO
+ * EVENT SHALL ALAN HOURIHANE BE LIABLE FOR ANY SPECIAL, INDIRECT OR
+ * CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE,
+ * DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
+ * TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
+ * PERFORMANCE OF THIS SOFTWARE.
  *
  * Authors:
  *		Alan Hourihane <alanh@fairlite.demon.co.uk>
