@@ -872,7 +872,13 @@ ScreenWindow::ScreenWindow(ScreenSettings* settings)
 
 	BMessenger appServerMessenger("application/x-vnd.haiku-app_server");
 
-	fTabView = new BTabView("tabs", B_WIDTH_FROM_WIDEST);
+	// B_WIDTH_FROM_WIDEST (the original choice) pads every tab out to
+	// match the widest tab's label -- with per-GPU tabs labeled by real
+	// device names ("Radeon HD 6570/7570", "XGI Volari Z7/Z9", ...) that
+	// can add a lot of width for no benefit (unlike a small fixed set of
+	// generic tab names, these labels vary a lot and some are long).
+	// B_WIDTH_FROM_LABEL sizes each tab to its own label instead.
+	fTabView = new BTabView("tabs", B_WIDTH_FROM_LABEL);
 
 	// BTab::SetLabel() is a no-op until the tab has a view (fView == NULL
 	// guard in TabView.cpp), which only happens once AddTab() calls
@@ -929,6 +935,37 @@ ScreenWindow::ScreenWindow(ScreenSettings* settings)
 	_UpdateControls();
 	_UpdateMonitor();
 	_RefreshEdidGatedControls();
+
+	// This preflet must never exceed 800x600 overall, decorator (border
+	// + tab) included. Uses a fixed, conservative overhead estimate
+	// rather than querying DecoratorFrame()/GetDecoratorSettings() --
+	// doing that this early in construction (before the window has ever
+	// been shown) returned garbage and resized the window down to
+	// ~461x285 instead of capping it at 800x600. The numbers below are
+	// the same fallback constants BWindow's own DecoratorFrame()/
+	// _GetDecoratorSize() fall back to when their own decorator query
+	// fails, so they're a safe, Haiku-standard assumption for the stock
+	// window look.
+	{
+		const float kAssumedBorderWidth = 5.0f;
+		const float kAssumedTabHeight = 21.0f;
+		float maxWidth = 800.0f - 2.0f * kAssumedBorderWidth;
+		float maxHeight = 600.0f
+			- (2.0f * kAssumedBorderWidth + kAssumedTabHeight);
+
+		GetLayout()->View()->SetExplicitMaxSize(BSize(maxWidth, maxHeight));
+
+		// Setting the max size above only constrains *future* layout
+		// passes -- it doesn't by itself shrink a frame that's already
+		// bigger (e.g. settings->WindowFrame() persisted a larger size
+		// from before this cap existed).
+		BRect contentFrame = Frame();
+		if (contentFrame.Width() > maxWidth
+				|| contentFrame.Height() > maxHeight) {
+			ResizeTo(std::min(contentFrame.Width(), maxWidth),
+				std::min(contentFrame.Height(), maxHeight));
+		}
+	}
 
 	MoveOnScreen();
 }
@@ -2327,15 +2364,30 @@ ScreenWindow::_UpdateOriginal()
 void
 ScreenWindow::_UpdateMonitor()
 {
+	// Caps how much width the monitor/device-info strings below are
+	// allowed to demand. BBox::MinSize() derives its own minimum width
+	// directly from StringWidth(fLabel) (see Box.cpp's
+	// _ValidateLayoutData()), and BStringView's preferred width likewise
+	// grows with its text -- so an unbounded vendor+model(+chipset)
+	// string here can inflate this whole window's minimum width well
+	// past its 800x600 cap depending on what a given monitor/GPU
+	// reports. Confirmed via syslog diagnostics on real hardware (3
+	// GPUs: the window's minimum width was 843px, >100px more than any
+	// single tab page's own content needed) before adding this --
+	// not guessed.
+	const float kMaxInfoLabelWidth = 200.0f;
+
 	monitor_info info;
 	float diagonalInches;
 	status_t status = fScreenMode.GetMonitorInfo(info, &diagonalInches);
 	if (status == B_OK) {
-		char text[512];
-		snprintf(text, sizeof(text), "%s%s%s %g\"", info.vendor,
+		BString label;
+		label.SetToFormat("%s%s%s %g\"", info.vendor,
 			info.name[0] ? " " : "", info.name, diagonalInches);
+		be_plain_font->TruncateString(&label, B_TRUNCATE_END,
+			kMaxInfoLabelWidth);
 
-		fScreenBox->SetLabel(text);
+		fScreenBox->SetLabel(label.String());
 	} else {
 		fScreenBox->SetLabel(B_TRANSLATE("Display info"));
 	}
@@ -2355,6 +2407,8 @@ ScreenWindow::_UpdateMonitor()
 				= deviceInfo.name[0] ? deviceInfo.name : deviceInfo.chipset;
 		}
 
+		be_plain_font->TruncateString(&deviceString, B_TRUNCATE_END,
+			kMaxInfoLabelWidth);
 		fDeviceInfo->SetText(deviceString);
 	}
 
