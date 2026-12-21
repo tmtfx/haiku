@@ -809,6 +809,19 @@ device_free(void* dev)
 }
 
 
+// TRIDENT_GET_PIO/TRIDENT_SET_PIO let userland poke an arbitrary x86 I/O
+// port by number, guarded only by a magic-number check - that would
+// otherwise let any process that can open this device reach ports far
+// outside the graphics hardware (PCI config 0xCF8/0xCFC, disk controllers,
+// etc). This chip has no relocated I/O BAR of its own (always the fixed
+// legacy VGA ports), so limit both ioctls to the standard VGA range.
+static bool
+trident_pio_port_allowed(uint16 port, uint8 size)
+{
+	return port >= 0x3B0 && (uint32)port + size - 1 <= 0x3DF;
+}
+
+
 static status_t
 device_ioctl(void* dev, uint32 msg, void* buf, size_t len)
 {
@@ -877,6 +890,8 @@ device_ioctl(void* dev, uint32 msg, void* buf, size_t len)
 				return B_BAD_ADDRESS;
 
 			if (gsp.magic == TRIDENT_PRIVATE_DATA_MAGIC) {
+				if (!trident_pio_port_allowed(gsp.offset, gsp.size))
+					return B_NOT_ALLOWED;
 				switch (gsp.size) {
 					case 1:
 						gsp.value = gPCI->read_io_8(gsp.offset);
@@ -904,6 +919,8 @@ device_ioctl(void* dev, uint32 msg, void* buf, size_t len)
 				return B_BAD_ADDRESS;
 
 			if (gsp.magic == TRIDENT_PRIVATE_DATA_MAGIC) {
+				if (!trident_pio_port_allowed(gsp.offset, gsp.size))
+					return B_NOT_ALLOWED;
 				switch (gsp.size) {
 					case 1:
 						gPCI->write_io_8(gsp.offset, gsp.value);
