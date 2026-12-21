@@ -1497,8 +1497,22 @@ ScreenWindow::_UpdateWorkspaceGridContainer()
 	if (needsScroll) {
 		BScrollView* scrollView = new BScrollView("workspace grid scroll",
 			fWorkspaceGridView, 0, false, true, B_NO_BORDER);
-		scrollView->SetExplicitMaxSize(BSize(B_SIZE_UNSET,
-			kWorkspaceGridMaxHeight));
+
+		// Both min AND max pinned to the same fixed height, not just
+		// max: this scrollview only ever gets created once content
+		// already exceeds kWorkspaceGridMaxHeight, so it should always
+		// be exactly that tall, never more. Without the explicit min,
+		// BScrollView::MinSize() otherwise inherits fTarget->MinSize()
+		// uncapped (WorkspaceGridView::MinSize() bridges straight to
+		// its own ever-growing GetPreferredSize()), which keeps
+		// exceeding the explicit max as more rows are added -- and once
+		// min > max, min wins, defeating the cap. That's what kept
+		// pushing gpuOrderBox/the compositor checkbox/the Revert button
+		// further down with every added row even after the holder
+		// itself was capped.
+		BSize fixedSize(B_SIZE_UNSET, kWorkspaceGridMaxHeight);
+		scrollView->SetExplicitMinSize(fixedSize);
+		scrollView->SetExplicitMaxSize(fixedSize);
 		fWorkspaceGridHolder->AddChild(scrollView);
 	} else
 		fWorkspaceGridHolder->AddChild(fWorkspaceGridView);
