@@ -813,6 +813,21 @@ ScreenWindow::ScreenWindow(ScreenSettings* settings)
 	fWorkspaceGridHolder->AddChild(fWorkspaceGridView);
 	fWorkspaceGridScrolled = false;
 
+	// Caps the holder itself, not just the BScrollView that goes inside
+	// it once wrapped: the scrollview's own kWorkspaceGridMaxHeight cap
+	// only bounds the scrollview's *own* size, not how much space
+	// workspacesPage's BGroupLayout hands to this holder around it --
+	// without this, the holder kept claiming more vertical space as the
+	// grid's content grew (even once already wrapped in a scrollview),
+	// pushing gpuOrderBox/the compositor checkbox/the Revert button
+	// further down with every added row until they ran off the bottom
+	// of this now size-capped (800x600) window, with extra dead space
+	// opening up around the grid along the way. No explicit min size on
+	// purpose: small content (the common 1-2 GPU case) should still
+	// shrink the holder down to fit, not pad it out to kWorkspaceGridMaxHeight.
+	fWorkspaceGridHolder->SetExplicitMaxSize(
+		BSize(B_SIZE_UNSET, kWorkspaceGridMaxHeight));
+
 	// The user picks the GPU order/primary here; Desktop::
 	// _UpdateActiveGpuScreens() applies whatever is persisted via the
 	// 'sgor' message (Desktop::SetGpuOrder()). Populated by
