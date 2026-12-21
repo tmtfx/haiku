@@ -42,6 +42,16 @@ WorkspaceGridView::SetGridLayout(int32 columns, int32 rows,
 	fRows = rows > 0 ? rows : 1;
 	fGpuNames = gpuNames;
 
+	// InvalidateLayout(), not just Invalidate(): GetPreferredSize() just
+	// changed, and BView's default MinSize()/MaxSize()/PreferredSize()
+	// bridge straight to it uncached -- but every ancestor layout in the
+	// chain (the wrapping BScrollView, the BTabView's BCardLayout, this
+	// window's own top-level BGroupLayout) caches *its* computed
+	// Min/Max/PreferredSize and only recomputes once told one of its
+	// descendants changed. Without this, the BScrollView's scrollbar
+	// range/thumb would keep reflecting the old row/column count instead
+	// of the new one.
+	InvalidateLayout();
 	Invalidate();
 	if (Window() != NULL)
 		Window()->PostMessage(B_LAYOUT_WINDOW);

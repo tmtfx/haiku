@@ -71,6 +71,8 @@ private:
 			void			_Apply();
 
 			void			_UpdateWorkspaceGridView();
+			void			_EnforceMinimumWorkspaceRows(int32 gpuCount);
+			void			_UpdateWorkspaceGridContainer();
 			void			_GetEffectiveGpuOrder(BStringList& names,
 								BStringList& bdfs) const;
 			void			_RebuildGpuOrderListView();
@@ -119,6 +121,12 @@ private:
 			// Apply/Revert/undo machinery.
 			BTabView*			fTabView;
 			WorkspaceGridView*	fWorkspaceGridView;
+			// Single-child container that holds either fWorkspaceGridView
+			// directly or fWorkspaceGridView wrapped in a BScrollView --
+			// see _UpdateWorkspaceGridContainer(). fWorkspaceGridScrolled
+			// tracks which, so repeated calls are a cheap no-op.
+			BView*				fWorkspaceGridHolder;
+			bool				fWorkspaceGridScrolled;
 
 			// Lets the user pick which GPU is primary and the order of
 			// the rest, persisted server-side via the 'sgor' app_server

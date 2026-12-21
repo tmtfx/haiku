@@ -112,6 +112,13 @@ static const struct {
 };
 static const int32 kCombineModeCount = B_COUNT_OF(kCombineModes);
 
+// Caps the "Workspaces" tab's GPU-grid preview (WorkspaceGridView) at
+// roughly the height of today's common 1-2 GPU setups -- the shape this
+// preflet originally shipped with -- so that case keeps looking exactly
+// as it always has (no border, no scrollbar). Only a setup with enough
+// active GPUs to need more vertical room than this gets a scrollbar.
+static const float kWorkspaceGridMaxHeight = 170.0f;
+
 
 static BString
 tv_standard_to_string(uint32 mode)
@@ -793,6 +800,19 @@ ScreenWindow::ScreenWindow(ScreenSettings* settings)
 
 	fWorkspaceGridView = new WorkspaceGridView("workspace grid");
 
+	// Hosts either fWorkspaceGridView directly, or fWorkspaceGridView
+	// wrapped in a capped-height BScrollView -- swapped dynamically by
+	// _UpdateWorkspaceGridContainer() (called from every
+	// _UpdateWorkspaceGridView()) as the grid's content crosses
+	// kWorkspaceGridMaxHeight, since the row/column spinners can change
+	// that content's height at any time after construction, not just
+	// once at startup. Starts unwrapped; the first _UpdateWorkspaceGridView()
+	// call (further down) decides for real.
+	fWorkspaceGridHolder = new BView("workspace grid holder", 0);
+	fWorkspaceGridHolder->SetLayout(new BGroupLayout(B_VERTICAL, 0));
+	fWorkspaceGridHolder->AddChild(fWorkspaceGridView);
+	fWorkspaceGridScrolled = false;
+
 	// The user picks the GPU order/primary here; Desktop::
 	// _UpdateActiveGpuScreens() applies whatever is persisted via the
 	// 'sgor' message (Desktop::SetGpuOrder()). Populated by
@@ -829,7 +849,7 @@ ScreenWindow::ScreenWindow(ScreenSettings* settings)
 	BView* workspacesPage = BLayoutBuilder::Group<>(B_VERTICAL,
 			B_USE_DEFAULT_SPACING)
 		.Add(workspacesBox)
-		.Add(fWorkspaceGridView)
+		.Add(fWorkspaceGridHolder)
 		.Add(gpuOrderBox)
 		.Add(f2DCompositorCheckbox)
 		.AddGlue()
@@ -894,7 +914,6 @@ ScreenWindow::ScreenWindow(ScreenSettings* settings)
 		}
 	}
 
-	_UpdateWorkspaceGridView();
 	_RebuildGpuOrderListView();
 
 	BLayoutBuilder::Group<>(this, B_VERTICAL, B_USE_DEFAULT_SPACING)
@@ -904,6 +923,8 @@ ScreenWindow::ScreenWindow(ScreenSettings* settings)
 			.AddGlue()
 			.End()
 		.SetInsets(B_USE_WINDOW_SPACING);
+
+	_UpdateWorkspaceGridView();
 
 	_UpdateControls();
 	_UpdateMonitor();
@@ -1253,6 +1274,16 @@ ScreenWindow::_UpdateActiveMode(int32 workspace)
 void
 ScreenWindow::_UpdateWorkspaceButtons()
 {
+	BStringList gpuNames, gpuBdfs;
+	_GetEffectiveGpuOrder(gpuNames, gpuBdfs);
+	int32 gpuCount = std::max((int32)1, gpuNames.CountStrings());
+
+	// See _EnforceMinimumWorkspaceRows(): idempotent once rows >=
+	// gpuCount, so safe to re-check on every columns/rows change, not
+	// just at window construction.
+	_EnforceMinimumWorkspaceRows(gpuCount);
+	fRowsControl->SetMinValue(gpuCount);
+
 	uint32 columns;
 	uint32 rows;
 	BPrivate::get_workspaces_layout(&columns, &rows);
@@ -1329,13 +1360,99 @@ ScreenWindow::_UpdateWorkspaceGridView()
 	if (fWorkspaceGridView == NULL)
 		return;
 
+	BStringList names, bdfs;
+	_GetEffectiveGpuOrder(names, bdfs);
+	int32 gpuCount = std::max((int32)1, names.CountStrings());
+
+	_EnforceMinimumWorkspaceRows(gpuCount);
+
 	uint32 columns, rows;
 	BPrivate::get_workspaces_layout(&columns, &rows);
 
-	BStringList names, bdfs;
-	_GetEffectiveGpuOrder(names, bdfs);
-
 	fWorkspaceGridView->SetGridLayout(columns, rows, names);
+	_UpdateWorkspaceGridContainer();
+}
+
+
+/*!	Desktop::ScreenForWorkspace() assigns workspace row R to GPU
+	(R % activeGpuCount) -- so a GPU whose index is >= the configured
+	row count never gets a row at all. Not "hidden from the preview",
+	genuinely workspace-less: it would never be reachable by switching
+	workspaces. Floors the persisted row count to \a gpuCount so that
+	can never happen silently (e.g. a 2-row layout saved back when only
+	2 GPUs existed, before a third was added). Idempotent: a no-op once
+	rows already covers every active GPU.
+*/
+void
+ScreenWindow::_EnforceMinimumWorkspaceRows(int32 gpuCount)
+{
+	uint32 columns, rows;
+	BPrivate::get_workspaces_layout(&columns, &rows);
+
+	if ((int32)rows >= gpuCount)
+		return;
+
+	rows = (uint32)gpuCount;
+	if (columns * rows > 32)
+		columns = std::max((uint32)1, 32 / rows);
+
+	BPrivate::set_workspaces_layout(columns, rows);
+
+	if (fColumnsControl != NULL)
+		fColumnsControl->SetValue(columns);
+	if (fRowsControl != NULL)
+		fRowsControl->SetValue(rows);
+}
+
+
+/*!	Keeps fWorkspaceGridHolder's single child matching fWorkspaceGridView's
+	current (post-SetGridLayout) preferred height: the bare view for
+	today's common 1-2 GPU setups (identical to how this tab has always
+	looked -- no border, no scrollbar), or the view wrapped in a
+	capped-height BScrollView once there are enough active GPUs/rows that
+	it would otherwise grow this B_NOT_RESIZABLE window without bound
+	(see kWorkspaceGridMaxHeight). Re-evaluated on every
+	_UpdateWorkspaceGridView() call -- not just once at construction --
+	since the row/column spinners can change that content's height at
+	any time afterward.
+*/
+void
+ScreenWindow::_UpdateWorkspaceGridContainer()
+{
+	if (fWorkspaceGridHolder == NULL || fWorkspaceGridView == NULL)
+		return;
+
+	float preferredHeight;
+	fWorkspaceGridView->GetPreferredSize(NULL, &preferredHeight);
+	bool needsScroll = preferredHeight > kWorkspaceGridMaxHeight;
+
+	if (needsScroll == fWorkspaceGridScrolled)
+		return;
+
+	fWorkspaceGridView->RemoveSelf();
+
+	if (fWorkspaceGridScrolled) {
+		// The scroll view fWorkspaceGridView was just detached from is
+		// still the holder's (now childless) sole child -- drop it, it's
+		// unneeded now.
+		BView* oldScrollView = fWorkspaceGridHolder->ChildAt(0);
+		if (oldScrollView != NULL) {
+			oldScrollView->RemoveSelf();
+			delete oldScrollView;
+		}
+	}
+
+	if (needsScroll) {
+		BScrollView* scrollView = new BScrollView("workspace grid scroll",
+			fWorkspaceGridView, 0, false, true, B_NO_BORDER);
+		scrollView->SetExplicitMaxSize(BSize(B_SIZE_UNSET,
+			kWorkspaceGridMaxHeight));
+		fWorkspaceGridHolder->AddChild(scrollView);
+	} else
+		fWorkspaceGridHolder->AddChild(fWorkspaceGridView);
+
+	fWorkspaceGridScrolled = needsScroll;
+	fWorkspaceGridHolder->InvalidateLayout();
 }
 
 
