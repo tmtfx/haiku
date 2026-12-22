@@ -7,6 +7,7 @@
 #include <vector>
 #include <string>
 #include <iomanip>
+#include <cstring>
 #include <OS.h>
 #include <crypto/BCrypto.h>
 
@@ -45,9 +46,15 @@ int main(int argc, char* argv[]) {
     req.iv = iv;   req.ivLength = 16;
     req.vectorCount = 1;
 
-    const size_t bufSize = 64 * 1024; 
+    const size_t bufSize = 64 * 1024;
+    // +16 byte di margine: quando l'ultimo chunk letto riempie bufSize
+    // esattamente e serve comunque un blocco di padding PKCS7 pieno, il
+    // padding viene scritto a buffer[bytesRead..bytesRead+15], cioè OLTRE
+    // bufSize. Senza questo margine è un buffer overflow sull'heap (il kit
+    // stesso, in BCrypto::Encrypt(BDataIO*,...), alloca bufSize + 16 per lo
+    // stesso identico motivo).
     void* rawBuf;
-    posix_memalign(&rawBuf, 16, bufSize);
+    posix_memalign(&rawBuf, 16, bufSize + 16);
     uint8* buffer = (uint8*)rawBuf;
 
     cout << (op == "enc" ? "Encrypting (PKCS7)..." : "Decrypting (PKCS7)...") << endl;
@@ -70,10 +77,15 @@ int main(int argc, char* argv[]) {
 
             iovec iov = {buffer, bytesRead};
             req.source = &iov; req.destination = &iov;
-            bc.Process(req);
+            status_t st = bc.Process(req);
+            if (st != B_OK) {
+                cerr << "Errore di cifratura: " << strerror(st) << endl;
+                free(rawBuf);
+                return 1;
+            }
             os.write((char*)buffer, bytesRead);
-            
-            // Caso speciale: se il file finisce esattamente su 16 byte, 
+
+            // Caso speciale: se il file finisce esattamente su 16 byte,
             // isLastBlock era vero ma dobbiamo assicurarci di non aver già scritto
             // il blocco di padding se bytesRead era già multiplo di 16 prima del padding
             // (La logica sopra lo gestisce correttamente).
@@ -87,14 +99,35 @@ int main(int argc, char* argv[]) {
 
             iovec iov = {buffer, bytesRead};
             req.source = &iov; req.destination = &iov;
-            bc.Process(req);
+            status_t st = bc.Process(req);
+            if (st != B_OK) {
+                cerr << "Errore di decifratura: " << strerror(st) << endl;
+                free(rawBuf);
+                return 1;
+            }
 
             if (processed >= fileSize) {
                 // Ultimo blocco decifrato: leggi l'ultimo byte per il padding
+                // e valida TUTTI i paddingVal byte finali (non solo l'ultimo):
+                // un padding corrotto deve far fallire la decifratura, non
+                // essere troncato silenziosamente come se fosse valido.
                 uint8 paddingVal = buffer[bytesRead - 1];
-                if (paddingVal > 0 && paddingVal <= 16) {
-                    bytesRead -= paddingVal;
+                bool validPadding = paddingVal > 0 && paddingVal <= 16
+                    && (size_t)paddingVal <= bytesRead;
+                if (validPadding) {
+                    for (size_t i = bytesRead - paddingVal; i < bytesRead; i++) {
+                        if (buffer[i] != paddingVal) {
+                            validPadding = false;
+                            break;
+                        }
+                    }
                 }
+                if (!validPadding) {
+                    cerr << "Padding PKCS7 non valido: dati corrotti o chiave/IV errati." << endl;
+                    free(rawBuf);
+                    return 1;
+                }
+                bytesRead -= paddingVal;
             }
             os.write((char*)buffer, bytesRead);
         }

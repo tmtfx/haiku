@@ -47,15 +47,18 @@ int main() {
     printf("Cifratura completata. Tag: ");
     for(int i=0; i<16; i++) printf("%02x", tag[i]);
     printf("\n");
-/*
+
     // 3. DECIFRATURA (Usa l'overload con inTag)
     // ssize_t Decrypt(uint8* key, size_t keyLen, uint8* iv, size_t ivLen, const void* in, size_t inLen, void* out, const void* inTag)
+    // Prima questo blocco era commentato: il test verificava solo che la
+    // cifratura non fallisse, senza mai controllare il round-trip.
     // Ripristiniamo l'IV (perché il driver lo modifica durante il processo)
     uint8 ivDecrypt[12];
     memcpy(ivDecrypt, iv, 12);
 
     ssize_t decResult = crypto.Decrypt(key, 16, ivDecrypt, 12, ciphertext, dataLen, decrypted, tag);
 
+    bool success = false;
     if (decResult < 0) {
         if (decResult == B_BAD_DATA) {
             printf("FALLITO: Tag non valido (Integrità compromessa)!\n");
@@ -66,11 +69,14 @@ int main() {
     } else {
         decrypted[decResult] = '\0'; // Nul-terminate
         printf("Decifratura riuscita: %s\n", decrypted);
-        
+
         if (strcmp(plaintext, (char*)decrypted) == 0) {
             printf("SUCCESS: Il testo corrisponde!\n");
+            success = true;
+        } else {
+            printf("FALLITO: Il testo decifrato NON corrisponde all'originale!\n");
         }
-    }*/
+    }
 
-    return 0;
+    return success ? 0 : 1;
 }

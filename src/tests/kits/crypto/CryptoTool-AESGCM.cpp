@@ -5,6 +5,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <stdlib.h>
 #include <File.h>
 #include <DataIO.h>
 #include <crypto/BCrypto.h>
@@ -83,18 +84,39 @@ int main(int argc, char** argv) {
     printf("Decifratura completata con successo.\n");
 
     // 5. VERIFICA FINALE
+    // Prima si confrontava solo la DIMENSIONE dei due file: un output
+    // decifrato completamente corrotto ma della stessa lunghezza sarebbe
+    // passato come "SUCCESS". Confrontiamo il contenuto byte per byte.
     BFile original(sourcePath, B_READ_ONLY);
     BFile result(decryptedPath, B_READ_ONLY);
-    
+
     off_t sizeOrig, sizeRes;
     original.GetSize(&sizeOrig);
     result.GetSize(&sizeRes);
 
-    if (sizeOrig == sizeRes) {
-        printf("SUCCESS: Le dimensioni corrispondono (%lld byte)!\n", sizeOrig);
+    bool success = false;
+    if (sizeOrig != sizeRes) {
+        printf("FAILURE: Dimensioni diverse (originale=%lld, decifrato=%lld)!\n",
+            sizeOrig, sizeRes);
     } else {
-        printf("FAILURE: Dimensioni diverse!\n");
+        uint8* bufOrig = (uint8*)malloc(sizeOrig);
+        uint8* bufRes = (uint8*)malloc(sizeRes);
+        if (bufOrig == NULL || bufRes == NULL) {
+            printf("FAILURE: memoria insufficiente per la verifica!\n");
+        } else {
+            original.Read(bufOrig, sizeOrig);
+            result.Read(bufRes, sizeRes);
+            if (memcmp(bufOrig, bufRes, sizeOrig) == 0) {
+                printf("SUCCESS: Contenuto decifrato identico all'originale (%lld byte)!\n",
+                    sizeOrig);
+                success = true;
+            } else {
+                printf("FAILURE: Dimensioni uguali ma contenuto diverso!\n");
+            }
+        }
+        free(bufOrig);
+        free(bufRes);
     }
 
-    return 0;
+    return success ? 0 : 1;
 }

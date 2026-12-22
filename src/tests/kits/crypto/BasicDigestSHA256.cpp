@@ -38,7 +38,8 @@ int main() {
     char resultStr[65];
     for (int i = 0; i < 32; i++) sprintf(resultStr + (i * 2), "%02x", digest[i]);
 
-    if (strcmp(resultStr, expected) == 0) {
+    bool ok = strcmp(resultStr, expected) == 0;
+    if (ok) {
         printf("\n[\033[32mOK\033[0m] Corrispondenza perfetta!\n");
     } else {
         printf("\n[\033[31mFAIL\033[0m] I valori differiscono.\n");
@@ -46,5 +47,7 @@ int main() {
         printf("una versione rimescolata di 'ba7816bf'.\n");
     }
 
-    return 0;
+    // Prima si usciva sempre con 0 anche su [FAIL]: nessun harness/script
+    // automatico poteva accorgersi di un fallimento senza leggere l'output.
+    return ok ? 0 : 1;
 }
