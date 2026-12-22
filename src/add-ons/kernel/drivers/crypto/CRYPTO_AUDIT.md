@@ -1,0 +1,95 @@
+# Audit sottosistema crypto Haiku (driver `/dev/crypto/v1`, kit `BCrypto`, moduli, test)
+
+Data: 2026-12-22
+Perimetro: `src/add-ons/kernel/drivers/crypto/`, `src/kits/crypto/BCrypto.cpp`, `headers/os/crypto/`, `headers/private/crypto/`, `src/tests/kits/crypto/`
+
+Metodologia: lettura diretta riga per riga di ogni file del driver/kit/header da parte dell'assistente principale per l'architettura centrale (selezione moduli, ioctl, kit), più tre analisi approfondite dedicate (moduli software di riferimento, moduli accelerati hardware, suite di test), verificando ogni algoritmo contro lo standard di riferimento (FIPS 197, FIPS 180-4, RFC 7693, RFC 8439, NIST SP800-38A/38D) invece di assumere la correttezza dichiarata dall'autore.
+
+---
+
+## 🔴 Bug critici (rompono cifratura/digest/RNG)
+
+### 1. SHA-NI: layout di stato ABCD/EFGH invece di ABEF/CDGH
+- **File**: `x86CPUDigest.cpp:181-182` (init), `:131-138` (`extract_digest`); variante alternativa ugualmente sbagliata in `x86CPUDigest_cr4.cpp:390-394, 441-445`.
+- **Problema**: l'istruzione `SHA256RNDS2` richiede che lo stato sia impacchettato come `state0=ABEF, state1=CDGH` (interleaving fisso tra i due registri). Il codice costruisce invece `state0/state1` con `_mm_set_epi32` in ordine piatto A,B,C,D / E,F,G,H, senza nessuno shuffle/`alignr_epi8`/`blend_epi16` che produca l'interleaving richiesto.
+- **Effetto**: hash sistematicamente diverso da SHA-256 fin dal primo round, non un errore "di pochi byte" — spiega "sbaglia di brutto".
+- **Stato attuale**: non raggiungibile a runtime, `BInitx86CPUDigest()` è commentato in `crypto_module.cpp:47`.
+- **Confidenza**: alta.
+
+### 2. AES-NI: incremento del counter CTR little-endian invece di big-endian
+- **File**: `AESNI.cpp:320-325` (`aesni_increment_ctr`), usato da `aesni_process_ctr` (:328-354). Stesso bug, identico, in `AESNI_bckp.cpp:333-337` e `AESNI_last_not_ok.cpp:342-346` (mai corretto in nessun tentativo precedente).
+- **Problema**: incrementa con `_mm_add_epi64(ctr, {0,1})`, che somma sulla lane bassa a 64 bit in rappresentazione little-endian, invece di trattare l'intero blocco a 128 bit come intero big-endian (NIST SP800-38A).
+- **Effetto**: primo blocco CTR corretto, blocchi successivi con keystream sbagliato → "funziona male" su payload multi-blocco. GCM non ne risente (usa `aesni_increment_gcm_ctr`, corretto).
+- **Confidenza**: alta.
+
+### 3. AES-NI: allineamento del contesto insufficiente (16 invece di 64 byte)
+- **File**: `AESNI.cpp:963` (dentro `aesni_process_gcm`) e `:1332` (dentro `aesni_process`).
+- **Problema**: `AESNIContext` (vedi `SoftCryptoPriv.h:15-21`) contiene `alignas(64) BCryptoFPUContext fpu_save` come primo campo, e `bcrypto_save_regs` verifica rigidamente l'allineamento a 64 byte (`BCryptoCore.cpp:24-26`, ritorna `false` se non allineato). Il contesto viene però allocato con `memalign(16, ...)`.
+- **Effetto**: circa 3 allocazioni su 4 non risultano allineate a 64 → l'operazione abortisce con `B_NO_MEMORY` in modo **intermittente**, dipendente dall'allocatore heap — causa indipendente dal bug #2 dei malfunzionamenti "incoerenti" riportati per AES-NI.
+- **Fix suggerito**: `memalign(64, sizeof(AESNIContext))` in entrambi i punti.
+- **Confidenza**: alta.
+
+### 4. SoftCrypto GCM: AAD completamente ignorato
+- **File**: `SoftCrypto.cpp` (righe ~128 e ~229), commento esplicito "Per ora non supportiamo AAD", lunghezza AAD hardcoded a 0, mai passata a `soft_ghash_update`.
+- **Effetto**: quando SoftCrypto è il motore attivo per GCM (CPU senza AES-NI, o priorità forzata), il tag calcolato con AAD è sbagliato/non interoperabile, e un tampering reale dell'AAD non verrebbe mai rilevato in verifica.
+- **Nota positiva**: la matematica GHASH sottostante (`soft_gcm.cpp`) è stata verificata corretta bit per bit contro NIST SP800-38D — il bug è isolato all'integrazione in `SoftCrypto.cpp`, non nell'algoritmo.
+- **Confidenza**: alta.
+
+### 5. SoftCPURNG: PRNG non crittografico spacciato per CSPRNG
+- **File**: `SoftCPURNG.cpp` (righe 25-42 algoritmo, 57-65 seeding).
+- **Problema**: usa `xoshiro256**`, generatore lineare su GF(2) — gli stessi autori (Vigna/Blackman) dichiarano esplicitamente "do not use for cryptographic purposes" (stato interno ricostruibile da pochi output consecutivi). Il seeding (system_time + RDTSC + indirizzo di stack) è anch'esso a bassa entropia.
+- **Effetto**: priorità 10 (la più bassa), usato solo quando mancano RDRAND/PadLock RNG — ma su quell'hardware ogni chiave/IV/nonce generato tramite `BFillBufferWithRandom` sarebbe **prevedibile da un attaccante**.
+- **Confidenza**: alta.
+
+### 6. Selezione del modulo: nessun controllo sull'entry-point richiesto, nessun fallback
+- **File**: `BCryptoCore.cpp`, `_FindAlgorithm` (righe 169-180) e `BStreamInit` (righe 434-477).
+- **Problema**: la ricerca sceglie il nodo con priorità più alta per `(algorithm, mode)` senza verificare che implementi davvero il puntatore a funzione richiesto (`StreamInit` vs `Process` vs `HashInit`), e non prova il prossimo nodo in lista se quello trovato non lo supporta.
+- **Effetto concreto**: AES-NI registra GCM a priorità 90-95 con solo `.Process` (niente `StreamInit/Update/Final`); SoftCrypto registra GCM a priorità 10 con `StreamInit` funzionante. Su CPU con AES-NI, `B_CRYPTO_IOCTL_STREAM_INIT` trova sempre AES-NI, vede `StreamInit == nullptr` e ritorna `B_NOT_SUPPORTED` — lo streaming GCM è strutturalmente rotto, anche se SoftCrypto lo supporterebbe. Il test che lo intercetta è `CryptoTool-AESGCM.cpp`.
+- **Confidenza**: alta (verificato leggendo entrambe le registrazioni e la logica di lookup).
+
+---
+
+## 🟠 Bug medi (robustezza / sicurezza secondaria)
+
+| File:riga | Problema | Effetto |
+|---|---|---|
+| `x86CPURNG.cpp:61-66` | Retry RDRAND senza limite massimo | Hang indefinito del thread kernel se RDRAND è rotto/esaurito, invece di fallback controllato |
+| `src/kits/crypto/BCrypto.cpp` (`IsAlgorithmSupported`, ~riga 61) | Funzione dichiarata `bool`, ma `return B_ERROR;` quando `open()` fallisce → convertito implicitamente in `true` | Riporta "supportato" quando in realtà il device non si è nemmeno aperto |
+| `BCryptoEntropy.cpp:65` (`BStartEntropyFeeder`) | Controlla il bit generico `B_CRYPTO_HW_RNG`, mai impostato da `BCryptoCPU.cpp` (che imposta solo `B_CRYPTO_HW_RDRAND`/`B_CRYPTO_HW_PADLOCK_RNG`) | Il thread di entropia di background non parte mai, su nessun hardware |
+| `BCryptoCore.cpp:580-601` (`BStreamUninit`) | Cast incondizionato di `session->algorithm_state` a `SoftAEADContext*` | Oggi innocuo (solo SoftCrypto registra `StreamInit` per GCM), ma diventerebbe corruzione d'heap se AES-NI ottenesse `StreamInit` senza riusare lo stesso contenitore |
+| `AESNI.cpp` (verifica tag GCM, ~righe 1248/1305) | Confronto tag con `memcmp` non a tempo costante | Timing side-channel su verifica MAC (CWE-208) |
+| `PadLock.cpp` (`s_control_word`, più occorrenze) | Control word VIA dichiarato `uint32` (4 byte), probabilmente sottodimensionato rispetto a quanto si aspetta il microcodice XCRYPT | Coerente con i commit storici "make padlock not crash! still has errors"; modulo disattivato oggi |
+
+---
+
+## 🟢 Verificato corretto (non dato per scontato)
+
+- SHA-256 software (`soft_sha.cpp`): costanti, rotazioni, padding, gestione chunk multipli — tutto corretto.
+- BLAKE2b/BLAKE2s software (`soft_blake.cpp`): IV, SIGMA, rotazioni, counter/finalization — tutto corretto, conferma quanto riportato dall'utente.
+- ChaCha20 software (`soft_chacha20.cpp`): quarter round, costanti, layout stato, blocco parziale — corretto.
+- GHASH software (`soft_gcm.cpp`): algoritmo bit-a-bit MSB-first conforme a NIST SP800-38D — corretto (il bug GCM software è isolato all'AAD in `SoftCrypto.cpp`, vedi #4).
+- Key schedule/CBC/ECB AES-NI, PadLock RNG (XSTORE), moduli ibridi HybridSHADigest/HybridB2Digest (vettorizzano solo il message schedule con AVX2 mantenendo il round function scalare — evitano strutturalmente il bug di layout di SHA-NI).
+- Codice morto/incompleto innocuo: SHA-512/384/SHA-1 software dichiarati ma mai implementati (solo `_init`, TODO esplicito dell'autore in `hybrid_sha_opt.cpp:904`) — non registrati, non raggiungibili.
+
+---
+
+## Problemi nella suite di test (`src/tests/kits/crypto/`)
+
+- **Nessun modo di forzare un modulo specifico**: ogni test riflette solo "chi vince la priorità oggi" sulla CPU di turno — i bug di moduli non vincenti (es. AAD ignorato da SoftCrypto) restano invisibili senza cambiare hardware.
+- **Test round-trip senza oracolo indipendente**: `BasicCryptoAES_GCM_*.cpp` cifrano e decifrano con la stessa istanza, confrontando solo `decrypted == plaintext` — un bug simmetrico (stesso bug in enc/dec) passa comunque. La verifica reale esiste solo nei file `.js` companion, manuali.
+- `BasicDigestSHA256.cpp` / `BasicCryptoAES_GCM_16byte.cpp`: `exit 0` anche su `[FAIL]` — nessun harness automatico rileva il fallimento.
+- `BasicCryptoAES_GCM_16byte.cpp`: nessun ramo "else" sul mismatch → falso positivo silenzioso.
+- **`bcrypto_tool_padding.cpp`: buffer overflow concreto** — buffer allocato senza i 16 byte extra per il padding PKCS7 (il kit stesso, `BCrypto::Encrypt(BDataIO*,...)`, li alloca correttamente). Inoltre la rimozione del padding non valida i byte precedenti come fa `BCrypto::_RemovePadding`.
+- `CryptoTool-AESGCM.cpp`: la verifica finale confronta solo la **dimensione** del file decifrato, non il contenuto byte-per-byte.
+- `encossl_GCM.sh`: cifra `test_data.txt` ma scrive il riferimento in `test_openssl.txt` (file diverso) — il match attuale è casuale/storico.
+- `sabotaged.enc`: fixture da 5.2MB per tamper-detection, **non referenziata da nessun test** — copertura mancante proprio dove servirebbe di più.
+- `Round-Trip.cpp`: non controlla il valore di ritorno di `ioctl()`.
+- `CryptoRandomTest.cpp`: non è un test automatico, solo un dump esadecimale da ispezionare a occhio — nessun controllo statistico minimo.
+- Punti positivi confermati: `ChaCha20Test.cpp` (vettore RFC 8439 + confronto completo del testo), `smalldata_test.cpp` (confronto a 3 vie contro OpenSSL reale), `BasicDigestSHA256/Blakes.cpp` (vettori FIPS/RFC corretti), `CryptoInfo.cpp` (listing corretto).
+
+---
+
+## Note collaterali
+
+- `AESNI_bckp.cpp`, `AESNI_last_not_ok.cpp`, `x86CPUDigest_cr4.cpp`: file di tentativi abbandonati non compilati nel Jamfile, utili come riferimento storico ma contengono via via gli stessi bug mai risolti.
+- `BInitx86CPUDigest()` e `BInitPadLockCrypto()` sono commentati in `crypto_module.cpp` (righe 47 e 43) — SHA-NI e PadLock AES non sono oggi raggiungibili a runtime indipendentemente dai bug sopra.
