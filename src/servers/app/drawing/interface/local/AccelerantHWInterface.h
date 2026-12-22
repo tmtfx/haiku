@@ -52,6 +52,7 @@ public:
 	static		void			CollectDevicePaths(BStringList& paths);
 
 	virtual bool HasSetCursorBitmap() const;
+	virtual bool IsHardwareCursorUserEnabled() const;
 	virtual bool HasAnimatedCursorSupport() const;
 	virtual bool Has2DAcceleration() const;
 	virtual	status_t			Initialize();

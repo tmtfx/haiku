@@ -5090,8 +5090,10 @@ Desktop::AllActiveGpusHaveHardwareCursor() const
 {
 	for (int32 i = 0; i < fActiveGpuScreens.CountItems(); i++) {
 		::HWInterface* interface = fActiveGpuScreens.ItemAt(i)->HWInterface();
-		if (interface == NULL || !interface->HasSetCursorBitmap())
+		if (interface == NULL || !interface->HasSetCursorBitmap()
+			|| !interface->IsHardwareCursorUserEnabled()) {
 			return false;
+		}
 	}
 	return true;
 }

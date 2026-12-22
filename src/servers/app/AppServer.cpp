@@ -270,6 +270,7 @@ AppServer::MessageReceived(BMessage* message)
 		case 'hsbm':
 		{
 			bool has = false;
+			bool enabled = false;
 			int32 screenIndex = 0;
 			message->FindInt32("screen", &screenIndex);
 
@@ -277,12 +278,15 @@ AppServer::MessageReceived(BMessage* message)
 			if (gScreenManager && screenIndex >= 0
 				&& screenIndex < gScreenManager->CountScreens()) {
 				Screen* s = gScreenManager->ScreenAt(screenIndex);
-				if (s && s->HWInterface())
+				if (s && s->HWInterface()) {
 					has = s->HWInterface()->HasSetCursorBitmap();
+					enabled = s->HWInterface()->IsHardwareCursorUserEnabled();
+				}
 			}
 
 			BMessage reply;
 			reply.AddBool("has_set_cursor_bitmap", has);
+			reply.AddBool("hw_cursor_user_enabled", enabled);
 			message->SendReply(&reply);
 			break;
 		}

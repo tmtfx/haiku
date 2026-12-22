@@ -339,6 +339,13 @@ AccelerantHWInterface::HasSetCursorBitmap() const
 
 
 bool
+AccelerantHWInterface::IsHardwareCursorUserEnabled() const
+{
+	return fUserEnableHardwareCursor;
+}
+
+
+bool
 AccelerantHWInterface::HasAnimatedCursorSupport() const
 {
 	return fAccSetCursorBitmap != NULL

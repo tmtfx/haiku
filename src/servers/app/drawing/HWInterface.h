@@ -61,6 +61,13 @@ public:
 
 	// Query whether this HWInterface supports the accelerant bitmap cursor hook
 	virtual bool HasSetCursorBitmap() const { return false; }
+	// Query whether the user has the hardware cursor bitmap enabled right
+	// now (independent of HasSetCursorBitmap() -- that's capability, this
+	// is the live on/off setting). Defaults to true so a subclass that
+	// never overrides it (and hence never offers the capability either)
+	// can't become the reason a multi-GPU check like
+	// Desktop::AllActiveGpusHaveHardwareCursor() fails.
+	virtual bool IsHardwareCursorUserEnabled() const { return true; }
 	// Query whether this HWInterface supports animated hardware cursor
 	virtual bool HasAnimatedCursorSupport() const { return false; }
 	// Query whether this HWInterface supports 2D hardware acceleration

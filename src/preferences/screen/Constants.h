@@ -55,6 +55,13 @@ static const uint32 SLIDER_CURSOR_ANIMATION_IDLE_MSG = 'scai';
 static const uint32 TOGGLE_2D_ACCELERATION_MSG = 't2da';
 static const uint32 TOGGLE_2D_DEBUG_MSG = 't2db';
 static const uint32 TOGGLE_2D_COMPOSITOR_MSG = 't2dc';
+// Sent by a secondary GPUSettingsView to ScreenWindow whenever something
+// that affects ScreenWindow::_AllActiveGpusHaveHardwareCursor()'s result
+// changed on that tab (hardware cursor toggled, or EDID assigned/unset --
+// the latter changes whether that GPU even counts as "active"), so the
+// "Enable 2D compositor" checkbox -- which lives on ScreenWindow's own
+// Workspaces tab -- gets re-gated even though its own tab never changed.
+static const uint32 GPU_HW_CURSOR_CHANGED_MSG = 'ghcc';
 
 // Constants
 extern const char* kBackgroundsSignature;

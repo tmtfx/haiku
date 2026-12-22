@@ -170,6 +170,11 @@ public:
 			// not in this list is held in B_DPMS_OFF.
 			const ScreenList&	ActiveGpuScreens() const
 									{ return fActiveGpuScreens; }
+			// True only if every active GPU both supports the hardware
+			// cursor bitmap AND currently has it user-enabled -- a GPU
+			// that's capable but toggled off still falls back to the
+			// software cursor, which is exactly what the compositor
+			// can't tolerate (see SetCompositor2DEnabled()).
 			bool				AllActiveGpusHaveHardwareCursor() const;
 
 			// Multi-GPU: which active screen a given workspace belongs to

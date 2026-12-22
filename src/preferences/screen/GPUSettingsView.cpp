@@ -915,6 +915,8 @@ GPUSettingsView::MessageReceived(BMessage* message)
 				fCursorAnimationIdleSlider->SetEnabled(
 					fCursorAnimationCheckbox->Value() == B_CONTROL_ON);
 			}
+
+			fWindow->PostMessage(GPU_HW_CURSOR_CHANGED_MSG);
 			break;
 		}
 
@@ -988,6 +990,7 @@ GPUSettingsView::MessageReceived(BMessage* message)
 		case BUTTON_UNSET_EDID_MSG:
 			_SetEdidUnset(true);
 			_RefreshEdidGatedControls();
+			fWindow->PostMessage(GPU_HW_CURSOR_CHANGED_MSG);
 			break;
 
 		case B_SAVE_REQUESTED:
@@ -1149,6 +1152,7 @@ GPUSettingsView::_LoadEDID(const entry_ref* ref)
 	_RefreshResolutionMenu();
 	_UpdateControls();
 	_RefreshEdidGatedControls();
+	fWindow->PostMessage(GPU_HW_CURSOR_CHANGED_MSG);
 	_OfferToSaveStableEdid(edid);
 		// its own BAlert covers "EDID successfully loaded", no need for
 		// a second one here

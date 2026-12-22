@@ -1920,6 +1920,13 @@ ScreenWindow::MessageReceived(BMessage* message)
 			break;
 		}
 
+		case GPU_HW_CURSOR_CHANGED_MSG:
+			// A secondary GPU's hardware cursor got toggled, or its EDID
+			// assigned/unset -- re-gate the compositor checkbox, since it
+			// depends on every active GPU, not just this window's own tab.
+			_RefreshEdidGatedControls();
+			break;
+
 		case BUTTON_DUMP_EDID_MSG:
 			if (fDumpFilePanel == NULL) {
 				BMessenger messenger(this);
@@ -2141,7 +2148,11 @@ ScreenWindow::_QueryHasEDID(int32 screenIndex) const
 /*!	Mirrors Desktop::AllActiveGpusHaveHardwareCursor() client-side, for
 	gating the "Enable 2D compositor" checkbox. "Active" here means
 	effective-EDID (_QueryHasEDID()), same definition Desktop uses for
-	ActiveGpuScreens().
+	ActiveGpuScreens(). Queried live from app_server rather than from
+	ScreenSettings' saved per-GPU flags -- app_server only ever reports on
+	GPUs it currently considers active, so a swapped-out card's leftover
+	settings-file entry (still keyed by its old BDF) can never be mistaken
+	for a live GPU here.
 */
 bool
 ScreenWindow::_AllActiveGpusHaveHardwareCursor() const
@@ -2159,13 +2170,16 @@ ScreenWindow::_AllActiveGpusHaveHardwareCursor() const
 			continue;
 
 		bool hasSetCursorBitmap = false;
+		bool hwCursorUserEnabled = false;
 		BMessage request2('hsbm');
 		request2.AddInt32("screen", i);
 		BMessage reply2;
-		if (msgr.SendMessage(&request2, &reply2, 200000) == B_OK)
+		if (msgr.SendMessage(&request2, &reply2, 200000) == B_OK) {
 			reply2.FindBool("has_set_cursor_bitmap", &hasSetCursorBitmap);
+			reply2.FindBool("hw_cursor_user_enabled", &hwCursorUserEnabled);
+		}
 
-		if (!hasSetCursorBitmap)
+		if (!hasSetCursorBitmap || !hwCursorUserEnabled)
 			return false;
 	}
 
@@ -2231,6 +2245,14 @@ ScreenWindow::_RefreshEdidGatedControls()
 	bool canEnableCompositor = hasEDID && _AllActiveGpusHaveHardwareCursor()
 		&& fHardwareCursorCheckbox->Value() == B_CONTROL_ON;
 	f2DCompositorCheckbox->SetEnabled(canEnableCompositor);
+	if (!canEnableCompositor && f2DCompositorCheckbox->Value() == B_CONTROL_ON) {
+		// A GPU this doesn't even have a tab's own control for (another
+		// active GPU's hardware cursor got disabled, or its EDID unset)
+		// just made the compositor unsafe to keep running -- turn it off
+		// for real, not just gray out the checkbox.
+		f2DCompositorCheckbox->SetValue(B_CONTROL_OFF);
+		fSettings->SetCompositor2DEnabled(false);
+	}
 }
 
 
