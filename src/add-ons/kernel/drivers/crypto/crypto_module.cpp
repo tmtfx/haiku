@@ -44,7 +44,7 @@ crypto_std_ops(int op, ...)
 			BInitAESNICrypto();
 			BInitSoftCrypto();
 			BStartEntropyFeeder();
-			//BInitx86CPUDigest();
+			BInitx86CPUDigest();
 			BInitSoftDigest();
 			BInitHybridB2Digest();
 			BInitHybridSHADigest();

@@ -75,7 +75,11 @@ BGetCPUCryptoInfo(crypto_device_info* info)
     
     if (x86_check_feature(IA32_FEATURE_EXT_RDRND, FEATURE_EXT)) {
         SET_ALGO(info, B_CRYPTO_RNG);
-        info->hw_type |= B_CRYPTO_HW_RDRAND;
+        // B_CRYPTO_HW_RNG è il flag generico "esiste un RNG hardware",
+        // controllato da BStartEntropyFeeder: senza impostarlo qui (e nel
+        // ramo PadLock più sotto) il thread di entropia di background non
+        // parte mai, perché quel bit non viene impostato da nessun'altra parte.
+        info->hw_type |= B_CRYPTO_HW_RDRAND | B_CRYPTO_HW_RNG;
     }
 
     if (x86_check_feature(IA32_FEATURE_EXT_SSE4_1, FEATURE_EXT)) {
@@ -110,7 +114,7 @@ BGetCPUCryptoInfo(crypto_device_info* info)
             if ((edx & 0x0C) == 0x0C) {
                 //info->algos_supported |= B_CRYPTO_RNG;
                 SET_ALGO(info, B_CRYPTO_RNG);
-                info->hw_type |= B_CRYPTO_HW_PADLOCK_RNG;
+                info->hw_type |= B_CRYPTO_HW_PADLOCK_RNG | B_CRYPTO_HW_RNG;
             }
             if ((edx & 0xC0) == 0xC0) {
                 //info->algos_supported |= B_CRYPTO_AES;

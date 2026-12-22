@@ -166,15 +166,76 @@ BGetStoredCryptoCapabilities()
 }
 
 
-static AlgoNode*
-_FindAlgorithm(BCryptoAlgorithmID id, BCryptoMode mode)
+// Cosa deve effettivamente saper fare il modulo scelto. _FindAlgorithm
+// scartava finora i moduli che non implementavano l'operazione richiesta
+// SENZA provare il prossimo in ordine di priorità: per (B_CRYPTO_AES, GCM)
+// AES-NI ha priorità più alta di SoftCrypto ma implementa solo Process (non
+// StreamInit/Update/Final), quindi lo streaming GCM falliva sempre con
+// B_NOT_SUPPORTED anche se SoftCrypto lo avrebbe gestito correttamente.
+enum BCryptoRequirement {
+    B_CRYPTO_REQ_ANY = 0,  // comportamento storico: nessun controllo sui puntatori a funzione
+    B_CRYPTO_REQ_PROCESS,
+    B_CRYPTO_REQ_HASH,
+    B_CRYPTO_REQ_STREAM
+};
+
+static bool
+_NodeSupports(AlgoNode* node, BCryptoRequirement req)
 {
+    switch (req) {
+        case B_CRYPTO_REQ_ANY:     return true;
+        case B_CRYPTO_REQ_PROCESS: return node->algo->Process != NULL;
+        case B_CRYPTO_REQ_HASH:    return node->algo->HashInit != NULL;
+        case B_CRYPTO_REQ_STREAM:  return node->algo->StreamInit != NULL;
+    }
+    return false;
+}
+
+// Nome (sottostringa) del motore forzato per il debug/test, vuoto = nessun
+// forzamento. Protetto da sCryptoLock come il resto dello stato del Core.
+#define B_CRYPTO_ENGINE_NAME_MAX 32
+static char sForcedEngineName[B_CRYPTO_ENGINE_NAME_MAX] = { 0 };
+
+status_t
+BSetForcedEngine(const char* nameSubstring)
+{
+    MutexLocker _(sCryptoLock);
+    if (nameSubstring == NULL || nameSubstring[0] == '\0') {
+        sForcedEngineName[0] = '\0';
+        return B_OK;
+    }
+    strlcpy(sForcedEngineName, nameSubstring, sizeof(sForcedEngineName));
+    return B_OK;
+}
+
+static AlgoNode*
+_FindAlgorithm(BCryptoAlgorithmID id, BCryptoMode mode, BCryptoRequirement req = B_CRYPTO_REQ_ANY)
+{
+    bool forced = sForcedEngineName[0] != '\0';
+
     DoublyLinkedList<AlgoNode>::Iterator it = sAlgorithms.GetIterator();
     while (AlgoNode* node = it.Next()) {
-        if (node->algo->algorithm == id) {
-            if (mode == B_CRYPTO_MODE_ANY || (node->algo->mode & mode) != 0)
-                return node;
+        if (node->algo->algorithm != id)
+            continue;
+        if (mode != B_CRYPTO_MODE_ANY && (node->algo->mode & mode) == 0)
+            continue;
+
+        if (forced) {
+            // Modalità "forza motore": consideriamo solo il nodo il cui nome
+            // contiene la sottostringa richiesta. Se esiste ma non supporta
+            // l'operazione, NON ripieghiamo su un altro modulo: è più utile,
+            // per isolare bug, fallire esplicitamente piuttosto che mascherare
+            // in silenzio "il motore forzato non va bene per questa richiesta".
+            if (strstr(node->algo->name, sForcedEngineName) == NULL)
+                continue;
+            return _NodeSupports(node, req) ? node : NULL;
         }
+
+        // Selezione normale: priorità decrescente (lista già ordinata), ma
+        // saltiamo i nodi che non implementano l'entry-point richiesto invece
+        // di arrenderci al primo match su (algorithm, mode).
+        if (_NodeSupports(node, req))
+            return node;
     }
     return NULL;
 }
@@ -299,7 +360,7 @@ status_t
 BHashInit(crypto_session* session)
 {
     MutexLocker _(sCryptoLock);
-    AlgoNode* node = _FindAlgorithm(session->algorithm, B_CRYPTO_MODE_ANY);
+    AlgoNode* node = _FindAlgorithm(session->algorithm, B_CRYPTO_MODE_ANY, B_CRYPTO_REQ_HASH);
     if (!node || !node->algo->HashInit) return B_NOT_SUPPORTED;
 
     status_t st = node->algo->HashInit(&session->algorithm_state, &session->state_size);
@@ -332,7 +393,7 @@ status_t
 BHashUpdate(crypto_session* session, BCryptoUserRequest* request)
 {
     MutexLocker _(sCryptoLock);
-    AlgoNode* node = _FindAlgorithm(session->algorithm, B_CRYPTO_MODE_ANY);
+    AlgoNode* node = _FindAlgorithm(session->algorithm, B_CRYPTO_MODE_ANY, B_CRYPTO_REQ_HASH);
     if (!node || !node->algo->HashUpdate) return B_NOT_SUPPORTED;
     
     // Lock della memoria sorgente (chunk attuale)
@@ -386,7 +447,7 @@ BHashFinal(crypto_session* session, BCryptoUserRequest* request)
     // 2. FASE DI CALCOLO (Solo se la sessione è attiva e abbiamo una richiesta)
     // Se request è NULL, saltiamo questa parte e andiamo dritti al CLEANUP.
     if (session->is_active && session->algorithm_state != NULL) {
-        AlgoNode* node = _FindAlgorithm(session->algorithm, B_CRYPTO_MODE_ANY);
+        AlgoNode* node = _FindAlgorithm(session->algorithm, B_CRYPTO_MODE_ANY, B_CRYPTO_REQ_HASH);
         
         if (node && node->algo->HashFinal) {
             uint8 tempDigest[64]; // Buffer sicuro sullo stack
@@ -436,7 +497,7 @@ BStreamInit(crypto_session* session, BCryptoRequest* req)
 {
 	MutexLocker _(sCryptoLock);
     //BCryptoAlgorithm* algo = _FindAlgorithm(session->algorithm, session->mode);
-    AlgoNode* node = _FindAlgorithm(session->algorithm, session->mode);
+    AlgoNode* node = _FindAlgorithm(session->algorithm, session->mode, B_CRYPTO_REQ_STREAM);
     //if (!node || !node->algo->StreamInit) return B_NOT_SUPPORTED;
     if (!node) return B_NOT_SUPPORTED;
     if (node->algo->StreamInit == nullptr) {
@@ -447,6 +508,15 @@ BStreamInit(crypto_session* session, BCryptoRequest* req)
     void* context = nullptr;
     size_t actualSize = 0;
 
+    // Se c'è AAD, blocchiamone la memoria utente prima di esporla con STAC/CLAC
+    // (stessa convenzione usata per GCM one-shot in BSubmitCryptoRequest).
+    bool aadLocked = false;
+    if (req->aad != nullptr && req->aadLength > 0) {
+        status_t lockStatus = lock_memory((void*)req->aad, req->aadLength, B_READ_DEVICE);
+        if (lockStatus != B_OK) return lockStatus;
+        aadLocked = true;
+    }
+
     // Chiamiamo l'inizializzazione dell'algoritmo
     // StreamInit allocherà la struct corretta (SoftAESContext o AESNIContext)
     //status_t status = node->algo->StreamInit(&context, &actualSize, (const uint8*)req->key, req->keyLength, (const uint8*)req->iv, req->ivLength);
@@ -454,11 +524,16 @@ BStreamInit(crypto_session* session, BCryptoRequest* req)
     status_t status;
     {
         UserAccessExposer access;
-        status = node->algo->StreamInit(&context, &actualSize, 
-            req->operation, 
-            (const uint8*)req->key, req->keyLength, 
-            (const uint8*)req->iv, req->ivLength);
+        status = node->algo->StreamInit(&context, &actualSize,
+            req->operation,
+            (const uint8*)req->key, req->keyLength,
+            (const uint8*)req->iv, req->ivLength,
+            req->aad, req->aadLength);
     }
+
+    if (aadLocked)
+        unlock_memory((void*)req->aad, req->aadLength, B_READ_DEVICE);
+
     if (status != B_OK) return status;
 
     // Proteggiamo la memoria del contesto (contiene le chiavi!)
@@ -480,7 +555,7 @@ BStreamUpdate(crypto_session* session, BCryptoRequest* req)
 {
 	MutexLocker _(sCryptoLock);
     //BCryptoAlgorithm* algo = _FindAlgorithm(session->algorithm, session->mode);
-    AlgoNode* node = _FindAlgorithm(session->algorithm, session->mode);
+    AlgoNode* node = _FindAlgorithm(session->algorithm, session->mode, B_CRYPTO_REQ_STREAM);
     if (!node || !node->algo->StreamUpdate) return B_NOT_SUPPORTED;
     
     status_t st = B_OK;
@@ -530,7 +605,7 @@ status_t
 BStreamFinal(crypto_session* session, BCryptoRequest* req)
 {
 	MutexLocker _(sCryptoLock);
-    AlgoNode* node = _FindAlgorithm(session->algorithm, session->mode);
+    AlgoNode* node = _FindAlgorithm(session->algorithm, session->mode, B_CRYPTO_REQ_STREAM);
     if (!node || !node->algo->StreamFinal) return B_NOT_SUPPORTED;
     
     if (session->algorithm_state == nullptr) return B_BAD_VALUE;
@@ -577,22 +652,35 @@ BStreamFinal(crypto_session* session, BCryptoRequest* req)
     return status;
 }
 // LIBERA LA MEMORIA E BASTA
-status_t 
+status_t
 BStreamUninit(crypto_session* session) {
     if (session == NULL || session->algorithm_state == NULL)
         return B_OK;
-    
 
-    SoftAEADContext* aead = (SoftAEADContext*)session->algorithm_state;
-    
     if (session->state_size > 0) {
         bcrypto_secure_memzero(session->algorithm_state, session->state_size);
         unlock_memory(session->algorithm_state, session->state_size, B_READ_DEVICE);
     }
-    
-    if (aead->cipher_ctx) free(aead->cipher_ctx);
-    if (aead->auth_ctx)   free(aead->auth_ctx);
-    free(aead);
+
+    {
+        MutexLocker _(sCryptoLock);
+        AlgoNode* node = _FindAlgorithm(session->algorithm, session->mode, B_CRYPTO_REQ_STREAM);
+        if (node != NULL && node->algo->StreamUninit != NULL) {
+            // Il modulo conosce il proprio layout interno e libera le
+            // sotto-allocazioni (es. cipher_ctx/auth_ctx) prima che liberiamo
+            // il contenitore esterno qui sotto.
+            node->algo->StreamUninit(session->algorithm_state);
+        } else {
+            // Nessun modulo risolvibile (es. smontato nel frattempo) o modulo
+            // senza StreamUninit dedicato: NON indoviniamo il layout interno.
+            // Meglio perdere le sotto-allocazioni (leak) che chiamare free()
+            // su un puntatore letto da una struct che potrebbe non essere
+            // affatto un SoftAEADContext.
+            dprintf("BCRYPTO: BStreamUninit senza modulo/StreamUninit per l'algoritmo %d, libero solo il contenitore esterno\n",
+                session->algorithm);
+        }
+    }
+    free(session->algorithm_state);
 
     session->algorithm_state = NULL;
     session->state_size = 0;
@@ -607,8 +695,8 @@ BSubmitCryptoRequest(BCryptoRequest* request)
     }
 
     MutexLocker _(sCryptoLock);
-    
-    AlgoNode* node = _FindAlgorithm(request->algorithm, request->mode);
+
+    AlgoNode* node = _FindAlgorithm(request->algorithm, request->mode, B_CRYPTO_REQ_PROCESS);
     if (!node)
         return B_NOT_SUPPORTED;
     

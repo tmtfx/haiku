@@ -27,7 +27,7 @@ KernelAddon crypto :
     PadLock.cpp
     PadLockRNG.cpp
     AESNI.cpp
-    #x86CPUDigest.cpp
+    x86CPUDigest.cpp
     x86CPURNG.cpp
     SoftCPURNG.cpp
     SoftCrypto.cpp

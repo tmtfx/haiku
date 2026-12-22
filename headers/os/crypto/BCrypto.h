@@ -35,10 +35,12 @@ public:
                                         void* out, const void* inTag,
                                         const void* aad = NULL, 
                                         size_t aadLen = 0); //GCM
-            ssize_t             Decrypt(uint8* key, size_t keyLen, 
-                                        uint8* iv, size_t ivLen, 
-                                        BDataIO* source, BDataIO* destination, 
-                                        const void* inTag); // GCM STREAMING
+            ssize_t             Decrypt(uint8* key, size_t keyLen,
+                                        uint8* iv, size_t ivLen,
+                                        BDataIO* source, BDataIO* destination,
+                                        const void* inTag,
+                                        const void* aad = NULL,
+                                        size_t aadLen = 0); // GCM STREAMING
 			ssize_t             Encrypt(uint8* key, size_t keyLen, 
                                         uint8* iv, size_t ivLen, 
                                         const void* in, size_t inLen, 
@@ -52,10 +54,12 @@ public:
                                         void* out, void* outTag,
                                         const void* aad = NULL, 
                                         size_t aadLen = 0); // GCM
-            ssize_t             Encrypt(uint8* key, size_t keyLen, 
-                                        uint8* iv, size_t ivLen, 
-                                        BDataIO* source, BDataIO* destination, 
-                                        void* outTag); // GCM STREAMING
+            ssize_t             Encrypt(uint8* key, size_t keyLen,
+                                        uint8* iv, size_t ivLen,
+                                        BDataIO* source, BDataIO* destination,
+                                        void* outTag,
+                                        const void* aad = NULL,
+                                        size_t aadLen = 0); // GCM STREAMING
 			status_t			Process(BCryptoUserRequest& userReq);
 			size_t              GetHashLength(BCryptoAlgorithmID algo) const;
 			status_t            Digest(BCryptoAlgorithmID algo, const void* data,
@@ -64,8 +68,14 @@ public:
 			                           void* outHash);
 			void                SetAlgorithm(BCryptoAlgorithmID algo);
 			void                SetMode(BCryptoMode mode);
-			static bool         IsAlgorithmSupported(BCryptoAlgorithmID algo, 
+			static bool         IsAlgorithmSupported(BCryptoAlgorithmID algo,
                                                      uint32 flags = 0);
+			// Forza il Core a usare solo il modulo il cui nome contiene
+			// "nameSubstring" (es. "Software", "AES-NI", "Hybrid"), utile per
+			// isolare/testare un motore specifico indipendentemente da quale
+			// vincerebbe per priorità sull'hardware corrente. Il forzamento è
+			// globale al driver, non per istanza; passare "" o NULL lo rimuove.
+			static status_t     SetForcedEngine(const char* nameSubstring);
             status_t            GetNextAlgorithm(uint32* cookie, 
                                                  BCryptoAlgorithmInfo* info);
             status_t            GetEngineName(BCryptoAlgorithmID algo, 

@@ -58,7 +58,7 @@ bool BCrypto::IsAlgorithmSupported(BCryptoAlgorithmID algorithm, uint32 flags)
     int fd = open(path, O_RDWR);
 	if (fd < 0) {
 		printf("DEBUG: Fallita apertura device!\n");
-		return B_ERROR;
+		return false; // era "return B_ERROR": status_t negativo != 0 -> convertito in true
 	}
 	if (flags == 0) {
 		status_t status = ioctl(fd, B_CRYPTO_IOCTL_CHECK_ALGO, &algorithm);
@@ -81,6 +81,26 @@ bool BCrypto::IsAlgorithmSupported(BCryptoAlgorithmID algorithm, uint32 flags)
     }
     close(fd);
     return found ? true : false;
+}
+
+status_t
+BCrypto::SetForcedEngine(const char* nameSubstring)
+{
+    char path[B_PATH_NAME_LENGTH];
+    snprintf(path, sizeof(path), "/dev/%s", B_CRYPTO_DEVICE_NAME);
+
+    int fd = open(path, O_RDWR);
+    if (fd < 0)
+        return errno;
+
+    BCryptoForceEngineRequest req;
+    memset(&req, 0, sizeof(req));
+    if (nameSubstring != NULL)
+        strlcpy(req.name, nameSubstring, sizeof(req.name));
+
+    status_t status = (ioctl(fd, B_CRYPTO_IOCTL_FORCE_ENGINE, &req) == 0) ? B_OK : errno;
+    close(fd);
+    return status;
 }
 
 status_t BCrypto::GetNextAlgorithm(uint32* cookie,BCryptoAlgorithmInfo* info)
@@ -303,16 +323,17 @@ BCrypto::Encrypt(uint8* key, size_t keyLen, uint8* iv, size_t ivLen,
     return (err == B_OK) ? (ssize_t)totalWritten : (ssize_t)err;
 }
 // GCM STREAMING
-ssize_t 
+ssize_t
 BCrypto::Encrypt(uint8* key, size_t keyLen, uint8* iv, size_t ivLen,
-                 BDataIO* source, BDataIO* destination, void* outTag)
+                 BDataIO* source, BDataIO* destination, void* outTag,
+                 const void* aad, size_t aadLen)
 {
     // Verifica parametri di base
     if (fMode != B_CRYPTO_MODE_GCM) return B_BAD_VALUE;
     if (!source || !destination || !outTag) return B_BAD_VALUE;
 
     status_t err = B_OK;
-    
+
     // 1. GCM_INIT: Inizializziamo la sessione nel driver
     BCryptoUserRequest initReq;
     memset(&initReq, 0, sizeof(initReq));
@@ -323,6 +344,8 @@ BCrypto::Encrypt(uint8* key, size_t keyLen, uint8* iv, size_t ivLen,
     initReq.keyLength = keyLen;
     initReq.iv = iv;
     initReq.ivLength = ivLen;
+    initReq.aad = (uint8*)aad;
+    initReq.aadLength = aadLen;
 
     if (ioctl(fFd, B_CRYPTO_IOCTL_STREAM_INIT, &initReq) < 0)
         return errno;
@@ -499,15 +522,16 @@ BCrypto::Decrypt(uint8* key, size_t keyLen, uint8* iv, size_t ivLen,
     return (st == B_OK) ? (ssize_t)inLen : (ssize_t)st;
 }
 // Decifratura GCM streaming
-ssize_t 
+ssize_t
 BCrypto::Decrypt(uint8* key, size_t keyLen, uint8* iv, size_t ivLen,
-                 BDataIO* source, BDataIO* destination, const void* inTag)
+                 BDataIO* source, BDataIO* destination, const void* inTag,
+                 const void* aad, size_t aadLen)
 {
     if (fMode != B_CRYPTO_MODE_GCM) return B_BAD_VALUE;
     if (!source || !destination || !inTag) return B_BAD_VALUE;
 
     status_t err;
-    
+
     // 1. GCM_INIT
     BCryptoUserRequest initReq;
     memset(&initReq, 0, sizeof(initReq));
@@ -518,6 +542,8 @@ BCrypto::Decrypt(uint8* key, size_t keyLen, uint8* iv, size_t ivLen,
     initReq.keyLength = keyLen;
     initReq.iv = iv;
     initReq.ivLength = ivLen;
+    initReq.aad = (uint8*)aad;
+    initReq.aadLength = aadLen;
 
     err = ioctl(fFd, B_CRYPTO_IOCTL_STREAM_INIT, &initReq);
     //if (err != B_OK) return err;

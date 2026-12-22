@@ -126,16 +126,19 @@ static void
 extract_digest(__m128i st0, __m128i st1, uint8* out)
 {
     uint32* out32 = (uint32*)out;
-    // Inversione finale: SHA-NI tiene A in posizione 0, noi lo vogliamo nel byte 0 dell'output
-    // Quindi: out[0-3] = A, out[4-7] = B, etc.
-    out32[0] = __builtin_bswap32(_mm_extract_epi32(st0, 3)); 
-    out32[1] = __builtin_bswap32(_mm_extract_epi32(st0, 2));
-    out32[2] = __builtin_bswap32(_mm_extract_epi32(st0, 1));
-    out32[3] = __builtin_bswap32(_mm_extract_epi32(st0, 0));
-    out32[4] = __builtin_bswap32(_mm_extract_epi32(st1, 3));
-    out32[5] = __builtin_bswap32(_mm_extract_epi32(st1, 2));
-    out32[6] = __builtin_bswap32(_mm_extract_epi32(st1, 1));
-    out32[7] = __builtin_bswap32(_mm_extract_epi32(st1, 0));
+    // SHA256RNDS2 impone il packing ABEF/CDGH: st0 contiene {A,B,E,F} negli
+    // elementi {3,2,1,0}, st1 contiene {C,D,G,H} negli elementi {3,2,1,0}.
+    // L'ordine di output H0..H7 = A,B,C,D,E,F,G,H va quindi ricomposto
+    // pescando da st0/st1 nell'ordine giusto (non è un semplice st0=ABCD,
+    // st1=EFGH piatto).
+    out32[0] = __builtin_bswap32(_mm_extract_epi32(st0, 3)); // A
+    out32[1] = __builtin_bswap32(_mm_extract_epi32(st0, 2)); // B
+    out32[2] = __builtin_bswap32(_mm_extract_epi32(st1, 3)); // C
+    out32[3] = __builtin_bswap32(_mm_extract_epi32(st1, 2)); // D
+    out32[4] = __builtin_bswap32(_mm_extract_epi32(st0, 1)); // E
+    out32[5] = __builtin_bswap32(_mm_extract_epi32(st0, 0)); // F
+    out32[6] = __builtin_bswap32(_mm_extract_epi32(st1, 1)); // G
+    out32[7] = __builtin_bswap32(_mm_extract_epi32(st1, 0)); // H
 }
 
 // Logica di Update corretta per residui (Cruciale per streaming e one-shot iov)
@@ -178,28 +181,25 @@ status_t x86_sha256_init_bridge(void** ctx_out, size_t* size) {
     x86_sha256_context* ctx = (x86_sha256_context*)*ctx_out;
     memset(ctx, 0, sizeof(x86_sha256_context));
     
-    ctx->state0 = _mm_set_epi32(0xa54ff53a, 0x3c6ef372, 0xbb67ae85, 0x6a09e667);
-    ctx->state1 = _mm_set_epi32(0x5be0cd19, 0x1f83d9ab, 0x9b05688c, 0x510e527f);
-/*ctx->state0 = _mm_set_epi32(
-    0x6a09e667, // A finisce nell'indice 3
-    0xbb67ae85, // B finisce nell'indice 2
-    0x3c6ef372, // C finisce nell'indice 1
-    0xa54ff53a  // D finisce nell'indice 0
-);
-
-ctx->state1 = _mm_set_epi32(
-    0x510e527f, // E finisce nell'indice 3
-    0x9b05688c, // F finisce nell'indice 2
-    0x1f83d9ab, // G finisce nell'indice 1
-    0x5be0cd19  // H finisce nell'indice 0
-);*/
+    // SHA256RNDS2 richiede lo stato impacchettato come ABEF/CDGH (interleaving
+    // fisso fra i due registri), non come ABCD/EFGH piatto: questo era il bug
+    // che rendeva l'hash sistematicamente sbagliato fin dal primo blocco.
+    // st0 = {A,B,E,F} negli elementi {3,2,1,0}, st1 = {C,D,G,H} negli
+    // elementi {3,2,1,0} -- vedi anche extract_digest, che deve leggere con
+    // la stessa convenzione.
+    ctx->state0 = _mm_set_epi32(0x6a09e667, 0xbb67ae85, 0x510e527f, 0x9b05688c); // A,B,E,F
+    ctx->state1 = _mm_set_epi32(0x3c6ef372, 0xa54ff53a, 0x1f83d9ab, 0x5be0cd19); // C,D,G,H
     return B_OK;
 }
 
 status_t x86_sha256_update_bridge(void* ctx_void, const iovec* vecs, size_t count) {
     x86_sha256_context* ctx = (x86_sha256_context*)ctx_void;
     cpu_status cpu_state = disable_interrupts();
-    bcrypto_save_regs(&ctx->fpu_save); // TODO verificare uscita bool prima di procedere
+    if (!bcrypto_save_regs(&ctx->fpu_save)) {
+        restore_interrupts(cpu_state);
+        dprintf("SHA-NI: impossibile salvare i registri FPU\n");
+        return B_NO_MEMORY;
+    }
     for (size_t i = 0; i < count; i++)
         _update(ctx, (const uint8*)vecs[i].iov_base, vecs[i].iov_len);
     bcrypto_restore_regs(&ctx->fpu_save);
@@ -210,7 +210,11 @@ status_t x86_sha256_update_bridge(void* ctx_void, const iovec* vecs, size_t coun
 status_t x86_sha256_final_bridge(void* ctx_void, uint8* out) {
     x86_sha256_context* ctx = (x86_sha256_context*)ctx_void;
     cpu_status cpu_state = disable_interrupts();
-    bcrypto_save_regs(&ctx->fpu_save); // TODO verificare uscita bool prima di procedere
+    if (!bcrypto_save_regs(&ctx->fpu_save)) {
+        restore_interrupts(cpu_state);
+        dprintf("SHA-NI: impossibile salvare i registri FPU\n");
+        return B_NO_MEMORY;
+    }
 
     alignas(16) uint8 pad[128];
     uint64 total_bits = ctx->total_len * 8;
