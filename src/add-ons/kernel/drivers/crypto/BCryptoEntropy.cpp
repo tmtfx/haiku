@@ -27,8 +27,19 @@ entropy_feeder_thread(void* data)
 {
     uint8 buffer[64]; // 512 bit di entropia pura ad ogni ciclo
     dprintf("BCrypto: Entropy feeder thread started.\n");
+
+    // Margine di sicurezza aggiuntivo (oltre al fatto che questo thread è
+    // avviato al primo open() del device, non durante B_MODULE_INIT): il
+    // pool Yarrow del driver random di sistema viene inizializzato da un
+    // percorso del device manager indipendente da get_module() su
+    // RANDOM_FOR_CONTROLLER_MODULE_NAME, che può quindi "riuscire" anche
+    // col pool non ancora pronto. Un crash qui è un page fault nel kernel
+    // random, non qualcosa che possiamo intercettare/gestire a valle: va
+    // evitato a monte non chiamando l'interfaccia troppo presto.
+    snooze(3 * 1000000);
+
     random_for_controller_interface* randomModule = NULL;
-    
+
     if (get_module(RANDOM_FOR_CONTROLLER_MODULE_NAME, (module_info**)&randomModule) != B_OK) {
         dprintf("BCrypto: Could not load random module for feeder!\n");
         return B_ERROR;

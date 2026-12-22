@@ -41,8 +41,15 @@ crypto_open_modern(void* device_cookie, const char* name, int flags, void** cook
 
     memset(session, 0, sizeof(crypto_session));
     session->is_active = false;
-    
+
     *cookie = session;
+
+    // Avviato qui (primo open) e non in B_MODULE_INIT: per allora il sistema
+    // ha quasi certamente già finito l'enumerazione dei bus manager (incluso
+    // "random"), a differenza dell'init del kernel module che gira
+    // prestissimo nel boot. BStartEntropyFeeder() è idempotente (non avvia
+    // un secondo thread se già attivo).
+    BStartEntropyFeeder();
 
     return B_OK;
 }

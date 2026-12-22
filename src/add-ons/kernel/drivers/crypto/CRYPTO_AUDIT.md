@@ -7,6 +7,18 @@ Metodologia: lettura diretta riga per riga di ogni file del driver/kit/header da
 
 ---
 
+## 💥 Bug trovati SOLO testando su hardware reale (non nell'audit statico originale)
+
+### 0. KDL al boot: entropy feeder avviato troppo presto, prima che il pool Yarrow di sistema sia pronto — **CAUSATO da uno dei fix di questo audit, RISOLTO**
+- **File**: `crypto_module.cpp` (B_MODULE_INIT chiamava `BStartEntropyFeeder()`), `BCryptoEntropy.cpp` (`entropy_feeder_thread`).
+- **Come si è manifestato**: dopo aver corretto il bug "🟠 flag B_CRYPTO_HW_RNG mai impostato" (che prima faceva sì che il feeder non partisse MAI, mascherando questo problema), il feeder ha iniziato a partire davvero — e al primo boot con il nuovo driver installato: `PANIC: vm_page_fault: unhandled page fault in kernel space at 0x808`, thread `crypto_entropy_feeder`, dentro `yarrow_enqueue_randomness()` (nel driver `bus_managers/random` di Haiku stesso), chiamato da `entropy_feeder_thread()`.
+- **Causa radice**: letto il sorgente di `src/add-ons/kernel/bus_managers/random/driver.cpp` — il modulo `random_for_controller_interface` (quello che otteniamo con `get_module(RANDOM_FOR_CONTROLLER_MODULE_NAME, ...)`) **non ha un proprio hook di inizializzazione** (`std_ops` è `NULL`). Il pool Yarrow viene inizializzato solo da `random_init_driver()`, un percorso completamente separato guidato dal device manager (enumerazione dell'albero dei dispositivi). `BStartEntropyFeeder()` veniva chiamata durante `B_MODULE_INIT` del driver crypto, che nel boot di Haiku gira molto presto (probe dei driver legacy) — spesso prima che il device manager abbia registrato/inizializzato il nodo "random". `get_module()` può quindi restituire con successo il modulo anche col pool Yarrow dietro non ancora pronto, e la prima `queue_randomness()` fa un page fault quasi-null dentro il kernel.
+- **Fix**: spostato l'avvio del feeder dal `B_MODULE_INIT` al primo `open()` del device (`crypto_open_modern` in `CryptoDevice.cpp`) — a quel punto il sistema ha quasi certamente già finito l'enumerazione dei bus manager. Aggiunto anche, come difesa in profondità, un `snooze(3s)` dentro `entropy_feeder_thread()` prima del primo contatto con l'interfaccia random.
+- **Lezione**: build-verificato e compile-verificato NON bastano per codice che tocca ordinamento di boot/dipendenze fra moduli kernel — serve il test sull'hardware reale, che infatti ha trovato questo.
+- **Stato**: corretto, da riverificare al prossimo boot.
+
+---
+
 ## 🔴 Bug critici (rompono cifratura/digest/RNG)
 
 ### 1. SHA-NI: layout di stato ABCD/EFGH invece di ABEF/CDGH, PIÙ un secondo bug indipendente nella pipeline del message schedule — **RISOLTO E VERIFICATO SU HARDWARE REALE**
