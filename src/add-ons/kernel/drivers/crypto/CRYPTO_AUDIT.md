@@ -9,12 +9,14 @@ Metodologia: lettura diretta riga per riga di ogni file del driver/kit/header da
 
 ## 🔴 Bug critici (rompono cifratura/digest/RNG)
 
-### 1. SHA-NI: layout di stato ABCD/EFGH invece di ABEF/CDGH
-- **File**: `x86CPUDigest.cpp:181-182` (init), `:131-138` (`extract_digest`); variante alternativa ugualmente sbagliata in `x86CPUDigest_cr4.cpp:390-394, 441-445`.
-- **Problema**: l'istruzione `SHA256RNDS2` richiede che lo stato sia impacchettato come `state0=ABEF, state1=CDGH` (interleaving fisso tra i due registri). Il codice costruisce invece `state0/state1` con `_mm_set_epi32` in ordine piatto A,B,C,D / E,F,G,H, senza nessuno shuffle/`alignr_epi8`/`blend_epi16` che produca l'interleaving richiesto.
-- **Effetto**: hash sistematicamente diverso da SHA-256 fin dal primo round, non un errore "di pochi byte" — spiega "sbaglia di brutto".
-- **Stato attuale**: non raggiungibile a runtime, `BInitx86CPUDigest()` è commentato in `crypto_module.cpp:47`.
-- **Confidenza**: alta.
+### 1. SHA-NI: layout di stato ABCD/EFGH invece di ABEF/CDGH, PIÙ un secondo bug indipendente nella pipeline del message schedule — **RISOLTO E VERIFICATO SU HARDWARE REALE**
+- **File**: `x86CPUDigest.cpp` (init, `extract_digest`, `_sha256_transform_core`); variante alternativa ugualmente sbagliata in `x86CPUDigest_cr4.cpp:390-394, 441-445` (non toccata).
+- **Bug #1 (layout di stato)**: l'istruzione `SHA256RNDS2` richiede che lo stato sia impacchettato come `state0=ABEF, state1=CDGH` (interleaving fisso tra i due registri). Il codice costruiva `state0/state1` con `_mm_set_epi32` in ordine piatto A,B,C,D / E,F,G,H, senza nessuno shuffle/`alignr_epi8`/`blend_epi16` che producesse l'interleaving richiesto. **Corretto** in `x86_sha256_init_bridge` ed `extract_digest`.
+- **Bug #2 (message schedule, trovato solo con la verifica empirica dopo il fix #1)**: anche con il layout di stato corretto, l'hash restava sbagliato. Causa: `_sha256_transform_core` chiamava `sha256msg1()` su ciascun registro `msgN` un "gruppo di round" troppo presto rispetto alla sequenza canonica Intel (es. `msg0 = sha256msg1(msg0,msg1)` subito dopo i round 0-3, invece che dopo i round 4-7). Risultato: ai round successivi, alcuni `msgN` venivano letti come "grezzi" da altri calcoli quando in realtà erano già stati parzialmente aggiornati (es. `msg3 = sha256msg1(msg3, msg0)` al vecchio round 12-15 leggeva un `msg0` già modificato), producendo un message schedule sbagliato. **Corretto** riscrivendo l'intera pipeline dei 64 round seguendo esattamente l'ordine del sample pubblico Intel per le istruzioni SHA-NI.
+- **Effetto (prima del fix)**: hash sistematicamente diverso da SHA-256 fin dal primo round, non un errore "di pochi byte" — spiega "sbaglia di brutto".
+- **Verifica**: entrambi i bug sono stati trovati e corretti con un metodo empirico (non solo lettura/derivazione a mano): un harness standalone in userspace, con la stessa identica logica del driver (stesso file sorgente estratto 1:1), eseguito con istruzioni SHA-NI reali su questa macchina, confrontato contro un riferimento scalare puro (verificato a sua volta contro FIPS 180-4) e contro i 4 vettori ufficiali: SHA-256("") = `e3b0c442...b855`, SHA-256("abc") = `ba7816bf...15ad`, il vettore a due blocchi NIST (`abcdbcdecdefdefg...`) = `248d6a61...db06c1`, e un milione di caratteri 'a' = `cdc76e5c...7112cd0`. **Tutti e 4 passano** con il codice ora presente nel file.
+- **Stato attuale**: il modulo è stato **riattivato** (`crypto_module.cpp` e `Jamfile` non lo commentano più). Compila pulito col driver completo. **Non ancora testato dentro il kernel Haiku in esecuzione** (richiede un riavvio della macchina reale, da fare solo con conferma esplicita data la possibilità di KDL).
+- **Confidenza**: alta (verificata empiricamente, non solo per lettura).
 
 ### 2. AES-NI: incremento del counter CTR little-endian invece di big-endian
 - **File**: `AESNI.cpp:320-325` (`aesni_increment_ctr`), usato da `aesni_process_ctr` (:328-354). Stesso bug, identico, in `AESNI_bckp.cpp:333-337` e `AESNI_last_not_ok.cpp:342-346` (mai corretto in nessun tentativo precedente).
@@ -92,4 +94,4 @@ Metodologia: lettura diretta riga per riga di ogni file del driver/kit/header da
 ## Note collaterali
 
 - `AESNI_bckp.cpp`, `AESNI_last_not_ok.cpp`, `x86CPUDigest_cr4.cpp`: file di tentativi abbandonati non compilati nel Jamfile, utili come riferimento storico ma contengono via via gli stessi bug mai risolti.
-- `BInitx86CPUDigest()` e `BInitPadLockCrypto()` sono commentati in `crypto_module.cpp` (righe 47 e 43) — SHA-NI e PadLock AES non sono oggi raggiungibili a runtime indipendentemente dai bug sopra.
+- `BInitPadLockCrypto()` resta commentato in `crypto_module.cpp` (riga 43) — PadLock AES non è raggiungibile a runtime. `BInitx86CPUDigest()` è stato invece **riattivato** dopo il fix verificato (vedi bug #1 sopra).
