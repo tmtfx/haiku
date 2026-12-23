@@ -1,0 +1,267 @@
+/*
+ * Copyright 2026, Fabio Tomat <f.t.public@gmail.com>
+ * All rights reserved. Distributed under the terms of the MIT license.
+ *
+ * Test estesi su tutti i moduli/motori registrati (PadLock escluso, non
+ * presente su questo hardware comunque). Usa BCrypto::SetForcedEngine per
+ * isolare ogni motore invece di affidarsi a quale vince per priorità.
+ * Vettori: FIPS 180-4 (SHA1/224/256/384/512), RFC 7693 (BLAKE2b/2s),
+ * NIST SP800-38A F.2.2/F.5.1 (AES-128 CBC/CTR), un vettore AES-128-GCM con
+ * AAD generato con OpenSSL (oracolo indipendente, non a memoria) per
+ * verificare in particolare il bug AAD già trovato e corretto in SoftCrypto.
+ */
+#include <stdio.h>
+#include <string.h>
+#include <string>
+#include <crypto/BCrypto.h>
+
+static int gTotal = 0;
+static int gPassed = 0;
+
+static void hexToBytes(const char* hex, uint8* out, size_t outLen) {
+    for (size_t i = 0; i < outLen; i++) {
+        unsigned int byte;
+        sscanf(hex + i * 2, "%2x", &byte);
+        out[i] = (uint8)byte;
+    }
+}
+
+static void bytesToHex(const uint8* in, size_t len, char* out) {
+    for (size_t i = 0; i < len; i++) sprintf(out + i * 2, "%02x", in[i]);
+    out[len * 2] = 0;
+}
+
+static void report(const char* label, const char* engine, bool ok) {
+    gTotal++;
+    if (ok) gPassed++;
+    printf("  [%s] %s (motore: %s)\n", ok ? "OK  " : "FAIL", label, engine);
+}
+
+// --- DIGEST ---
+static void test_digest(BCryptoAlgorithmID algo, const char* algoName,
+    const char* engineSubstr, const char* input, const char* expectedHex)
+{
+    BCrypto::SetForcedEngine(engineSubstr);
+    BCrypto crypto;
+    if (crypto.InitCheck() != B_OK) {
+        report((std::string(algoName) + " init").c_str(), engineSubstr, false);
+        BCrypto::SetForcedEngine(NULL);
+        return;
+    }
+    size_t hLen = crypto.GetHashLength(algo);
+    uint8 digest[64];
+    status_t st = crypto.Digest(algo, input, strlen(input), digest);
+    bool ok = false;
+    char got[129] = {0};
+    if (st == B_OK) {
+        bytesToHex(digest, hLen, got);
+        ok = strcmp(got, expectedHex) == 0;
+    }
+    char label[128];
+    snprintf(label, sizeof(label), "%s(\"%s\") = %s", algoName, input, st == B_OK ? got : "ERRORE");
+    report(label, engineSubstr, ok);
+    BCrypto::SetForcedEngine(NULL);
+}
+
+// --- AES CBC/CTR (vettori NIST SP800-38A, nessun padding) ---
+static void test_aes_blockmode(BCryptoMode mode, const char* modeName, const char* engineSubstr,
+    const char* keyHex, const char* ivHex, const char* ptHex, const char* ctHex, size_t dataLen)
+{
+    BCrypto::SetForcedEngine(engineSubstr);
+    BCrypto crypto;
+    crypto.SetAlgorithm(B_CRYPTO_AES);
+    crypto.SetMode(mode);
+    crypto.SetPadding(false, B_CRYPTO_PADDING_NONE);
+
+    if (crypto.InitCheck() != B_OK) {
+        report((std::string("AES-") + modeName + " init").c_str(), engineSubstr, false);
+        BCrypto::SetForcedEngine(NULL);
+        return;
+    }
+
+    size_t keyLen = strlen(keyHex) / 2;
+    uint8 key[32], iv[16], pt[64], expectedCt[64], out[64];
+    hexToBytes(keyHex, key, keyLen);
+    hexToBytes(ivHex, iv, 16);
+    hexToBytes(ptHex, pt, dataLen);
+    hexToBytes(ctHex, expectedCt, dataLen);
+
+    uint8 ivEnc[16];
+    memcpy(ivEnc, iv, 16);
+    ssize_t encResult = crypto.Encrypt(key, keyLen, ivEnc, 16, pt, dataLen, out, dataLen);
+    bool encOk = encResult == (ssize_t)dataLen && memcmp(out, expectedCt, dataLen) == 0;
+    char label1[64];
+    snprintf(label1, sizeof(label1), "AES-%zu %s cifratura == vettore NIST", keyLen * 8, modeName);
+    report(label1, engineSubstr, encOk);
+
+    uint8 ivDec[16], decOut[64];
+    memcpy(ivDec, iv, 16);
+    ssize_t decResult = crypto.Decrypt(key, keyLen, ivDec, 16, expectedCt, dataLen, decOut, dataLen);
+    bool decOk = decResult == (ssize_t)dataLen && memcmp(decOut, pt, dataLen) == 0;
+    char label2[64];
+    snprintf(label2, sizeof(label2), "AES-%zu %s decifratura == plaintext NIST", keyLen * 8, modeName);
+    report(label2, engineSubstr, decOk);
+
+    BCrypto::SetForcedEngine(NULL);
+}
+
+// --- AES-GCM oneshot con AAD (oracolo OpenSSL) ---
+static void test_gcm(const char* engineSubstr)
+{
+    BCrypto::SetForcedEngine(engineSubstr);
+    BCrypto crypto;
+    crypto.SetAlgorithm(B_CRYPTO_AES);
+    crypto.SetMode(B_CRYPTO_MODE_GCM);
+    crypto.SetPadding(false, B_CRYPTO_PADDING_NONE);
+
+    if (crypto.InitCheck() != B_OK) {
+        report("GCM init", engineSubstr, false);
+        BCrypto::SetForcedEngine(NULL);
+        return;
+    }
+
+    uint8 key[16];
+    hexToBytes("000102030405060708090a0b0c0d0e0f", key, 16);
+    uint8 iv[12];
+    hexToBytes("000000000000000000000001", iv, 12);
+    const char* plaintext = "Haiku BCrypto extensive test - AES-GCM with AAD data.";
+    const char* aad = "additional authenticated data for Haiku crypto test";
+    size_t ptLen = strlen(plaintext);
+    size_t aadLen = strlen(aad);
+
+    uint8 expectedCt[64], expectedTag[16];
+    hexToBytes("f2b4c608b8c9886d3c3d34884c856b5ca8d207489e2162f7cab56abe0aff85730cf09b907c4f9ccc281722e5ce1d152a3d775bfbf9", expectedCt, ptLen);
+    hexToBytes("786f41b106843d242e533d2f98946a0a", expectedTag, 16);
+
+    uint8 ciphertext[64], tag[16];
+    uint8 ivEnc[12];
+    memcpy(ivEnc, iv, 12);
+    ssize_t encResult = crypto.Encrypt(key, 16, ivEnc, 12, plaintext, ptLen, ciphertext, tag, aad, aadLen);
+    bool ctOk = encResult == (ssize_t)ptLen && memcmp(ciphertext, expectedCt, ptLen) == 0;
+    bool tagOk = memcmp(tag, expectedTag, 16) == 0;
+    report("GCM+AAD cifratura: ciphertext == oracolo OpenSSL", engineSubstr, ctOk);
+    report("GCM+AAD cifratura: tag == oracolo OpenSSL", engineSubstr, tagOk);
+
+    uint8 decrypted[64];
+    uint8 ivDec[12];
+    memcpy(ivDec, iv, 12);
+    ssize_t decResult = crypto.Decrypt(key, 16, ivDec, 12, expectedCt, ptLen, decrypted, expectedTag, aad, aadLen);
+    bool decOk = decResult == (ssize_t)ptLen && memcmp(decrypted, plaintext, ptLen) == 0;
+    report("GCM+AAD decifratura con tag/AAD dell'oracolo", engineSubstr, decOk);
+
+    // Manomissione dell'AAD: deve essere rifiutata (verifica che l'AAD sia
+    // davvero parte del calcolo del tag, non solo "accettato e ignorato")
+    char badAad[64];
+    strcpy(badAad, aad);
+    badAad[0] ^= 0x01;
+    uint8 ivDec2[12];
+    memcpy(ivDec2, iv, 12);
+    ssize_t decBadAad = crypto.Decrypt(key, 16, ivDec2, 12, expectedCt, ptLen, decrypted, expectedTag, badAad, aadLen);
+    report("GCM+AAD manomesso correttamente rifiutato", engineSubstr, decBadAad == B_BAD_DATA);
+
+    BCrypto::SetForcedEngine(NULL);
+}
+
+// --- RNG: controlli statistici minimi, per motore ---
+static void test_rng(const char* engineSubstr)
+{
+    BCrypto::SetForcedEngine(engineSubstr);
+    BCrypto crypto;
+    if (crypto.InitCheck() != B_OK) {
+        report("RNG init", engineSubstr, false);
+        BCrypto::SetForcedEngine(NULL);
+        return;
+    }
+    const size_t len = 4096;
+    uint8 buf1[len], buf2[len];
+    status_t st1 = crypto.GetRandomBytes(buf1, len);
+    status_t st2 = crypto.GetRandomBytes(buf2, len);
+    bool callOk = st1 == B_OK && st2 == B_OK;
+    report("RNG chiamate riuscite", engineSubstr, callOk);
+    if (callOk) {
+        bool notZero = false;
+        for (size_t i = 0; i < len; i++) if (buf1[i] != 0) { notZero = true; break; }
+        report("RNG output non tutto zero", engineSubstr, notZero);
+
+        bool different = memcmp(buf1, buf2, len) != 0;
+        report("RNG due chiamate producono output diverso", engineSubstr, different);
+
+        size_t counts[256] = {0};
+        for (size_t i = 0; i < len; i++) counts[buf1[i]]++;
+        double expected = (double)len / 256.0;
+        double worst = 0;
+        for (int v = 0; v < 256; v++) {
+            double ratio = counts[v] / expected;
+            if (ratio > worst) worst = ratio;
+        }
+        report("RNG distribuzione byte ragionevole (<4x media)", engineSubstr, worst <= 4.0);
+    }
+    BCrypto::SetForcedEngine(NULL);
+}
+
+int main()
+{
+    printf("=== Test estesi BCrypto: tutti i motori (PadLock escluso) ===\n\n");
+
+    printf("--- DIGEST ---\n");
+    // SHA-256: Software, Hybrid, SHA-NI
+    test_digest(B_CRYPTO_SHA256, "SHA256", "Software", "abc",
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    test_digest(B_CRYPTO_SHA256, "SHA256", "Hybrid", "abc",
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    test_digest(B_CRYPTO_SHA256, "SHA256", "SHA-NI", "abc",
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+
+    // SHA1/224/384/512: solo Hybrid (il software non li implementa)
+    test_digest(B_CRYPTO_SHA1, "SHA1", "Hybrid", "abc",
+        "a9993e364706816aba3e25717850c26c9cd0d89");
+    test_digest(B_CRYPTO_SHA224, "SHA224", "Hybrid", "abc",
+        "23097d223405d8228642a477bda255b32aadbce4bda0b3f7e36c9da");
+    test_digest(B_CRYPTO_SHA384, "SHA384", "Hybrid", "abc",
+        "cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed8086072ba1e7cc2358baeca134c825a7");
+    test_digest(B_CRYPTO_SHA512, "SHA512", "Hybrid", "abc",
+        "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49");
+
+    // BLAKE2b/2s: Software, Hybrid
+    test_digest(B_CRYPTO_BLAKE2B, "BLAKE2b", "Software", "abc",
+        "ba80a53f981c4d0d6a2797b69f12f6e94c212f14685ac4b74b12bb6fdbffa2d17d87c5392aab792dc252d5de4533cc9518d38aa8dbf1925ab92386edd4009923");
+    test_digest(B_CRYPTO_BLAKE2B, "BLAKE2b", "Hybrid", "abc",
+        "ba80a53f981c4d0d6a2797b69f12f6e94c212f14685ac4b74b12bb6fdbffa2d17d87c5392aab792dc252d5de4533cc9518d38aa8dbf1925ab92386edd4009923");
+    test_digest(B_CRYPTO_BLAKE2S, "BLAKE2s", "Software", "abc",
+        "508c5e8c327c14e2e1a72ba34eeb452f37458b209ed63a294d999b4c86675982");
+    test_digest(B_CRYPTO_BLAKE2S, "BLAKE2s", "Hybrid", "abc",
+        "508c5e8c327c14e2e1a72ba34eeb452f37458b209ed63a294d999b4c86675982");
+
+    printf("\n--- AES CBC/CTR (vettori NIST SP800-38A) ---\n");
+    const char* key128 = "2b7e151628aed2a6abf7158809cf4f3c";
+    const char* ivCbc = "000102030405060708090a0b0c0d0e0f";
+    const char* pt = "6bc1bee22e409f96e93d7e117393172a"
+                      "ae2d8a571e03ac9c9eb76fac45af8e51"
+                      "30c81c46a35ce411e5fbc1191a0a52ef"
+                      "f69f2445df4f9b17ad2b417be66c3710";
+    const char* ctCbc = "7649abac8119b246cee98e9b12e9197d"
+                         "5086cb9b507219ee95db113a917678b2"
+                         "73bed6b8e3c1743b7116e69e22229516"
+                         "3ff1caa1681fac09120eca307586e1a7";
+    test_aes_blockmode(B_CRYPTO_MODE_CBC, "CBC", "Software", key128, ivCbc, pt, ctCbc, 64);
+    test_aes_blockmode(B_CRYPTO_MODE_CBC, "CBC", "AES-NI", key128, ivCbc, pt, ctCbc, 64);
+
+    const char* ivCtr = "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff";
+    const char* ctCtr = "874d6191b620e3261bef6864990db6ce"
+                         "9806f66b7970fdff8617187bb9fffdff"
+                         "5ae4df3edbd5d35e5b4f09020db03eab"
+                         "1e031dda2fbe03d1792170a0f3009cee";
+    test_aes_blockmode(B_CRYPTO_MODE_CTR, "CTR", "Software", key128, ivCtr, pt, ctCtr, 64);
+    test_aes_blockmode(B_CRYPTO_MODE_CTR, "CTR", "AES-NI", key128, ivCtr, pt, ctCtr, 64);
+
+    printf("\n--- AES-GCM con AAD (oracolo OpenSSL) ---\n");
+    test_gcm("Software");
+    test_gcm("AES-NI");
+
+    printf("\n--- RNG ---\n");
+    test_rng("Hardware");
+    test_rng("Software");
+
+    printf("\n=== RISULTATO: %d/%d test passati ===\n", gPassed, gTotal);
+    return (gPassed == gTotal) ? 0 : 1;
+}

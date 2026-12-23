@@ -322,9 +322,24 @@ status_t x86_sha256_final_bridge(void* ctx_void, uint8* out) {
         return B_NO_MEMORY;
     }
 
+    // Verifica difensiva: ctx->buffer_len deve strutturalmente essere <=63
+    // (buffer[64], mai pieno del tutto per costruzione in _update). Se per
+    // qualunque motivo arrivasse corrotto, la memcpy sotto con questa
+    // lunghezza sfonderebbe pad[128] e tutto lo stack del kernel dietro --
+    // osservato realmente (PANIC: page fault al limite dello stack). Meglio
+    // fallire con un errore che far crashare l'intero sistema.
+    if (ctx->buffer_len > 63) {
+        dprintf("SHA-NI: ctx->buffer_len corrotto (%zu, 0x%zx) a ctx=%p, total_len=%" B_PRIu64 " -- abort invece di sfondare lo stack\n",
+            ctx->buffer_len, ctx->buffer_len, ctx, ctx->total_len);
+        bcrypto_restore_regs(&ctx->fpu_save);
+        restore_interrupts(cpu_state);
+        free(ctx);
+        return B_ERROR;
+    }
+
     alignas(16) uint8 pad[128];
     uint64 total_bits = ctx->total_len * 8;
-    
+
     size_t last_len = ctx->buffer_len;
     memcpy(pad, ctx->buffer, last_len);
     pad[last_len++] = 0x80;
