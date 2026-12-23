@@ -86,12 +86,21 @@ BGetCPUCryptoInfo(crypto_device_info* info)
         info->hw_type |= B_CRYPTO_HW_SSE41;
     }
 
-    // 2. AVX2 e SHA-NI (Foglia 7, EBX -> FEATURE_7_EBX)
-    if (x86_check_feature(IA32_FEATURE_AVX2, FEATURE_7_EBX)) {
+    // 2. AVX2 e SHA-NI (Foglia 7, EBX)
+    // NOTA: su hardware reale (Intel Celeron N4120) x86_check_feature(...,
+    // FEATURE_7_EBX) risulta SEMPRE falso anche per bit che la CPU supporta
+    // davvero (confermato con "sysinfo -cpu", che mostra SHA presente via
+    // CPUID diretta) -- la cache per-CPU del kernel per la foglia 7 non
+    // risulta affidabile in questo punto dell'avvio in questo fork. Leggiamo
+    // quindi la foglia 7 noi stessi con un cpuid diretto, come già facciamo
+    // qui sopra per vendor ID e rilevamento VIA, invece di fidarci della
+    // cache del kernel per questi due bit specifici.
+    x86_cpuid(0x00000007, 0, eax, ebx, ecx, edx);
+    if (ebx & IA32_FEATURE_AVX2) {
         info->hw_type |= B_CRYPTO_HW_AVX2;
     }
 
-    if (x86_check_feature(IA32_FEATURE_SHA_NI, FEATURE_7_EBX)) {
+    if (ebx & IA32_FEATURE_SHA_NI) {
         SET_ALGO(info, B_CRYPTO_SHA1);
         SET_ALGO(info, B_CRYPTO_SHA256);
         info->hw_type |= B_CRYPTO_HW_SHA_NI;

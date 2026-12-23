@@ -17,6 +17,13 @@ Metodologia: lettura diretta riga per riga di ogni file del driver/kit/header da
 - **Lezione**: build-verificato e compile-verificato NON bastano per codice che tocca ordinamento di boot/dipendenze fra moduli kernel — serve il test sull'hardware reale, che infatti ha trovato questo.
 - **Stato**: corretto, da riverificare al prossimo boot.
 
+### 0b. SHA-NI non si registra mai a runtime: `x86_check_feature(..., FEATURE_7_EBX)` risulta sempre falso su questo hardware anche per bit realmente supportati
+- **File**: `BCryptoCPU.cpp` (`BGetCPUCryptoInfo`).
+- **Come si è manifestato**: dopo aver riabilitato e corretto SHA-NI (bug #1 sotto), `CryptoInfo` sulla macchina reale (Intel Celeron N4120) non mostrava NESSUNA voce "SHA256 (SHA-NI)" fra gli algoritmi registrati, nonostante `sysinfo -cpu` di sistema confermi esplicitamente "SHA" fra le Extended Features (0x00000007) di questa CPU.
+- **Causa**: `x86_check_feature(IA32_FEATURE_SHA_NI, FEATURE_7_EBX)` (API del kernel Haiku) risulta sempre falsa quando chiamata dal nostro driver, mentre i controlli basati su `FEATURE_EXT` (leaf 1 ECX: AES-NI, RDRAND, PCLMULQDQ) funzionano correttamente — letto `src/system/kernel/arch/x86/arch_cpu.cpp`: la foglia 7 (`FEATURE_7_EBX`/`_ECX`/`_EDX`) viene popolata solo dentro il ramo `if (!full) return;` di `detect_cpu()`, mentre `FEATURE_EXT` (leaf 1) è popolata prima di quel controllo. Non è stato isolato con certezza se il problema sia nel path "full" di questo fork del kernel o in come viene invocato per questa CPU; dato che è un'API del kernel core (fuori dal perimetro del driver crypto) e la macchina è reale (non si vogliono ulteriori boot di debug per isolare il kernel stesso), si è scelta una correzione contenuta lato driver.
+- **Fix**: sostituita la dipendenza da `x86_check_feature(..., FEATURE_7_EBX)` con una lettura diretta della foglia CPUID 7 (`x86_cpuid(7, 0, ...)`) fatta dal driver stesso, esattamente come già si fa in questo stesso file per vendor ID e rilevamento VIA — non serve più fidarsi della cache per-CPU del kernel per questi due bit (AVX2, SHA-NI).
+- **Stato**: corretto e compilato, da verificare al prossimo boot (rischio nullo: `cpuid` è un'istruzione non privilegiata, nessun side-effect).
+
 ---
 
 ## 🔴 Bug critici (rompono cifratura/digest/RNG)
