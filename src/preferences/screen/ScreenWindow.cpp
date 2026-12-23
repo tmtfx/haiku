@@ -861,12 +861,21 @@ ScreenWindow::ScreenWindow(ScreenSettings* settings)
 		.SetInsets(B_USE_DEFAULT_SPACING)
 		.View());
 
+	// Weight 0 on every item here except the trailing AddGlue(): the
+	// default weight (1) would let the window's spare vertical space
+	// (there's always some, now that the window is forced to a fixed
+	// 800x600-ish size below instead of shrinking to fit its content)
+	// split across all of these proportionally, and fWorkspaceGridHolder
+	// -- the only one of them without its own explicit max size -- would
+	// visibly balloon up to kWorkspaceGridMaxHeight even for the common
+	// 1-2 GPU case, opening a dead gap between it and gpuOrderBox. Glue
+	// alone should absorb the slack.
 	BView* workspacesPage = BLayoutBuilder::Group<>(B_VERTICAL,
 			B_USE_DEFAULT_SPACING)
-		.Add(workspacesBox)
-		.Add(fWorkspaceGridHolder)
-		.Add(gpuOrderBox)
-		.Add(f2DCompositorCheckbox)
+		.Add(workspacesBox, 0.0f)
+		.Add(fWorkspaceGridHolder, 0.0f)
+		.Add(gpuOrderBox, 0.0f)
+		.Add(f2DCompositorCheckbox, 0.0f)
 		.AddGlue()
 		.SetInsets(B_USE_WINDOW_SPACING)
 		.View();
@@ -951,35 +960,46 @@ ScreenWindow::ScreenWindow(ScreenSettings* settings)
 	_UpdateMonitor();
 	_RefreshEdidGatedControls();
 
-	// This preflet must never exceed 800x600 overall, decorator (border
-	// + tab) included. Uses a fixed, conservative overhead estimate
-	// rather than querying DecoratorFrame()/GetDecoratorSettings() --
-	// doing that this early in construction (before the window has ever
-	// been shown) returned garbage and resized the window down to
-	// ~461x285 instead of capping it at 800x600. The numbers below are
-	// the same fallback constants BWindow's own DecoratorFrame()/
-	// _GetDecoratorSize() fall back to when their own decorator query
-	// fails, so they're a safe, Haiku-standard assumption for the stock
-	// window look.
+	// This preflet targets exactly 800x600 overall, decorator (border
+	// + tab) included -- not just capped from above. Uses a fixed,
+	// conservative overhead estimate rather than querying
+	// DecoratorFrame()/GetDecoratorSettings() -- doing that this early
+	// in construction (before the window has ever been shown) returned
+	// garbage and resized the window down to ~461x285 instead of
+	// capping it at 800x600. The numbers below are the same fallback
+	// constants BWindow's own DecoratorFrame()/_GetDecoratorSize() fall
+	// back to when their own decorator query fails, so they're a safe,
+	// Haiku-standard assumption for the stock window look.
 	{
 		const float kAssumedBorderWidth = 5.0f;
 		const float kAssumedTabHeight = 21.0f;
-		float maxWidth = 800.0f - 2.0f * kAssumedBorderWidth;
-		float maxHeight = 600.0f
+		float targetWidth = 800.0f - 2.0f * kAssumedBorderWidth;
+		float targetHeight = 600.0f
 			- (2.0f * kAssumedBorderWidth + kAssumedTabHeight);
 
-		GetLayout()->View()->SetExplicitMaxSize(BSize(maxWidth, maxHeight));
+		GetLayout()->View()->SetExplicitMaxSize(
+			BSize(targetWidth, targetHeight));
 
-		// Setting the max size above only constrains *future* layout
-		// passes -- it doesn't by itself shrink a frame that's already
-		// bigger (e.g. settings->WindowFrame() persisted a larger size
-		// from before this cap existed).
-		BRect contentFrame = Frame();
-		if (contentFrame.Width() > maxWidth
-				|| contentFrame.Height() > maxHeight) {
-			ResizeTo(std::min(contentFrame.Width(), maxWidth),
-				std::min(contentFrame.Height(), maxHeight));
-		}
+		// Settings->WindowFrame() only ever persists the window's
+		// position, never its size (see ScreenSettings::ScreenSettings(),
+		// which starts fWindowFrame at a legacy 450x250 and only offsets
+		// it by the saved BPoint) -- so without resizing here, the window
+		// opens at whatever the layout's content-driven minimum happens
+		// to be, which is smaller than the comfortable target size.
+		//
+		// But the target above is a cap, not a floor: GetLayout()->
+		// View()->MinSize() reflects the true structural minimum (e.g.
+		// the GPU order list plus its "Move up"/"Move down" button
+		// column) regardless of the SetExplicitMaxSize() call just
+		// above, which only bounds that view's *max*. ResizeTo() does
+		// not itself consult size limits the way SetSizeLimits()
+		// would -- it'll happily shrink the window below its layout's
+		// own minimum, which doesn't make the content smaller, just
+		// clips it at the window edge. So never resize below minSize;
+		// grow past the 800x600 target instead when content needs it.
+		BSize minSize = GetLayout()->View()->MinSize();
+		ResizeTo(std::max(minSize.width, targetWidth),
+			std::max(minSize.height, targetHeight));
 	}
 
 	MoveOnScreen();
