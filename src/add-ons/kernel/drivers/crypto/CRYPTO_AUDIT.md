@@ -32,6 +32,14 @@ Metodologia: lettura diretta riga per riga di ogni file del driver/kit/header da
 - **Mitigazione applicata (indipendente dalla causa esatta)**: aggiunto un controllo difensivo in `x86_sha256_final_bridge` che rifiuta con un errore pulito (e un `dprintf` diagnostico con l'indirizzo del contesto) se `ctx->buffer_len > 63`, invece di eseguire la `memcpy` corrotta. Converte un PANIC totale del sistema in un fallimento di digest gestibile e diagnosticabile via log, senza bisogno di un altro KDL per continuare a indagare.
 - **Stato**: mitigato (il crash non può più accadere), causa radice (probabile riuso di memoria heap tra contesti di dimensione diversa) ancora da confermare con i log dopo il prossimo riavvio.
 
+### 0d. B_PERMISSION_DENIED generico su TUTTI i digest (Software, Hybrid, SHA-NI) — uso scorretto dei flag di `lock_memory()`
+- **File**: `BCryptoCore.cpp` (`BHashInit`, `BHashUpdate`, `BHashFinal`, `BStreamInit`, `BStreamUpdate`, `BStreamFinal`, `BSubmitCryptoRequest`).
+- **Come si è manifestato**: testando ogni digest isolato (un processo per test, dopo il fix precedente), TUTTI fallivano identicamente con `B_PERMISSION_DENIED`, indipendentemente da algoritmo o motore — confermato per SHA256 e BLAKE2b/2s, sia Software che Hybrid.
+- **Causa**: letto `lock_memory_etc()`/`vm_soft_fault()` in `src/system/kernel/vm/vm.cpp` — in Haiku il flag `B_READ_DEVICE` passato a `lock_memory()`/`unlock_memory()` significa, nonostante il nome controintuitivo, "serve accesso in SCRITTURA" (`writable = (flags & B_READ_DEVICE) != 0`). Il driver usava questo flag in modo incoerente in tutto il file: a volte sul buffer SORGENTE (che il driver legge soltanto, non dovrebbe richiedere scrittura), a volte sulla DESTINAZIONE (dove invece serve davvero), a volte al contrario. Il sintomo si vedeva con dati di test passati come stringa letterale (memoria di sola lettura nel binario): il lock su quella sorgente richiedeva un permesso di scrittura che la pagina non ha, fallendo con `B_PERMISSION_DENIED`.
+- **Nota sulla cronologia**: molto probabilmente questo bug non è nuovo di oggi — è nel percorso comune a tutti i digest, e con dati di test "normali" (buffer scrivibili) molte combinazioni probabilmente non lo facevano scattare, oppure la pagina risultava già residente per altri motivi a seconda dello stato dell'heap del kernel in quel momento (da cui il ricordo che "prima funzionava" potrebbe dipendere dalle condizioni di memoria del momento, non da una vera regressione).
+- **Fix**: corretto il flag su OGNI chiamata a `lock_memory()`/`unlock_memory()` nel file — sorgenti e AAD (sola lettura) usano `0`, destinazioni (scritte dal driver) usano `B_READ_DEVICE`.
+- **Stato**: corretto e compilato, da verificare al prossimo boot.
+
 ---
 
 ## 🔴 Bug critici (rompono cifratura/digest/RNG)

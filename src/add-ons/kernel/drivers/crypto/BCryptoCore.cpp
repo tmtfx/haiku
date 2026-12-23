@@ -365,26 +365,16 @@ BHashInit(crypto_session* session)
 
     status_t st = node->algo->HashInit(&session->algorithm_state, &session->state_size);
     if (st == B_OK) {
-    	/* O blocco la memoria del contesto
-    	 * o forzo in update la residenza in memoria del contesto */
-    	// BLOCCO DELLA MEMORIA DEL CONTESTO
-        
-        // Se state_size è sospettosamente piccolo (es. < 1024), sospetta un errore nel driver
-        //if (session->state_size < 1024) {
-        //     dprintf("BCRYPTO: ATTENZIONE! state_size molto piccolo, XSAVE potrebbe sforare!\n");
-        //}
-        
-        st = lock_memory(session->algorithm_state, session->state_size, B_READ_DEVICE);
-        
-        if (st != B_OK) {
-            // Se il lock fallisce, dobbiamo pulire lo stato appena creato dal driver
-            // (Assumendo che tu abbia una funzione di cleanup o che il driver gestisca l'errore)
-            bcrypto_secure_memzero(session->algorithm_state, session->state_size);
-            free(session->algorithm_state);
-            session->algorithm_state = NULL;
-            return st; 
-        }
-        // ---------------------------------- //
+        // lock_memory() e' pensata per "fissare" pagine UTENTE in RAM
+        // durante un'operazione del kernel (evitare che vadano in swap).
+        // session->algorithm_state e' memoria del KERNEL (malloc/memalign nel
+        // driver stesso): e' sempre residente per definizione, non le serve
+        // alcun "lock". Chiamare lock_memory() su di essa puo' fallire con
+        // B_PERMISSION_DENIED quando la pagina appena allocata non e' ancora
+        // fisicamente mappata e serve un page-fault per mapparla (vedi
+        // vm_soft_fault() in vm.cpp) -- confermato su hardware reale: TUTTI
+        // gli algoritmi di digest (Software, Hybrid, SHA-NI) fallivano allo
+        // stesso modo per questo motivo, indipendentemente dall'algoritmo.
         session->is_active = true;
     }
     return st;
@@ -396,11 +386,19 @@ BHashUpdate(crypto_session* session, BCryptoUserRequest* request)
     AlgoNode* node = _FindAlgorithm(session->algorithm, B_CRYPTO_MODE_ANY, B_CRYPTO_REQ_HASH);
     if (!node || !node->algo->HashUpdate) return B_NOT_SUPPORTED;
     
-    // Lock della memoria sorgente (chunk attuale)
+    // Lock della memoria sorgente (chunk attuale). NOTA SUL FLAG: in Haiku
+    // lock_memory() interpreta B_READ_DEVICE come "serve accesso in
+    // SCRITTURA" (vedi lock_memory_etc in vm.cpp: writable = flags &
+    // B_READ_DEVICE), nome controintuitivo ma e' la semantica reale. Qui la
+    // sorgente viene solo LETTA dal driver (dati in ingresso per l'hash):
+    // usare B_READ_DEVICE richiedeva erroneamente anche il permesso di
+    // scrittura, facendo fallire con B_PERMISSION_DENIED qualunque sorgente
+    // genuinamente di sola lettura (es. una stringa letterale in .rodata) --
+    // confermato su hardware reale. Flag 0 = richiede solo lettura.
     status_t st = B_OK;
     size_t lockedCount = 0;
     for (size_t i = 0; i < request->vectorCount; i++) {
-        st = lock_memory(request->source[i].iov_base, request->source[i].iov_len, B_READ_DEVICE);
+        st = lock_memory(request->source[i].iov_base, request->source[i].iov_len, 0);
         if (st != B_OK) break;
         lockedCount++;
     }
@@ -427,9 +425,9 @@ BHashUpdate(crypto_session* session, BCryptoUserRequest* request)
         st = node->algo->HashUpdate(session->algorithm_state, request->source, request->vectorCount);
     }
 
-    // Sblocchiamo subito
+    // Sblocchiamo subito (stesso flag usato per il lock)
     for (size_t i = 0; i < lockedCount; i++) {
-        unlock_memory(request->source[i].iov_base, request->source[i].iov_len, B_READ_DEVICE);
+        unlock_memory(request->source[i].iov_base, request->source[i].iov_len, 0);
     }
 
     return st;
@@ -475,15 +473,12 @@ BHashFinal(crypto_session* session, BCryptoUserRequest* request)
     // Gestiamo la memoria allocata in BHashInit indipendentemente dall'esito del calcolo.
     
     if (session->algorithm_state != NULL) {
-        // Sblocco simmetrico (toglie il 'wired' dalle pagine)
-        unlock_memory(session->algorithm_state, session->state_size, B_READ_DEVICE);
-        
         // Pulizia dati sensibili
         bcrypto_secure_memzero(session->algorithm_state, session->state_size);
-        
+
         // Restituzione allo Slab Allocator del Kernel
         free(session->algorithm_state);
-        
+
         // Neutralizzazione dei puntatori per evitare Use-After-Free
         session->algorithm_state = NULL;
     }
@@ -512,7 +507,10 @@ BStreamInit(crypto_session* session, BCryptoRequest* req)
     // (stessa convenzione usata per GCM one-shot in BSubmitCryptoRequest).
     bool aadLocked = false;
     if (req->aad != nullptr && req->aadLength > 0) {
-        status_t lockStatus = lock_memory((void*)req->aad, req->aadLength, B_READ_DEVICE);
+        // AAD e' solo LETTA dal driver (mai scritta): flag 0, non
+        // B_READ_DEVICE (che in Haiku richiede il permesso di SCRITTURA,
+        // vedi nota in BHashUpdate).
+        status_t lockStatus = lock_memory((void*)req->aad, req->aadLength, 0);
         if (lockStatus != B_OK) return lockStatus;
         aadLocked = true;
     }
@@ -532,19 +530,12 @@ BStreamInit(crypto_session* session, BCryptoRequest* req)
     }
 
     if (aadLocked)
-        unlock_memory((void*)req->aad, req->aadLength, B_READ_DEVICE);
+        unlock_memory((void*)req->aad, req->aadLength, 0);
 
     if (status != B_OK) return status;
 
-    // Proteggiamo la memoria del contesto (contiene le chiavi!)
-    status = lock_memory(context, actualSize, B_READ_DEVICE);
-    if (status != B_OK) {
-        dprintf("CryptoCore: lock_memory fallito (%s), abortisco.\n", strerror(status));
-        // Se il lock fallisce, puliamo e liberiamo subito per sicurezza
-        bcrypto_secure_memzero(context, actualSize);
-        free(context);
-        return status;
-    }
+    // context e' memoria del KERNEL (allocata dal modulo in StreamInit), non
+    // memoria utente: non serve lock_memory() (vedi nota in BHashInit sopra).
     session->algorithm_state = context;
     session->state_size = actualSize;
     session->is_active = true;
@@ -562,18 +553,19 @@ BStreamUpdate(crypto_session* session, BCryptoRequest* req)
     size_t lockedSrcCount = 0;
     size_t lockedDstCount = 0;
 
-    // 1. Blocco memoria SORGENTE (Lettura)
+    // 1. Blocco memoria SORGENTE (il driver la legge soltanto: flag 0, non
+    // B_READ_DEVICE che in Haiku richiede il permesso di SCRITTURA).
     for (size_t i = 0; i < req->vectorCount; i++) {
-        st = lock_memory(req->source[i].iov_base, req->source[i].iov_len, B_READ_DEVICE);
+        st = lock_memory(req->source[i].iov_base, req->source[i].iov_len, 0);
         if (st != B_OK) break;
         lockedSrcCount++;
     }
-    // 2. Blocco memoria DESTINAZIONE (Scrittura)
+    // 2. Blocco memoria DESTINAZIONE (il driver ci scrive il risultato:
+    // serve B_READ_DEVICE, che in Haiku e' il flag che richiede scrittura
+    // nonostante il nome controintuitivo -- era invertito con la sorgente).
     if (st == B_OK) {
         for (size_t i = 0; i < req->vectorCount; i++) {
-            // Nota: per la destinazione usiamo 0 o B_WRITE se disponibile, 
-            // ma spesso B_READ_DEVICE è sufficiente per il lock fisico
-            st = lock_memory(req->destination[i].iov_base, req->destination[i].iov_len, 0);
+            st = lock_memory(req->destination[i].iov_base, req->destination[i].iov_len, B_READ_DEVICE);
             if (st != B_OK) break;
             lockedDstCount++;
         }
@@ -587,12 +579,12 @@ BStreamUpdate(crypto_session* session, BCryptoRequest* req)
                                       req->vectorCount);
     }
 
-    // 4. Cleanup (Unlock) in ordine inverso o speculare
+    // 4. Cleanup (Unlock) in ordine inverso o speculare (stessi flag del lock)
     for (size_t i = 0; i < lockedDstCount; i++) {
-        unlock_memory(req->destination[i].iov_base, req->destination[i].iov_len, 0);
+        unlock_memory(req->destination[i].iov_base, req->destination[i].iov_len, B_READ_DEVICE);
     }
     for (size_t i = 0; i < lockedSrcCount; i++) {
-        unlock_memory(req->source[i].iov_base, req->source[i].iov_len, B_READ_DEVICE);
+        unlock_memory(req->source[i].iov_base, req->source[i].iov_len, 0);
     }
 
     return st;
@@ -617,14 +609,16 @@ BStreamFinal(crypto_session* session, BCryptoRequest* req)
         // Copiamo il tag generato nel buffer di destinazione dell'utente
         // Usiamo memcpy sicura perché req->destination è già stato validato nell'ioctl
         //memcpy((uint8*)req->destination[0].iov_base, tag, 16); SMAP/page fault
-        status_t lockStatus = lock_memory(req->destination[0].iov_base, 16, 0);
-        
+        // Destinazione: il driver ci SCRIVE il tag, serve B_READ_DEVICE
+        // (il flag che in Haiku richiede scrittura, non il nome che suggerisce).
+        status_t lockStatus = lock_memory(req->destination[0].iov_base, 16, B_READ_DEVICE);
+
         if (lockStatus == B_OK) {
             // 2. Apriamo la porta SMAP per la copia
             UserAccessExposer access;
             memcpy((uint8*)req->destination[0].iov_base, tag, 16);
-            
-            unlock_memory(req->destination[0].iov_base, 16, 0);
+
+            unlock_memory(req->destination[0].iov_base, 16, B_READ_DEVICE);
         } else {
             status = lockStatus;
         }
@@ -659,7 +653,9 @@ BStreamUninit(crypto_session* session) {
 
     if (session->state_size > 0) {
         bcrypto_secure_memzero(session->algorithm_state, session->state_size);
-        unlock_memory(session->algorithm_state, session->state_size, B_READ_DEVICE);
+        // Niente unlock_memory(): session->algorithm_state e' memoria del
+        // kernel (vedi nota in BHashInit), non era mai stata "lockata" per
+        // davvero in modo significativo in BStreamInit dopo il fix sopra.
     }
 
     {
@@ -725,11 +721,13 @@ BSubmitCryptoRequest(BCryptoRequest* request)
         // Lock sorgenti
         // 1. LOCK: Proteggiamo i buffer
         for (size_t i = 0; i < request->vectorCount; i++) {
-            st = lock_memory(request->source[i].iov_base, request->source[i].iov_len, B_READ_DEVICE);
+            // Sorgente: solo lettura -> flag 0 (vedi nota in BHashUpdate).
+            st = lock_memory(request->source[i].iov_base, request->source[i].iov_len, 0);
             if (st != B_OK) break;
             lockedSrcCount++;
-    
+
             if (request->source[i].iov_base != request->destination[i].iov_base) {
+                // Destinazione: il driver ci scrive -> serve B_READ_DEVICE.
                 st = lock_memory(request->destination[i].iov_base, request->destination[i].iov_len, B_READ_DEVICE);
                 if (st != B_OK) break;
                 lockedDstCount++;
@@ -741,9 +739,9 @@ BSubmitCryptoRequest(BCryptoRequest* request)
             UserAccessExposer access;
             st = algo->Process(request);
         }
-        
+
         for (size_t i = 0; i < lockedSrcCount; i++)
-             unlock_memory(request->source[i].iov_base, request->source[i].iov_len, B_READ_DEVICE);
+             unlock_memory(request->source[i].iov_base, request->source[i].iov_len, 0);
         for (size_t i = 0; i < lockedDstCount; i++)
              unlock_memory(request->destination[i].iov_base, request->destination[i].iov_len, B_READ_DEVICE);
             
@@ -891,17 +889,18 @@ BSubmitCryptoRequest(BCryptoRequest* request)
             // --- GESTIONE ZERO-COPY CON ROLLBACK SICURO ---
             bool aadLocked = false;
     
-            // 1. Blocca l'AAD se presente
+            // 1. Blocca l'AAD se presente (solo lettura -> flag 0)
             if (request->aad != NULL && request->aadLength > 0) {
-                st = lock_memory((void*)request->aad, request->aadLength, B_READ_DEVICE);
+                st = lock_memory((void*)request->aad, request->aadLength, 0);
                 if (st != B_OK) return st;
                 aadLocked = true;
             }
-            
+
             size_t lockedCount = 0;
             bool lockedDest[32] = { false };
             for (size_t i = 0; i < request->vectorCount; i++) {
-                st = lock_memory(request->source[i].iov_base, request->source[i].iov_len, B_READ_DEVICE);
+                // Sorgente: solo lettura -> flag 0.
+                st = lock_memory(request->source[i].iov_base, request->source[i].iov_len, 0);
                 if (st != B_OK) goto rollback;
         
                 lockedCount = i + 1; // Segnamo che questo indice source è lockato
@@ -920,13 +919,13 @@ BSubmitCryptoRequest(BCryptoRequest* request)
             }
 rollback:
             for (size_t i = 0; i < lockedCount; i++) {
-                unlock_memory(request->source[i].iov_base, request->source[i].iov_len, B_READ_DEVICE);
+                unlock_memory(request->source[i].iov_base, request->source[i].iov_len, 0);
                 if (lockedDest[i]) {
                     unlock_memory(request->destination[i].iov_base, request->destination[i].iov_len, B_READ_DEVICE);
                 }
             }
             if (aadLocked) {
-                unlock_memory((void*)request->aad, request->aadLength, B_READ_DEVICE);
+                unlock_memory((void*)request->aad, request->aadLength, 0);
             }
 
             if (st != B_OK) return st;
@@ -939,17 +938,19 @@ rollback:
 
                 if (len == 0) continue;
     
-                // 1. Blocchiamo e mappiamo la memoria dell'utente
-                // lock_memory assicura che le pagine non vengano spostate o mandate in swap
-                st = lock_memory(srcOrig.iov_base, len, B_READ_DEVICE);
+                // 1. Blocchiamo e mappiamo la memoria dell'utente. Sorgente:
+                // solo lettura -> flag 0 (vedi nota in BHashUpdate sopra sul
+                // significato reale, controintuitivo, di B_READ_DEVICE).
+                st = lock_memory(srcOrig.iov_base, len, 0);
                 if (st != B_OK) return st;
 
-                // Se sorgente e destinazione sono diverse, blocchiamo anche la destinazione
+                // Se sorgente e destinazione sono diverse, blocchiamo anche la
+                // destinazione: il driver ci scrive -> serve B_READ_DEVICE.
                 bool separateDest = (srcOrig.iov_base != dstOrig.iov_base);
                 if (separateDest) {
                     st = lock_memory(dstOrig.iov_base, len, B_READ_DEVICE);
                     if (st != B_OK) {
-                        unlock_memory(srcOrig.iov_base, len, B_READ_DEVICE);
+                        unlock_memory(srcOrig.iov_base, len, 0);
                         return st;
                     }
                 }
@@ -970,8 +971,8 @@ rollback:
                     st = algo->Process(&localReq);
                 }
                 //__asm__ __volatile__ ("clac" : : : "cc");//user_access_disable();
-                // 4. Sblocchiamo la memoria
-                unlock_memory(srcOrig.iov_base, len, B_READ_DEVICE);
+                // 4. Sblocchiamo la memoria (stessi flag usati per il lock)
+                unlock_memory(srcOrig.iov_base, len, 0);
                 if (separateDest) {
                     unlock_memory(dstOrig.iov_base, len, B_READ_DEVICE);
                 }
