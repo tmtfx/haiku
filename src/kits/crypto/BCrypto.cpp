@@ -453,19 +453,10 @@ BCrypto::Decrypt(uint8* key, size_t keyLen, uint8* iv, size_t ivLen,
 
     // In decifratura il Tag è un INPUT (serve al driver per validare)
     iovec srcVecs[2] = { {(void*)in, inLen}, {(void*)inTag, 16} };
-    // dstVecs[1] deve esistere per non far andare il driver "fuori giri", 
+    // dstVecs[1] deve esistere per non far andare il driver "fuori giri",
     // anche se non ci scriveremo nulla di utile.
-    // --- SETUP CANARINI ---
-    uint8 guard1[16];
-    memset(guard1, 0xAA, 16); // Riempie di 0xAA
-// PROVARE A DICHIARARE volatile uint8 dummyTag[16];
-    uint8* dummyTag = (uint8*)memalign(16, 16); 
-    memset(dummyTag, 0, 16);
+    uint8 dummyTag[16];
 
-    uint8 guard2[16];
-    memset(guard2, 0xBB, 16); // Riempie di 0xBB
-    // -----------------------
-    
     iovec dstVecs[2] = { {out, inLen}, {dummyTag, 16} };
 
     BCryptoUserRequest req;
@@ -474,51 +465,9 @@ BCrypto::Decrypt(uint8* key, size_t keyLen, uint8* iv, size_t ivLen,
 
     req.aad = (uint8*)aad;
     req.aadLength = aadLen;
-    
+
     status_t st = Process(req);
-    
-    bool stackCorrupted = false;
-    
-    for (int i = 0; i < 16; i++) {
-        if (guard1[i] != 0xAA) stackCorrupted = true;
-        if (guard2[i] != 0xBB) stackCorrupted = true;
-    }
 
-    if (stackCorrupted) {
-        printf("\n[!!! ALARME !!!] STACK CORRUPTION RILEVATA!\n");
-        printf("Guard1 (Pre): ");
-        for(int i=0; i<16; i++) printf("%02x ", guard1[i]);
-        printf("\nGuard2 (Post): ");
-        for(int i=0; i<16; i++) printf("%02x ", guard2[i]);
-        printf("\n----------------------------------------\n");
-    } else {
-        printf("\n[OK] Lo stack sembra integro.\n");
-    }
-    
-    // --- BLOCCO DI DEBUG ---
-    printf("\n[DEBUG Decrypt]\n");
-    
-    // 1. Tag Atteso (quello che hai passato tu come argomento)
-    const uint8* tExpected = (const uint8*)inTag;
-    printf("  Tag Atteso (inTag):    ");
-    for (int i = 0; i < 16; i++) printf("%02x", tExpected[i]);
-    printf("\n");
-
-    // 2. Tag Calcolato (quello che il driver ha generato e messo in dummyTag)
-    printf("  Tag Calcolato (driver): ");
-    for (int i = 0; i < 16; i++) printf("%02x", dummyTag[i]);
-    printf("\n");
-    
-    if (st != B_OK) {
-        printf("  Risultato Process: FALLITO (%s)\n", strerror(st));
-    } else {
-        printf("  Risultato Process: OK\n");
-    }
-    free(dummyTag);
-    //fflush(stdout);
-    // --- FINE DEBUG ---
-    //if (st == B_OK) printf("DECRYPT OK SENZA DEBUG\n");
-    
     return (st == B_OK) ? (ssize_t)inLen : (ssize_t)st;
 }
 // Decifratura GCM streaming
