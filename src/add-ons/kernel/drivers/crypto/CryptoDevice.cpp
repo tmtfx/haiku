@@ -41,8 +41,15 @@ crypto_open_modern(void* device_cookie, const char* name, int flags, void** cook
 
     memset(session, 0, sizeof(crypto_session));
     session->is_active = false;
-    
+
     *cookie = session;
+
+    // Avviato qui (primo open) e non in B_MODULE_INIT: per allora il sistema
+    // ha quasi certamente già finito l'enumerazione dei bus manager (incluso
+    // "random"), a differenza dell'init del kernel module che gira
+    // prestissimo nel boot. BStartEntropyFeeder() è idempotente (non avvia
+    // un secondo thread se già attivo).
+    BStartEntropyFeeder();
 
     return B_OK;
 }
@@ -319,7 +326,17 @@ crypto_control(void* cookie, uint32 op, void* arg, size_t length)
 
             return BCheckAlgorithmAvailability(algo);
         }
-       
+
+        case B_CRYPTO_IOCTL_FORCE_ENGINE: {
+            BCryptoForceEngineRequest forceReq;
+            if (user_memcpy(&forceReq, arg, sizeof(BCryptoForceEngineRequest)) != B_OK)
+                return B_BAD_ADDRESS;
+
+            // Garantiamo la terminazione anche se l'utente non l'ha nullato
+            forceReq.name[B_CRYPTO_ENGINE_NAME_MAX - 1] = '\0';
+            return BSetForcedEngine(forceReq.name);
+        }
+
         /*--- STREAMING AEAD (GCM/CCM) ---*/
         case B_CRYPTO_IOCTL_STREAM_INIT: {
             BCryptoUserRequest userReq;
@@ -352,6 +369,7 @@ crypto_control(void* cookie, uint32 op, void* arg, size_t length)
 
             // Prepariamo la richiesta kernel-side per l'inizializzazione
             BCryptoRequest req;
+            memset(&req, 0, sizeof(req));
             req.algorithm = userReq.algorithm;
             req.operation = userReq.operation;
             req.mode = userReq.mode;
@@ -359,6 +377,12 @@ crypto_control(void* cookie, uint32 op, void* arg, size_t length)
             req.keyLength = userReq.keyLength;
             req.iv = localIV;
             req.ivLength = userReq.ivLength;
+            // Puntatore utente passato così com'è: BStreamInit fa lock_memory +
+            // UserAccessExposer prima di leggerlo (come per PROCESS/GCM one-shot).
+            if (userReq.aad != NULL && userReq.aadLength > 0) {
+                req.aad = userReq.aad;
+                req.aadLength = userReq.aadLength;
+            }
 
             status_t status = BStreamInit(session, &req);
             

@@ -11,11 +11,20 @@
 
 #if defined(__x86_64__) || defined(__i386__)
 
+// RDRAND può legittimamente esaurire il pool interno di entropia se invocato
+// troppo rapidamente; la guida Intel raccomanda di arrendersi dopo un numero
+// limitato di tentativi consecutivi falliti invece di ritentare all'infinito
+// (su hypervisor/VM dopo un resume, RDRAND può restare "rotto" in modo
+// permanente: senza questo limite il thread kernel chiamante si blocca per
+// sempre).
+#define B_CRYPTO_RDRAND_MAX_RETRIES 10
+
 static status_t
 cpu_rng_generate(uint8* buffer, size_t length)
 {
     size_t generated = 0;
-    
+    size_t retries = 0;
+
     while (generated < length) {
         #ifdef __x86_64__
             uint64 val;
@@ -60,16 +69,19 @@ cpu_rng_generate(uint8* buffer, size_t length)
 
         if (!ok) {
             // Il generatore hardware può "svuotarsi" se chiamato troppo velocemente.
-            // Facciamo un breve "pause" e riproviamo.
+            // Facciamo un breve "pause" e riproviamo, ma solo fino al limite.
+            if (++retries >= B_CRYPTO_RDRAND_MAX_RETRIES)
+                return B_ERROR;
             asm volatile ("pause");
             continue;
         }
+        retries = 0;
 
         size_t toCopy = (length - generated < step) ? (length - generated) : step;
         memcpy(buffer + generated, &val, toCopy);
         generated += toCopy;
     }
-    
+
     return B_OK;
 }
 

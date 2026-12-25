@@ -48,26 +48,41 @@ int main() {
     req.source = &src; req.destination = &dst;
     req.vectorCount = 1; req.completionSem = -1;
 
-    ioctl(fd, B_CRYPTO_IOCTL_PROCESS, &req);
+    // Prima nessuno dei due ioctl controllava il valore di ritorno: se la
+    // chiamata fosse fallita silenziosamente, il test avrebbe comunque
+    // proseguito confrontando buffer non scritti/parzialmente scritti,
+    // con una diagnosi fuorviante ("i dati non corrispondono" invece di
+    // "l'ioctl è fallito con errore X").
+    if (ioctl(fd, B_CRYPTO_IOCTL_PROCESS, &req) < 0) {
+        perror("ioctl PROCESS (encrypt) fallito");
+        close(fd);
+        return 1;
+    }
     print_hex("Encrypted  ", ciphertext, 16);
 
     // --- Phase 2: Decryption ---
     // Resetting l'IV (fundamental in CBC mode!)
-    memset(iv, 0, 16); 
-    
+    memset(iv, 0, 16);
+
     src.iov_base = ciphertext;
     dst.iov_base = decrypted;
     req.operation = B_CRYPTO_DECRYPT;
 
-    ioctl(fd, B_CRYPTO_IOCTL_PROCESS, &req);
+    if (ioctl(fd, B_CRYPTO_IOCTL_PROCESS, &req) < 0) {
+        perror("ioctl PROCESS (decrypt) fallito");
+        close(fd);
+        return 1;
+    }
     printf("Decrypted: %s\n", decrypted);
 
-    if (strcmp(plaintext, decrypted) == 0) {
+    bool ok = strcmp(plaintext, decrypted) == 0;
+    if (ok) {
         printf("\n✅ TEST PASSED: The data is intact!\n");
     } else {
         printf("\n❌ TEST FAILED: The decrypted data does not match.\n");
     }
 
     close(fd);
-    return 0;
+    // Prima si usciva sempre con 0 anche su TEST FAILED.
+    return ok ? 0 : 1;
 }

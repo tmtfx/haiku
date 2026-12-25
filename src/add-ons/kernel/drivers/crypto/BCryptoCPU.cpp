@@ -75,19 +75,32 @@ BGetCPUCryptoInfo(crypto_device_info* info)
     
     if (x86_check_feature(IA32_FEATURE_EXT_RDRND, FEATURE_EXT)) {
         SET_ALGO(info, B_CRYPTO_RNG);
-        info->hw_type |= B_CRYPTO_HW_RDRAND;
+        // B_CRYPTO_HW_RNG è il flag generico "esiste un RNG hardware",
+        // controllato da BStartEntropyFeeder: senza impostarlo qui (e nel
+        // ramo PadLock più sotto) il thread di entropia di background non
+        // parte mai, perché quel bit non viene impostato da nessun'altra parte.
+        info->hw_type |= B_CRYPTO_HW_RDRAND | B_CRYPTO_HW_RNG;
     }
 
     if (x86_check_feature(IA32_FEATURE_EXT_SSE4_1, FEATURE_EXT)) {
         info->hw_type |= B_CRYPTO_HW_SSE41;
     }
 
-    // 2. AVX2 e SHA-NI (Foglia 7, EBX -> FEATURE_7_EBX)
-    if (x86_check_feature(IA32_FEATURE_AVX2, FEATURE_7_EBX)) {
+    // 2. AVX2 e SHA-NI (Foglia 7, EBX)
+    // NOTA: su hardware reale (Intel Celeron N4120) x86_check_feature(...,
+    // FEATURE_7_EBX) risulta SEMPRE falso anche per bit che la CPU supporta
+    // davvero (confermato con "sysinfo -cpu", che mostra SHA presente via
+    // CPUID diretta) -- la cache per-CPU del kernel per la foglia 7 non
+    // risulta affidabile in questo punto dell'avvio in questo fork. Leggiamo
+    // quindi la foglia 7 noi stessi con un cpuid diretto, come già facciamo
+    // qui sopra per vendor ID e rilevamento VIA, invece di fidarci della
+    // cache del kernel per questi due bit specifici.
+    x86_cpuid(0x00000007, 0, eax, ebx, ecx, edx);
+    if (ebx & IA32_FEATURE_AVX2) {
         info->hw_type |= B_CRYPTO_HW_AVX2;
     }
 
-    if (x86_check_feature(IA32_FEATURE_SHA_NI, FEATURE_7_EBX)) {
+    if (ebx & IA32_FEATURE_SHA_NI) {
         SET_ALGO(info, B_CRYPTO_SHA1);
         SET_ALGO(info, B_CRYPTO_SHA256);
         info->hw_type |= B_CRYPTO_HW_SHA_NI;
@@ -110,7 +123,7 @@ BGetCPUCryptoInfo(crypto_device_info* info)
             if ((edx & 0x0C) == 0x0C) {
                 //info->algos_supported |= B_CRYPTO_RNG;
                 SET_ALGO(info, B_CRYPTO_RNG);
-                info->hw_type |= B_CRYPTO_HW_PADLOCK_RNG;
+                info->hw_type |= B_CRYPTO_HW_PADLOCK_RNG | B_CRYPTO_HW_RNG;
             }
             if ((edx & 0xC0) == 0xC0) {
                 //info->algos_supported |= B_CRYPTO_AES;

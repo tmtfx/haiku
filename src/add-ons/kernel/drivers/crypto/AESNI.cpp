@@ -320,8 +320,17 @@ aesni_process_ecb(bool encrypt,
 static inline void
 aesni_increment_ctr(__m128i& ctr)
 {
-    const __m128i one = _mm_set_epi64x(0, 1);
-    ctr = _mm_add_epi64(ctr, one);
+    // CTR mode (NIST SP800-38A) tratta l'intero blocco di 128 bit come un
+    // singolo intero Big Endian: l'incremento deve propagare il riporto da
+    // byte[15] verso byte[0], non sommare sulla lane bassa little-endian
+    // (_mm_add_epi64 incrementava solo il "nonce", mai il resto del blocco).
+    uint8 block[16];
+    _mm_storeu_si128((__m128i*)block, ctr);
+    for (int i = 15; i >= 0; i--) {
+        if (++block[i] != 0)
+            break;
+    }
+    ctr = _mm_loadu_si128((const __m128i*)block);
 }
 
 
@@ -960,7 +969,10 @@ aesni_process_gcm(BCryptoRequest* request)
     size_t aad_len = request->aadLength;
     uint8* aad_ptr = (uint8*)request->aad;
 
-    ctx = (AESNIContext*)memalign(16, sizeof(AESNIContext));
+    // AESNIContext contiene BCryptoFPUContext come primo campo, che richiede
+    // allineamento a 64 byte per XSAVE/XRSTOR (bcrypto_save_regs lo impone
+    // rigidamente e fallisce silenziosamente l'operazione se non rispettato).
+    ctx = (AESNIContext*)memalign(64, sizeof(AESNIContext));
     if (!ctx) return B_NO_MEMORY;
     memset(ctx, 0, sizeof(AESNIContext));
 
@@ -1245,7 +1257,7 @@ aesni_process_gcm(BCryptoRequest* request)
             _mm_storeu_si128((__m128i*)tag_out, tag_res);
             if (!encrypt) {
                 uint8* tag_expected = (uint8*)request->source[request->vectorCount - 1].iov_base;
-                if (memcmp(tag_out, tag_expected, 16) != 0) st = B_BAD_DATA;
+                if (!bcrypto_consttime_equal(tag_out, tag_expected, 16)) st = B_BAD_DATA;
             }
         }*/
     } else {
@@ -1302,7 +1314,7 @@ aesni_process_gcm(BCryptoRequest* request)
         }
         if (!encrypt) {
             src = (uint8*)request->source[dataVectorCount].iov_base;
-            if (memcmp(tag_acc, src, 16) != 0) {
+            if (!bcrypto_consttime_equal(tag_acc, src, 16)) {
                 st = B_BAD_DATA;
             }
         }
@@ -1329,7 +1341,10 @@ aesni_process(BCryptoRequest* request)
     
     //alignas(16) AESNIContext ctx{};
     //AESNIContext* ctx = (AESNIContext*)malloc_etc(sizeof(AESNIContext), 16, 0);
-    ctx = (AESNIContext*)memalign(16, sizeof(AESNIContext));
+    // AESNIContext contiene BCryptoFPUContext come primo campo, che richiede
+    // allineamento a 64 byte per XSAVE/XRSTOR (bcrypto_save_regs lo impone
+    // rigidamente e fallisce silenziosamente l'operazione se non rispettato).
+    ctx = (AESNIContext*)memalign(64, sizeof(AESNIContext));
     if (ctx == NULL)
         return B_NO_MEMORY;
 
@@ -1425,13 +1440,19 @@ BInitAESNICrypto()
     if (!(caps & B_CRYPTO_HW_AES_NI))
         return B_UNSUPPORTED;
         
-    ghash_accel = caps & B_CRYPTO_GHASH_PCLMULQDQ;
-    /* per ora lasciamo ghash_accel a false
-     * visto che non caviamo un ragno dal buco
-     * quando troveremo la logica corretta o avremo
-     * funzioni che sputano quel che serve
-     * riattiveremo questa condizione
-     */
+    // NOTA: questa riga faceva "ghash_accel = caps & B_CRYPTO_GHASH_PCLMULQDQ;",
+    // il che riattivava DAVVERO il ramo PCLMULQDQ su qualunque CPU che lo
+    // supporti (commento sottostante ormai superato dal codice, non lo
+    // teneva più disattivato come diceva). Verificato su hardware reale: con
+    // ghash_accel=true il tag calcolato in cifratura non combacia con
+    // l'oracolo OpenSSL (manca il passo di riduzione nel campo di Galois
+    // dopo lo shift di H), e PEGGIO la verifica del tag in decifratura esiste
+    // nel codice ma e' dentro un blocco morto (commentato) nel ramo
+    // accelerato -- la decifratura "riesce" sempre, anche con dati manomessi.
+    // Il ramo software (sotto, GHASH scalare) e' verificato corretto,
+    // controllo del tag incluso: lo usiamo sempre finche' quello accelerato
+    // non viene riscritto e riverificato.
+    ghash_accel = false;
     const char* gcm_name = ghash_accel ? "AES-GCM (AES-NI/PCLMULQDQ)" : "AES-GCM (AES-NI/GHASH software)";
     
     /*

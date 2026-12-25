@@ -8,38 +8,39 @@
 #include "BCryptoCore.h"
 #include <crypto/BCryptoDefs.h>
 #include "BCryptoAlgorithm.h"
+#include "soft_chacha20.h"
 #include <lock.h>
 #include <string.h>
 #include <KernelExport.h>
 
+/*
+ * Questo modulo ha la priorità più bassa di tutti i generatori (10): viene
+ * selezionato SOLO quando non è disponibile nessun RNG hardware (RDRAND,
+ * PadLock), cioè proprio nello scenario in cui NON esiste nel sistema una
+ * fonte di entropia hardware affidabile da cui attingere. Nessun algoritmo
+ * può creare entropia reale dal nulla: quello che un CSPRNG software può
+ * garantire anche con un seed debole è che l'OUTPUT non sia linearmente
+ * invertibile (niente ricostruzione dello stato da pochi output, a
+ * differenza del generatore precedente) e che abbia "backtracking
+ * resistance" (un compromesso dello stato futuro non deve permettere di
+ * ricostruire l'output passato).
+ *
+ * Implementazione: ChaCha20 in modalità contatore come DRBG (lo stesso
+ * schema di arc4random/libsodium quando manca un RNG hardware), con
+ * ri-keying periodico: ad ogni reseed, la nuova chiave è il XOR fra 32 byte
+ * di keystream fresco generato dalla chiave CORRENTE (ratchet, garantisce
+ * che compromettere la chiave dopo un reseed non riveli l'output prima del
+ * reseed, essendo ChaCha20 una funzione a senso unico in questo uso) e
+ * nuova entropia debole raccolta dal sistema (system_time, RDTSC, thread,
+ * CPU, indirizzi di stack - cambia nel tempo anche se non è vera entropia).
+ */
+
+#define RNG_RESEED_INTERVAL (1 << 20) // 1 MiB fra un reseed e l'altro
+
 static mutex sSoftRNGMutex;
-static uint64 sGeneratorState[4];
-static bool sGeneratorInitialized = false;
-
-static inline uint64
-rotl(const uint64 x, int k)
-{
-	return (x << k) | (x >> (64 - k));
-}
-
-static uint64
-xoshiro256_next(uint64 s[4])
-{
-	const uint64 result = rotl(s[1] * 5, 7) * 9;
-
-	const uint64 t = s[1] << 17;
-
-	s[2] ^= s[0];
-	s[3] ^= s[1];
-	s[1] ^= s[2];
-	s[0] ^= s[3];
-
-	s[2] ^= t;
-
-	s[3] = rotl(s[3], 45);
-
-	return result;
-}
+static ChaCha20Context sChaChaCtx;
+static bool sInitialized = false;
+static uint64 sBytesSinceReseed = 0;
 
 static uint64
 splitmix64(uint64& x)
@@ -51,8 +52,12 @@ splitmix64(uint64& x)
 	return z ^ (z >> 31);
 }
 
+// Raccoglie entropia debole dal sistema (nessuna di queste fonti è sicura da
+// sola: system_time/RDTSC sono prevedibili entro una finestra temporale,
+// l'indirizzo di stack dipende dal layout del binario/ASLR se presente).
+// Serve solo a far variare il seed nel tempo, non a fornire vera casualità.
 static void
-soft_rng_seed(uint64 s[4])
+gather_weak_entropy(uint8 out[32])
 {
 	uint64 seed = (uint64)system_time();
 #if defined(__x86_64__) || defined(__i386__)
@@ -60,25 +65,51 @@ soft_rng_seed(uint64 s[4])
 	__asm__ __volatile__ ("rdtsc" : "=a"(lo), "=d"(hi));
 	seed ^= (((uint64)hi << 32) | lo);
 #endif
-	seed ^= (uintptr_t)s;
 	uintptr_t stackVar;
 	seed ^= (uintptr_t)&stackVar;
+	seed ^= (uintptr_t)out;
 
 	if (seed == 0)
 		seed = 0x123456789ABCDEF0ULL;
 
 	uint64 x = seed;
-	s[0] = splitmix64(x);
-	s[1] = splitmix64(x);
-	s[2] = splitmix64(x);
-	s[3] = splitmix64(x);
+	uint64 words[4];
+	words[0] = splitmix64(x);
+	words[1] = splitmix64(x);
+	words[2] = splitmix64(x);
+	words[3] = splitmix64(x);
+	memcpy(out, words, 32);
+}
 
-	if ((s[0] | s[1] | s[2] | s[3]) == 0) {
-		s[0] = 0x123456789ABCDEF0ULL;
-		s[1] = 0x0FEDCBA987654321ULL;
-		s[2] = 0x5A5A5A5A5A5A5A5AULL;
-		s[3] = 0xA5A5A5A5A5A5A5A5ULL;
+// Deve essere chiamata con sSoftRNGMutex già acquisito.
+static void
+soft_rng_reseed()
+{
+	uint8 newKey[32];
+	uint8 weak[32];
+
+	if (sInitialized) {
+		// Ratchet: 32 byte di keystream dalla chiave ATTUALE, prima di
+		// sovrascriverla. ChaCha20 non è invertibile in questo uso, quindi
+		// conoscere la chiave successiva non permette di risalire a questa.
+		uint8 zero[32] = { 0 };
+		chacha20_process(&sChaChaCtx, zero, newKey, sizeof(newKey));
+	} else {
+		memset(newKey, 0, sizeof(newKey));
 	}
+
+	gather_weak_entropy(weak);
+	for (int i = 0; i < 32; i++)
+		newKey[i] ^= weak[i];
+
+	uint8 nonce[12] = { 0 };
+	chacha20_init(&sChaChaCtx, newKey, nonce, 0);
+
+	bcrypto_secure_memzero(newKey, sizeof(newKey));
+	bcrypto_secure_memzero(weak, sizeof(weak));
+
+	sBytesSinceReseed = 0;
+	sInitialized = true;
 }
 
 static status_t
@@ -86,18 +117,28 @@ soft_rng_generate(uint8* buffer, size_t length)
 {
 	mutex_lock(&sSoftRNGMutex);
 
-	if (!sGeneratorInitialized) {
-		soft_rng_seed(sGeneratorState);
-		sGeneratorInitialized = true;
-	}
+	if (!sInitialized)
+		soft_rng_reseed();
+
+	static const uint8 kZeroChunk[4096] = { 0 };
 
 	size_t generated = 0;
 	while (generated < length) {
-		uint64 val = xoshiro256_next(sGeneratorState);
-		size_t step = sizeof(uint64);
-		size_t toCopy = (length - generated < step) ? (length - generated) : step;
-		memcpy(buffer + generated, &val, toCopy);
-		generated += toCopy;
+		if (sBytesSinceReseed >= RNG_RESEED_INTERVAL)
+			soft_rng_reseed();
+
+		size_t remaining = length - generated;
+		size_t chunk = remaining < sizeof(kZeroChunk) ? remaining : sizeof(kZeroChunk);
+		size_t untilReseed = RNG_RESEED_INTERVAL - sBytesSinceReseed;
+		if (chunk > untilReseed)
+			chunk = untilReseed;
+
+		// "Cifriamo" zeri: il risultato è il keystream puro, cioè byte
+		// pseudocasuali derivati dalla chiave corrente.
+		chacha20_process(&sChaChaCtx, kZeroChunk, buffer + generated, chunk);
+
+		generated += chunk;
+		sBytesSinceReseed += chunk;
 	}
 
 	mutex_unlock(&sSoftRNGMutex);
@@ -122,13 +163,14 @@ status_t
 BInitSoftCPURNG()
 {
 	mutex_init(&sSoftRNGMutex, "soft cpu rng lock");
-	sGeneratorInitialized = false;
+	sInitialized = false;
+	sBytesSinceReseed = 0;
 
 	static BCryptoAlgorithm sSoftCPURNG = {
 		.algorithm = B_CRYPTO_RNG,
 		.mode = B_CRYPTO_MODE_ANY,
 		.flags = B_CRYPTO_ALG_SOFTWARE,
-		.name      = "RNG (Software)",
+		.name      = "RNG (Software, ChaCha20-DRBG)",
 		.priority = 10,
 		.Process = soft_rng_process
 	};

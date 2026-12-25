@@ -48,16 +48,21 @@ void hybrid_sha1_transform_sse(SoftSHA1Context* ctx, const uint8* data) {
         _mm_store_si128((__m128i*)&W[i * 4], _mm_shuffle_epi8(raw, mask));
     }
 
-    // 2. Scheduling SSE (W[i] = ROL32(W[i-3] ^ W[i-8] ^ W[i-14] ^ W[i-16], 1))
-    for (int i = 16; i < 80; i += 4) {
-        __m128i v_m3  = _mm_loadu_si128((__m128i*)&W[i-3]);
-        __m128i v_m8  = _mm_loadu_si128((__m128i*)&W[i-8]);
-        __m128i v_m14 = _mm_loadu_si128((__m128i*)&W[i-14]);
-        __m128i v_m16 = _mm_load_si128((__m128i*)&W[i-16]);
-
-        __m128i res = _mm_xor_si128(_mm_xor_si128(v_m3, v_m8), _mm_xor_si128(v_m14, v_m16));
-        res = _mm_or_si128(_mm_slli_epi32(res, 1), _mm_srli_epi32(res, 31));
-        _mm_store_si128((__m128i*)&W[i], res);
+    // 2. Scheduling (W[i] = ROL32(W[i-3] ^ W[i-8] ^ W[i-14] ^ W[i-16], 1))
+    //
+    // BUG STORICO (corretto qui): la versione precedente calcolava 4 parole
+    // per volta con SIMD caricando i vettori v_m3/v_m8/v_m14/v_m16 PRIMA che
+    // le parole di QUESTO stesso batch fossero scritte. Per W[i-3], la corsia
+    // relativa a W[i+3] ha come dipendenza "i+3-3 = i", cioe' la parola W[i]
+    // che il batch stesso sta calcolando nella corsia 0 -- letta quindi come
+    // dato non ancora inizializzato/sporco invece che il valore vero. La
+    // ricorrenza di SHA-1 ha distanza 3, troppo stretta per essere
+    // vettorizzata così ingenuamente (richiederebbe uno schema specifico a
+    // più passaggi, non un semplice XOR+rotate a 4 vie). Sostituito con un
+    // loop scalare, per costruzione corretto perché ogni W[i] usa solo
+    // parole già calcolate nelle iterazioni precedenti.
+    for (int i = 16; i < 80; i++) {
+        W[i] = ROL32(W[i-3] ^ W[i-8] ^ W[i-14] ^ W[i-16], 1);
     }
 
     // 3. Round di compressione
@@ -105,21 +110,15 @@ void hybrid_sha1_transform_avx2(SoftSHA1Context* ctx, const uint8* data) {
         _mm256_store_si256((__m256i*)&W[i * 8], _mm256_shuffle_epi8(raw, mask));
     }
 
-    // 2. Scheduling AVX2 (Calcoliamo 8 parole alla volta)
-    // W[i] = ROL32(W[i-3] ^ W[i-8] ^ W[i-14] ^ W[i-16], 1)
-    for (int i = 16; i < 80; i += 8) {
-        __m256i v_m3  = _mm256_loadu_si256((__m256i*)&W[i-3]);
-        __m256i v_m8  = _mm256_loadu_si256((__m256i*)&W[i-8]);
-        __m256i v_m14 = _mm256_loadu_si256((__m256i*)&W[i-14]);
-        __m256i v_m16 = _mm256_load_si256((__m256i*)&W[i-16]);
-
-        __m256i res = _mm256_xor_si256(_mm256_xor_si256(v_m3, v_m8), 
-                                       _mm256_xor_si256(v_m14, v_m16));
-        
-        // Rotazione SIMD (ROL32)
-        res = _mm256_or_si256(_mm256_slli_epi32(res, 1), _mm256_srli_epi32(res, 31));
-        
-        _mm256_store_si256((__m256i*)&W[i], res);
+    // 2. Scheduling: W[i] = ROL32(W[i-3] ^ W[i-8] ^ W[i-14] ^ W[i-16], 1)
+    //
+    // BUG STORICO (corretto qui): stesso problema della variante SSE sopra,
+    // qui su 8 parole per volta invece di 4 -- la dipendenza "i-3" per le
+    // corsie piu' avanzate del batch (es. W[i+3]..W[i+7]) ricade DENTRO lo
+    // stesso batch non ancora scritto quando i vettori vengono caricati.
+    // Loop scalare, per costruzione corretto.
+    for (int i = 16; i < 80; i++) {
+        W[i] = ROL32(W[i-3] ^ W[i-8] ^ W[i-14] ^ W[i-16], 1);
     }
 
     // 3. Round di compressione (Scalari)

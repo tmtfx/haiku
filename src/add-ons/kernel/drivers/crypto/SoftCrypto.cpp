@@ -10,6 +10,7 @@
 #include "soft_chacha20.h"
 #include <debug.h>
 #include "SoftCryptoEngines.h"
+#include "BCryptoCore.h"
 
 /*
  * funzione helper per aes CTR
@@ -27,8 +28,8 @@ aes_increment_counter(uint8* counter)
 /* AES GCM BRIDGES                                                  */
 /* ---------------------------------------------------------------- */
 static status_t
-soft_aes_gcm_stream_init(void** context, size_t* _contextSize, BCryptoOperation op, const uint8* key, size_t keyLen, 
-                         const uint8* iv, size_t ivLen)
+soft_aes_gcm_stream_init(void** context, size_t* _contextSize, BCryptoOperation op, const uint8* key, size_t keyLen,
+                         const uint8* iv, size_t ivLen, const uint8* aad, size_t aadLen)
 {
     if (!context || !key || !iv) return B_BAD_VALUE;
 
@@ -75,11 +76,20 @@ soft_aes_gcm_stream_init(void** context, size_t* _contextSize, BCryptoOperation 
                 break;
     }
 
-    // 5. Assemblaggio AEAD
+    // 5. Assorbiamo l'AAD in GHASH PRIMA di qualunque dato cifrato: lo standard
+    // GCM richiede che l'AAD occupi blocchi propri, con zero-padding fino al
+    // multiplo di 16 successivo, prima che inizi il ciphertext (soft_ghash_update
+    // fa già questo padding internamente su un'unica chiamata con la lunghezza
+    // reale dell'AAD).
+    if (aad != NULL && aadLen > 0)
+        soft_ghash_update(gcm, aad, aadLen);
+
+    // 6. Assemblaggio AEAD
     aead->cipher_ctx = aes;
     aead->auth_ctx = gcm;
     aead->is_encrypting = (op == B_CRYPTO_ENCRYPT);
     aead->total_len = 0;
+    aead->aad_len = aadLen;
 
     *context = aead;
     *_contextSize = sizeof(SoftAEADContext);	
@@ -125,7 +135,7 @@ soft_aes_gcm_stream_final(void* context, uint8* tag)
     // 1. Fase finale del GHASH: aggiungere le lunghezze
     // GCM vuole un blocco di 16 byte: [64-bit AAD len in bits] [64-bit Ciphertext len in bits]
     uint8 lenBlock[16];
-    uint64 aadLenBits = 0; // Per ora non supportiamo AAD, quindi 0
+    uint64 aadLenBits = aead->aad_len * 8;
     uint64 cipherLenBits = aead->total_len * 8; // Lunghezza in bit
 
     // Convertiamo in Big Endian (come vuole lo standard GCM)
@@ -157,6 +167,18 @@ soft_aes_gcm_stream_final(void* context, uint8* tag)
     free(aead);*/
 
     return B_OK;
+}
+
+static void
+soft_aes_gcm_stream_uninit(void* context)
+{
+    if (!context) return;
+    SoftAEADContext* aead = (SoftAEADContext*)context;
+    if (aead->cipher_ctx) free(aead->cipher_ctx);
+    if (aead->auth_ctx)   free(aead->auth_ctx);
+    // Il contenitore esterno (SoftAEADContext) viene liberato dal chiamante
+    // (BStreamUninit), che è anche chi ha fatto secure_memzero/unlock_memory
+    // su di esso.
 }
 
 /* ---------------------------------------------------------------- */
@@ -199,9 +221,15 @@ soft_aes_process_internal(BCryptoRequest* request, bool encrypt)
             for (int j = 15; j >= 12; j--) { if (++gcm.counter[j] != 0) break; }
         } else return B_NOT_SUPPORTED;
 
+        // L'AAD va assorbito in GHASH PRIMA del ciphertext, con il proprio
+        // zero-padding a 16 byte (soft_ghash_update lo gestisce internamente
+        // su un'unica chiamata con la lunghezza reale).
+        if (request->aad != NULL && request->aadLength > 0)
+            soft_ghash_update(&gcm, request->aad, request->aadLength);
+
         size_t total_len = 0;
-    
-        // Determiniamo quanti vettori di DATI ci sono. 
+
+        // Determiniamo quanti vettori di DATI ci sono.
         // In GCM, l'ultimo vettore è SEMPRE il Tag.
         size_t dataVectorCount = request->vectorCount - 1;
 
@@ -226,7 +254,7 @@ soft_aes_process_internal(BCryptoRequest* request, bool encrypt)
         uint64 data_bits = (uint64)total_len * 8;
         // Fix: Encoding Big-Endian corretto (GCM usa 64 bit per la lunghezza)
         //for (int i = 0; i < 8; i++) len_block[15-i] = (data_bits >> (i * 8)) & 0xFF;
-        uint64 aad_bits = 0; // Se non abbiamo AAD
+        uint64 aad_bits = (uint64)request->aadLength * 8;
 
 // Scriviamo AAD len nei primi 8 byte (Big-Endian)
 for (int i = 0; i < 8; i++) {
@@ -251,7 +279,7 @@ for (int i = 0; i < 8; i++) {
         } else {
             // Leggiamo il tag dall'ultimo vettore di sorgente
             uint8* providedTag = (uint8*)request->source[request->vectorCount - 1].iov_base;
-            return (memcmp(gcm.tag_acc, providedTag, 16) == 0) ? B_OK : B_BAD_DATA;
+            return bcrypto_consttime_equal(gcm.tag_acc, providedTag, 16) ? B_OK : B_BAD_DATA;
         }
     }
 /*
@@ -475,7 +503,8 @@ status_t BInitSoftCrypto()
         // Streaming AEAD
         .StreamInit   = soft_aes_gcm_stream_init,
         .StreamUpdate = soft_aes_gcm_stream_update,
-        .StreamFinal  = soft_aes_gcm_stream_final
+        .StreamFinal  = soft_aes_gcm_stream_final,
+        .StreamUninit = soft_aes_gcm_stream_uninit
     };
     status = BRegisterCryptoAlgorithm(&sSoftAES_GCM);
     if (status != B_OK)

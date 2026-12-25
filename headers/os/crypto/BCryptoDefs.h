@@ -135,6 +135,19 @@ struct BCryptoRandomRequest {
     status_t result;
 };
 
+#define B_CRYPTO_ENGINE_NAME_MAX 32
+
+// Forza (o rimuove il forzamento, con stringa vuota) la selezione del motore:
+// il Core sceglierà solo il modulo il cui nome contiene questa sottostringa,
+// invece del modulo a priorità più alta. Pensato per isolare/testare un
+// singolo modulo (es. "Software" vs "AES-NI" vs "Hybrid") indipendentemente
+// da quale vincerebbe normalmente sull'hardware corrente. Il forzamento è
+// globale al driver (non per sessione) e persiste finché non viene cambiato
+// o azzerato con una stringa vuota.
+struct BCryptoForceEngineRequest {
+    char name[B_CRYPTO_ENGINE_NAME_MAX];
+};
+
 enum {
     B_CRYPTO_IOCTL_BASE = B_DEVICE_OP_CODES_END + 100,
     B_CRYPTO_IOCTL_PROCESS    = B_CRYPTO_IOCTL_BASE + 1,
@@ -146,7 +159,8 @@ enum {
     B_CRYPTO_IOCTL_CHECK_ALGO    = B_CRYPTO_IOCTL_BASE + 7,
     B_CRYPTO_IOCTL_STREAM_INIT = B_CRYPTO_IOCTL_BASE + 8,
     B_CRYPTO_IOCTL_STREAM_UPDATE = B_CRYPTO_IOCTL_BASE + 9,
-    B_CRYPTO_IOCTL_STREAM_FINAL = B_CRYPTO_IOCTL_BASE + 10
+    B_CRYPTO_IOCTL_STREAM_FINAL = B_CRYPTO_IOCTL_BASE + 10,
+    B_CRYPTO_IOCTL_FORCE_ENGINE = B_CRYPTO_IOCTL_BASE + 11
 };
 
 typedef enum {

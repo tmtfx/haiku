@@ -48,6 +48,7 @@ typedef struct {
     void* auth_ctx;
     bool is_encrypting;
     uint64 total_len;
+    uint64 aad_len; // Lunghezza AAD assorbita in GHASH durante lo StreamInit
 } SoftAEADContext;
 
 #endif

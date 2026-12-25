@@ -243,12 +243,18 @@ padlock_aes_process_block(bool encrypt, PadLockAESContext* ctx,
     }
     if (encrypt) ctrl |= 0x200;
 
-    alignas(16) static uint32 s_control_word;
-    s_control_word = ctrl;
+    // Il Control Word VIA PadLock è un blocco di 16 byte allineato a 16 byte:
+    // solo il primo dword è significativo, i successivi 12 byte sono
+    // "riservati" e devono essere a zero, ma il microcodice XCRYPT* può
+    // comunque leggerli/scriverli. Allocare solo 4 byte (un uint32) rischia
+    // che il microcodice tocchi memoria oltre il campo dichiarato.
+    alignas(16) static uint32 s_control_word[4];
+    s_control_word[0] = ctrl;
+    s_control_word[1] = s_control_word[2] = s_control_word[3] = 0;
 
     size_t total_blocks = length / 16;
     const uint8* key_ptr = ctx->key; // Ora ctx->key è garantito allineato a 16 byte dalla struct!
-    uint32* cw_ptr = &s_control_word;
+    uint32* cw_ptr = s_control_word;
 
     alignas(16) uint8 block_in[16];
     alignas(16) uint8 block_out[16];

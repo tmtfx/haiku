@@ -63,60 +63,166 @@ _sha256_transform_core(__m128i& st0, __m128i& st1, const uint8* data)
     msg2 = _mm_shuffle_epi8(_mm_loadu_si128((const __m128i*)(data + 32)), MASK_ENDIAN);
     msg3 = _mm_shuffle_epi8(_mm_loadu_si128((const __m128i*)(data + 48)), MASK_ENDIAN);
 
-    // Round 0-3
+    // BUG STORICO (corretto qui): la versione precedente chiamava
+    // sha256msg1() su ciascun msgN un "gruppo di round" troppo presto
+    // rispetto alla sequenza canonica Intel (es. msg0 = sha256msg1(msg0,msg1)
+    // subito dopo i round 0-3, invece che dopo i round 4-7). Il valore
+    // calcolato da sha256msg1 in sé non cambia cosa fa, ma un msgN già
+    // aggiornato finiva per essere lettura come "grezzo" da msgN successivi
+    // ancora da processare (es. msg3 = sha256msg1(msg3, msg0) ai round 12-15
+    // leggeva un msg0 già parzialmente aggiornato invece che grezzo),
+    // producendo un message schedule sbagliato e quindi un digest
+    // sistematicamente errato pur con il layout di stato ABEF/CDGH corretto.
+    // Questa sequenza è stata riscritta seguendo esattamente lo stesso
+    // ordine del sample pubblico Intel (sha256-ni) e verificata con i
+    // vettori FIPS 180-4 (vuoto, "abc", vettore a due blocchi, un milione
+    // di 'a') su hardware SHA-NI reale.
+    __m128i walign;
+
+    // Round 0-3 (nessun aggiornamento msgN: tutti i registri sono ancora grezzi)
     tmp = _mm_add_epi32(msg0, _mm_loadu_si128((const __m128i*)&K256[0]));
     st1 = _mm_sha256rnds2_epu32(st1, st0, tmp);
-    st0 = _mm_sha256rnds2_epu32(st0, st1, _mm_alignr_epi8(tmp, tmp, 8));
-    msg0 = _mm_sha256msg1_epu32(msg0, msg1);
+    tmp = _mm_shuffle_epi32(tmp, 0x0E);
+    st0 = _mm_sha256rnds2_epu32(st0, st1, tmp);
 
     // Round 4-7
     tmp = _mm_add_epi32(msg1, _mm_loadu_si128((const __m128i*)&K256[4]));
     st1 = _mm_sha256rnds2_epu32(st1, st0, tmp);
-    st0 = _mm_sha256rnds2_epu32(st0, st1, _mm_alignr_epi8(tmp, tmp, 8));
-    msg1 = _mm_sha256msg1_epu32(msg1, msg2);
+    tmp = _mm_shuffle_epi32(tmp, 0x0E);
+    st0 = _mm_sha256rnds2_epu32(st0, st1, tmp);
+    msg0 = _mm_sha256msg1_epu32(msg0, msg1);
 
     // Round 8-11
     tmp = _mm_add_epi32(msg2, _mm_loadu_si128((const __m128i*)&K256[8]));
     st1 = _mm_sha256rnds2_epu32(st1, st0, tmp);
-    st0 = _mm_sha256rnds2_epu32(st0, st1, _mm_alignr_epi8(tmp, tmp, 8));
-    msg2 = _mm_sha256msg1_epu32(msg2, msg3);
+    tmp = _mm_shuffle_epi32(tmp, 0x0E);
+    st0 = _mm_sha256rnds2_epu32(st0, st1, tmp);
+    msg1 = _mm_sha256msg1_epu32(msg1, msg2);
 
     // Round 12-15
     tmp = _mm_add_epi32(msg3, _mm_loadu_si128((const __m128i*)&K256[12]));
     st1 = _mm_sha256rnds2_epu32(st1, st0, tmp);
-    st0 = _mm_sha256rnds2_epu32(st0, st1, _mm_alignr_epi8(tmp, tmp, 8));
+    walign = _mm_alignr_epi8(msg3, msg2, 4);
+    msg0 = _mm_add_epi32(msg0, walign);
+    msg0 = _mm_sha256msg2_epu32(msg0, msg3);
+    tmp = _mm_shuffle_epi32(tmp, 0x0E);
+    st0 = _mm_sha256rnds2_epu32(st0, st1, tmp);
+    msg2 = _mm_sha256msg1_epu32(msg2, msg3);
+
+    // Round 16-19
+    tmp = _mm_add_epi32(msg0, _mm_loadu_si128((const __m128i*)&K256[16]));
+    st1 = _mm_sha256rnds2_epu32(st1, st0, tmp);
+    walign = _mm_alignr_epi8(msg0, msg3, 4);
+    msg1 = _mm_add_epi32(msg1, walign);
+    msg1 = _mm_sha256msg2_epu32(msg1, msg0);
+    tmp = _mm_shuffle_epi32(tmp, 0x0E);
+    st0 = _mm_sha256rnds2_epu32(st0, st1, tmp);
     msg3 = _mm_sha256msg1_epu32(msg3, msg0);
 
-    // Da qui iniziamo a usare sha256msg2 per completare lo scheduling
-    for (int j = 16; j < 64; j += 16) {
-        // Round 0-3 del blocco da 16
-        msg0 = _mm_add_epi32(msg0, _mm_sha256msg2_epu32(_mm_alignr_epi8(msg3, msg2, 4), msg3));
-        tmp = _mm_add_epi32(msg0, _mm_loadu_si128((const __m128i*)&K256[j]));
-        st1 = _mm_sha256rnds2_epu32(st1, st0, tmp);
-        st0 = _mm_sha256rnds2_epu32(st0, st1, _mm_alignr_epi8(tmp, tmp, 8));
-        msg0 = _mm_sha256msg1_epu32(msg0, msg1);
+    // Round 20-23
+    tmp = _mm_add_epi32(msg1, _mm_loadu_si128((const __m128i*)&K256[20]));
+    st1 = _mm_sha256rnds2_epu32(st1, st0, tmp);
+    walign = _mm_alignr_epi8(msg1, msg0, 4);
+    msg2 = _mm_add_epi32(msg2, walign);
+    msg2 = _mm_sha256msg2_epu32(msg2, msg1);
+    tmp = _mm_shuffle_epi32(tmp, 0x0E);
+    st0 = _mm_sha256rnds2_epu32(st0, st1, tmp);
+    msg0 = _mm_sha256msg1_epu32(msg0, msg1);
 
-        // Round 4-7 del blocco da 16
-        msg1 = _mm_add_epi32(msg1, _mm_sha256msg2_epu32(_mm_alignr_epi8(msg0, msg3, 4), msg0));
-        tmp = _mm_add_epi32(msg1, _mm_loadu_si128((const __m128i*)&K256[j+4]));
-        st1 = _mm_sha256rnds2_epu32(st1, st0, tmp);
-        st0 = _mm_sha256rnds2_epu32(st0, st1, _mm_alignr_epi8(tmp, tmp, 8));
-        msg1 = _mm_sha256msg1_epu32(msg1, msg2);
+    // Round 24-27
+    tmp = _mm_add_epi32(msg2, _mm_loadu_si128((const __m128i*)&K256[24]));
+    st1 = _mm_sha256rnds2_epu32(st1, st0, tmp);
+    walign = _mm_alignr_epi8(msg2, msg1, 4);
+    msg3 = _mm_add_epi32(msg3, walign);
+    msg3 = _mm_sha256msg2_epu32(msg3, msg2);
+    tmp = _mm_shuffle_epi32(tmp, 0x0E);
+    st0 = _mm_sha256rnds2_epu32(st0, st1, tmp);
+    msg1 = _mm_sha256msg1_epu32(msg1, msg2);
 
-        // Round 8-11 del blocco da 16
-        msg2 = _mm_add_epi32(msg2, _mm_sha256msg2_epu32(_mm_alignr_epi8(msg1, msg0, 4), msg1));
-        tmp = _mm_add_epi32(msg2, _mm_loadu_si128((const __m128i*)&K256[j+8]));
-        st1 = _mm_sha256rnds2_epu32(st1, st0, tmp);
-        st0 = _mm_sha256rnds2_epu32(st0, st1, _mm_alignr_epi8(tmp, tmp, 8));
-        msg2 = _mm_sha256msg1_epu32(msg2, msg3);
+    // Round 28-31
+    tmp = _mm_add_epi32(msg3, _mm_loadu_si128((const __m128i*)&K256[28]));
+    st1 = _mm_sha256rnds2_epu32(st1, st0, tmp);
+    walign = _mm_alignr_epi8(msg3, msg2, 4);
+    msg0 = _mm_add_epi32(msg0, walign);
+    msg0 = _mm_sha256msg2_epu32(msg0, msg3);
+    tmp = _mm_shuffle_epi32(tmp, 0x0E);
+    st0 = _mm_sha256rnds2_epu32(st0, st1, tmp);
+    msg2 = _mm_sha256msg1_epu32(msg2, msg3);
 
-        // Round 12-15 del blocco da 16
-        msg3 = _mm_add_epi32(msg3, _mm_sha256msg2_epu32(_mm_alignr_epi8(msg2, msg1, 4), msg2));
-        tmp = _mm_add_epi32(msg3, _mm_loadu_si128((const __m128i*)&K256[j+12]));
-        st1 = _mm_sha256rnds2_epu32(st1, st0, tmp);
-        st0 = _mm_sha256rnds2_epu32(st0, st1, _mm_alignr_epi8(tmp, tmp, 8));
-        msg3 = _mm_sha256msg1_epu32(msg3, msg0);
-    }
+    // Round 32-35
+    tmp = _mm_add_epi32(msg0, _mm_loadu_si128((const __m128i*)&K256[32]));
+    st1 = _mm_sha256rnds2_epu32(st1, st0, tmp);
+    walign = _mm_alignr_epi8(msg0, msg3, 4);
+    msg1 = _mm_add_epi32(msg1, walign);
+    msg1 = _mm_sha256msg2_epu32(msg1, msg0);
+    tmp = _mm_shuffle_epi32(tmp, 0x0E);
+    st0 = _mm_sha256rnds2_epu32(st0, st1, tmp);
+    msg3 = _mm_sha256msg1_epu32(msg3, msg0);
+
+    // Round 36-39
+    tmp = _mm_add_epi32(msg1, _mm_loadu_si128((const __m128i*)&K256[36]));
+    st1 = _mm_sha256rnds2_epu32(st1, st0, tmp);
+    walign = _mm_alignr_epi8(msg1, msg0, 4);
+    msg2 = _mm_add_epi32(msg2, walign);
+    msg2 = _mm_sha256msg2_epu32(msg2, msg1);
+    tmp = _mm_shuffle_epi32(tmp, 0x0E);
+    st0 = _mm_sha256rnds2_epu32(st0, st1, tmp);
+    msg0 = _mm_sha256msg1_epu32(msg0, msg1);
+
+    // Round 40-43
+    tmp = _mm_add_epi32(msg2, _mm_loadu_si128((const __m128i*)&K256[40]));
+    st1 = _mm_sha256rnds2_epu32(st1, st0, tmp);
+    walign = _mm_alignr_epi8(msg2, msg1, 4);
+    msg3 = _mm_add_epi32(msg3, walign);
+    msg3 = _mm_sha256msg2_epu32(msg3, msg2);
+    tmp = _mm_shuffle_epi32(tmp, 0x0E);
+    st0 = _mm_sha256rnds2_epu32(st0, st1, tmp);
+    msg1 = _mm_sha256msg1_epu32(msg1, msg2);
+
+    // Round 44-47
+    tmp = _mm_add_epi32(msg3, _mm_loadu_si128((const __m128i*)&K256[44]));
+    st1 = _mm_sha256rnds2_epu32(st1, st0, tmp);
+    walign = _mm_alignr_epi8(msg3, msg2, 4);
+    msg0 = _mm_add_epi32(msg0, walign);
+    msg0 = _mm_sha256msg2_epu32(msg0, msg3);
+    tmp = _mm_shuffle_epi32(tmp, 0x0E);
+    st0 = _mm_sha256rnds2_epu32(st0, st1, tmp);
+    msg2 = _mm_sha256msg1_epu32(msg2, msg3);
+
+    // Round 48-51
+    tmp = _mm_add_epi32(msg0, _mm_loadu_si128((const __m128i*)&K256[48]));
+    st1 = _mm_sha256rnds2_epu32(st1, st0, tmp);
+    walign = _mm_alignr_epi8(msg0, msg3, 4);
+    msg1 = _mm_add_epi32(msg1, walign);
+    msg1 = _mm_sha256msg2_epu32(msg1, msg0);
+    tmp = _mm_shuffle_epi32(tmp, 0x0E);
+    st0 = _mm_sha256rnds2_epu32(st0, st1, tmp);
+    msg3 = _mm_sha256msg1_epu32(msg3, msg0);
+
+    // Round 52-55
+    tmp = _mm_add_epi32(msg1, _mm_loadu_si128((const __m128i*)&K256[52]));
+    st1 = _mm_sha256rnds2_epu32(st1, st0, tmp);
+    walign = _mm_alignr_epi8(msg1, msg0, 4);
+    msg2 = _mm_add_epi32(msg2, walign);
+    msg2 = _mm_sha256msg2_epu32(msg2, msg1);
+    tmp = _mm_shuffle_epi32(tmp, 0x0E);
+    st0 = _mm_sha256rnds2_epu32(st0, st1, tmp);
+    // (nessun sha256msg1 qui: da questo punto in poi non serve più nessun msgN grezzo)
+
+    // Round 56-59
+    tmp = _mm_add_epi32(msg2, _mm_loadu_si128((const __m128i*)&K256[56]));
+    st1 = _mm_sha256rnds2_epu32(st1, st0, tmp);
+    walign = _mm_alignr_epi8(msg2, msg1, 4);
+    msg3 = _mm_add_epi32(msg3, walign);
+    msg3 = _mm_sha256msg2_epu32(msg3, msg2);
+    tmp = _mm_shuffle_epi32(tmp, 0x0E);
+    st0 = _mm_sha256rnds2_epu32(st0, st1, tmp);
+
+    // Round 60-63 (ultimo gruppo: nessun message schedule residuo da calcolare)
+    tmp = _mm_add_epi32(msg3, _mm_loadu_si128((const __m128i*)&K256[60]));
+    st1 = _mm_sha256rnds2_epu32(st1, st0, tmp);
+    tmp = _mm_shuffle_epi32(tmp, 0x0E);
+    st0 = _mm_sha256rnds2_epu32(st0, st1, tmp);
 
     st0 = _mm_add_epi32(st0, old_st0);
     st1 = _mm_add_epi32(st1, old_st1);
@@ -126,16 +232,19 @@ static void
 extract_digest(__m128i st0, __m128i st1, uint8* out)
 {
     uint32* out32 = (uint32*)out;
-    // Inversione finale: SHA-NI tiene A in posizione 0, noi lo vogliamo nel byte 0 dell'output
-    // Quindi: out[0-3] = A, out[4-7] = B, etc.
-    out32[0] = __builtin_bswap32(_mm_extract_epi32(st0, 3)); 
-    out32[1] = __builtin_bswap32(_mm_extract_epi32(st0, 2));
-    out32[2] = __builtin_bswap32(_mm_extract_epi32(st0, 1));
-    out32[3] = __builtin_bswap32(_mm_extract_epi32(st0, 0));
-    out32[4] = __builtin_bswap32(_mm_extract_epi32(st1, 3));
-    out32[5] = __builtin_bswap32(_mm_extract_epi32(st1, 2));
-    out32[6] = __builtin_bswap32(_mm_extract_epi32(st1, 1));
-    out32[7] = __builtin_bswap32(_mm_extract_epi32(st1, 0));
+    // SHA256RNDS2 impone il packing ABEF/CDGH: st0 contiene {A,B,E,F} negli
+    // elementi {3,2,1,0}, st1 contiene {C,D,G,H} negli elementi {3,2,1,0}.
+    // L'ordine di output H0..H7 = A,B,C,D,E,F,G,H va quindi ricomposto
+    // pescando da st0/st1 nell'ordine giusto (non è un semplice st0=ABCD,
+    // st1=EFGH piatto).
+    out32[0] = __builtin_bswap32(_mm_extract_epi32(st0, 3)); // A
+    out32[1] = __builtin_bswap32(_mm_extract_epi32(st0, 2)); // B
+    out32[2] = __builtin_bswap32(_mm_extract_epi32(st1, 3)); // C
+    out32[3] = __builtin_bswap32(_mm_extract_epi32(st1, 2)); // D
+    out32[4] = __builtin_bswap32(_mm_extract_epi32(st0, 1)); // E
+    out32[5] = __builtin_bswap32(_mm_extract_epi32(st0, 0)); // F
+    out32[6] = __builtin_bswap32(_mm_extract_epi32(st1, 1)); // G
+    out32[7] = __builtin_bswap32(_mm_extract_epi32(st1, 0)); // H
 }
 
 // Logica di Update corretta per residui (Cruciale per streaming e one-shot iov)
@@ -178,28 +287,25 @@ status_t x86_sha256_init_bridge(void** ctx_out, size_t* size) {
     x86_sha256_context* ctx = (x86_sha256_context*)*ctx_out;
     memset(ctx, 0, sizeof(x86_sha256_context));
     
-    ctx->state0 = _mm_set_epi32(0xa54ff53a, 0x3c6ef372, 0xbb67ae85, 0x6a09e667);
-    ctx->state1 = _mm_set_epi32(0x5be0cd19, 0x1f83d9ab, 0x9b05688c, 0x510e527f);
-/*ctx->state0 = _mm_set_epi32(
-    0x6a09e667, // A finisce nell'indice 3
-    0xbb67ae85, // B finisce nell'indice 2
-    0x3c6ef372, // C finisce nell'indice 1
-    0xa54ff53a  // D finisce nell'indice 0
-);
-
-ctx->state1 = _mm_set_epi32(
-    0x510e527f, // E finisce nell'indice 3
-    0x9b05688c, // F finisce nell'indice 2
-    0x1f83d9ab, // G finisce nell'indice 1
-    0x5be0cd19  // H finisce nell'indice 0
-);*/
+    // SHA256RNDS2 richiede lo stato impacchettato come ABEF/CDGH (interleaving
+    // fisso fra i due registri), non come ABCD/EFGH piatto: questo era il bug
+    // che rendeva l'hash sistematicamente sbagliato fin dal primo blocco.
+    // st0 = {A,B,E,F} negli elementi {3,2,1,0}, st1 = {C,D,G,H} negli
+    // elementi {3,2,1,0} -- vedi anche extract_digest, che deve leggere con
+    // la stessa convenzione.
+    ctx->state0 = _mm_set_epi32(0x6a09e667, 0xbb67ae85, 0x510e527f, 0x9b05688c); // A,B,E,F
+    ctx->state1 = _mm_set_epi32(0x3c6ef372, 0xa54ff53a, 0x1f83d9ab, 0x5be0cd19); // C,D,G,H
     return B_OK;
 }
 
 status_t x86_sha256_update_bridge(void* ctx_void, const iovec* vecs, size_t count) {
     x86_sha256_context* ctx = (x86_sha256_context*)ctx_void;
     cpu_status cpu_state = disable_interrupts();
-    bcrypto_save_regs(&ctx->fpu_save); // TODO verificare uscita bool prima di procedere
+    if (!bcrypto_save_regs(&ctx->fpu_save)) {
+        restore_interrupts(cpu_state);
+        dprintf("SHA-NI: impossibile salvare i registri FPU\n");
+        return B_NO_MEMORY;
+    }
     for (size_t i = 0; i < count; i++)
         _update(ctx, (const uint8*)vecs[i].iov_base, vecs[i].iov_len);
     bcrypto_restore_regs(&ctx->fpu_save);
@@ -210,11 +316,30 @@ status_t x86_sha256_update_bridge(void* ctx_void, const iovec* vecs, size_t coun
 status_t x86_sha256_final_bridge(void* ctx_void, uint8* out) {
     x86_sha256_context* ctx = (x86_sha256_context*)ctx_void;
     cpu_status cpu_state = disable_interrupts();
-    bcrypto_save_regs(&ctx->fpu_save); // TODO verificare uscita bool prima di procedere
+    if (!bcrypto_save_regs(&ctx->fpu_save)) {
+        restore_interrupts(cpu_state);
+        dprintf("SHA-NI: impossibile salvare i registri FPU\n");
+        return B_NO_MEMORY;
+    }
+
+    // Verifica difensiva: ctx->buffer_len deve strutturalmente essere <=63
+    // (buffer[64], mai pieno del tutto per costruzione in _update). Se per
+    // qualunque motivo arrivasse corrotto, la memcpy sotto con questa
+    // lunghezza sfonderebbe pad[128] e tutto lo stack del kernel dietro --
+    // osservato realmente (PANIC: page fault al limite dello stack). Meglio
+    // fallire con un errore che far crashare l'intero sistema.
+    if (ctx->buffer_len > 63) {
+        dprintf("SHA-NI: ctx->buffer_len corrotto (%zu, 0x%zx) a ctx=%p, total_len=%" B_PRIu64 " -- abort invece di sfondare lo stack\n",
+            ctx->buffer_len, ctx->buffer_len, ctx, ctx->total_len);
+        bcrypto_restore_regs(&ctx->fpu_save);
+        restore_interrupts(cpu_state);
+        free(ctx);
+        return B_ERROR;
+    }
 
     alignas(16) uint8 pad[128];
     uint64 total_bits = ctx->total_len * 8;
-    
+
     size_t last_len = ctx->buffer_len;
     memcpy(pad, ctx->buffer, last_len);
     pad[last_len++] = 0x80;

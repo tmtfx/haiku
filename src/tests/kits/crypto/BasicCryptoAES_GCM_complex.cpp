@@ -56,6 +56,7 @@ int main() {
 
     ssize_t decResult = crypto.Decrypt(key, 16, ivDecrypt, 12, ciphertext, dataLen, decrypted, tag);
 
+    bool success = false;
     if (decResult < 0) {
         if (decResult == B_BAD_DATA) {
             printf("FALLITO: Tag non valido (Integrità compromessa)!\n");
@@ -66,11 +67,14 @@ int main() {
     } else {
         decrypted[decResult] = '\0'; // Nul-terminate
         printf("Decifratura riuscita: %s\n", decrypted);
-        
+
         if (strcmp(plaintext, (char*)decrypted) == 0) {
             printf("SUCCESS: Il testo corrisponde!\n");
+            success = true;
+        } else {
+            printf("FALLITO: Il testo decifrato NON corrisponde all'originale!\n");
         }
     }
 
-    return 0;
+    return success ? 0 : 1;
 }

@@ -43,8 +43,17 @@ crypto_std_ops(int op, ...)
 			//BInitPadLockCrypto();
 			BInitAESNICrypto();
 			BInitSoftCrypto();
-			BStartEntropyFeeder();
-			//BInitx86CPUDigest();
+			// BStartEntropyFeeder() NON va chiamata qui: B_MODULE_INIT gira
+			// prestissimo nel boot di Haiku (probe dei driver legacy), ben
+			// prima che il device manager abbia necessariamente già
+			// registrato/inizializzato il nodo "random" (bus_managers/random).
+			// get_module(RANDOM_FOR_CONTROLLER_MODULE_NAME) può restituire
+			// con successo il modulo anche se il pool Yarrow dietro non è
+			// ancora inizializzato (sono percorsi di init indipendenti nel
+			// driver random di Haiku), causando un page fault quasi-null
+			// dentro yarrow_enqueue_randomness() -- PANIC al boot. Viene
+			// avviata invece al primo open() del device, vedi CryptoDevice.cpp.
+			BInitx86CPUDigest();
 			BInitSoftDigest();
 			BInitHybridB2Digest();
 			BInitHybridSHADigest();
