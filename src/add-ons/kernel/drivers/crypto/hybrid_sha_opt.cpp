@@ -20,7 +20,6 @@
 
 
 //static spinlock sSHALock = B_SPINLOCK_INITIALIZER;
-static uint32 sCaps = 0;
 //static uint32 sW_SSE[64] __attribute__((aligned(16)));
 //static uint32 sW_AVX2[64] __attribute__((aligned(32)));
 //static fpu_state_t global_fpu_save __attribute__((aligned(16)));
@@ -685,55 +684,76 @@ void hybrid_SHA512_init(SoftSHA512Context* ctx, size_t outLen) {
 
 /* ---------- FUNZIONI UPDATE --------- */
 void hybrid_SHA1_update(SoftSHA1Context* ctx, const uint8* in, size_t inLen) {
-	sCaps = BGetStoredCryptoCapabilities();
-    while (inLen > 0) {
+    uint32 sCaps = BGetStoredCryptoCapabilities();
+    const size_t SLICE_SIZE = 4096; // 64 blocchi da 64 byte per ciclo XSAVE/XRSTOR
+
+    // 1. Gestione del residuo nel buffer interno
+    if (ctx->buflen > 0) {
         size_t left = 64 - ctx->buflen;
         size_t fill = (inLen > left) ? left : inLen;
-        
         memcpy(ctx->buffer + ctx->buflen, in, fill);
         ctx->buflen += fill;
         in += fill;
         inLen -= fill;
 
         if (ctx->buflen == 64) {
-        	//fpu_state_t fpu_save __attribute__((aligned(16)));
-        	//BCryptoFPUContext fpu_save;
-            
-            //_fxsave(&fpu_save);
-            //bcrypto_save_regs(&fpu_save);
-            
             cpu_status cpu_state = disable_interrupts();
-            //bcrypto_save_regs(&ctx->fpu_save);
-            if (!bcrypto_save_regs(&ctx->fpu_save)) {
-                restore_interrupts(cpu_state);
-                dprintf("fallback to soft_sha");
-                //sha1_transform(ctx, ctx->buffer);
-                ctx->count += 512;
-                ctx->buflen = 0;
-                return;
+            if (bcrypto_save_regs(&ctx->fpu_save)) {
+                if (sCaps & B_CRYPTO_HW_AVX2)
+                    hybrid_sha1_transform_avx2(ctx, ctx->buffer);
+                else
+                    hybrid_sha1_transform_sse(ctx, ctx->buffer);
+
+                bcrypto_restore_regs(&ctx->fpu_save);
+                if (ctx->canary != BCRYPTO_FPU_CANARY) {
+                    panic("BCRYPTO: SoftSHA1Context overflow (fpu_save?) canary=0x%08x ctx=%p",
+                        ctx->canary, ctx);
+                }
             }
-                   
-            
-            //if (gHasAVX2) 
-            if (sCaps & B_CRYPTO_HW_AVX2)
-                hybrid_sha1_transform_avx2(ctx, ctx->buffer);
-            else 
-                hybrid_sha1_transform_sse(ctx, ctx->buffer);
-            
-            //_fxrstor(&fpu_save);
-            //bcrypto_restore_regs(&fpu_save);
-            
-            //bcrypto_restore_regs(&ctx->fpu_save);
-            //restore_interrupts(cpu);
-            bcrypto_restore_regs(&ctx->fpu_save);
             restore_interrupts(cpu_state);
+
+            ctx->count += 512;
+            ctx->buflen = 0;
+        }
+    }
+
+    // 2. TRASFORMAZIONE MASSIVA (Bulk): un solo ciclo XSAVE/XRSTOR ogni
+    // SLICE_SIZE byte, come gia' fatto per SHA-256/SHA-512 Hybrid.
+    while (inLen >= 64) {
+        size_t bytesToProcess = (inLen > SLICE_SIZE) ? SLICE_SIZE : (inLen & ~(size_t)63);
+        size_t blocksInSlice = bytesToProcess / 64;
+
+        cpu_status cpu_state = disable_interrupts();
+        if (bcrypto_save_regs(&ctx->fpu_save)) {
+            for (size_t i = 0; i < blocksInSlice; i++) {
+                if (sCaps & B_CRYPTO_HW_AVX2)
+                    hybrid_sha1_transform_avx2(ctx, in + (i * 64));
+                else
+                    hybrid_sha1_transform_sse(ctx, in + (i * 64));
+            }
+
+            bcrypto_restore_regs(&ctx->fpu_save);
             if (ctx->canary != BCRYPTO_FPU_CANARY) {
                 panic("BCRYPTO: SoftSHA1Context overflow (fpu_save?) canary=0x%08x ctx=%p",
                     ctx->canary, ctx);
             }
-            ctx->count += 512;
-            ctx->buflen = 0;
+        } else {
+            // Nessun fallback scalare per SHA-1 Hybrid (mai implementato).
+            restore_interrupts(cpu_state);
+            dprintf("BCRYPTO: SHA1 Hybrid, impossibile salvare i registri FPU, blocchi persi");
+            return;
         }
+        restore_interrupts(cpu_state);
+
+        ctx->count += (uint64)blocksInSlice * 512;
+        in += bytesToProcess;
+        inLen -= bytesToProcess;
+    }
+
+    // 3. Salva l'avanzo finale nel buffer
+    if (inLen > 0) {
+        memcpy(ctx->buffer, in, inLen);
+        ctx->buflen = inLen;
     }
 }
 /*

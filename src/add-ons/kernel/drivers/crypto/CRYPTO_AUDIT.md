@@ -87,6 +87,18 @@ Metodologia: lettura diretta riga per riga di ogni file del driver/kit/header da
 - **Nota per il prossimo test**: dato che il canarino non è scattato, vale la pena ripetere il benchmark su file grandi con il canarino presente e osservare se scatta QUESTA volta con la versione a fette — se l'ennesimo crash resta generico/scollegato, il sospetto si sposta verso un leak/accumulo lato kit (`BCrypto::Digest(BDataIO*)`, ~19000 iterazioni di `ioctl`) piuttosto che un singolo overflow nel driver.
 - **Stato**: causa radice ancora NON isolata. Fix prestazionale per SHA-512 Hybrid applicato e compilato, da verificare sia per correttezza (vettori noti) sia per il suo effetto (se presente) sulla frequenza del crash.
 
+### 0i. SHA-1 Hybrid: stesso fix prestazionale di SHA-256/512 (batching XSAVE/XRSTOR a fette da 4096 byte)
+- **File**: `hybrid_sha_opt.cpp` (`hybrid_SHA1_update`).
+- **Contesto**: dopo il fix prestazionale di SHA-512 (#0h-bis), controllato se altre varianti Hybrid avessero lo stesso problema (un ciclo completo `disable_interrupts`+XSAVE+trasformazione+XRSTOR+`restore_interrupts` per ogni singolo blocco, invece che una volta per fetta). SHA224/SHA384 sono automaticamente coperti perché i loro bridge richiamano direttamente `hybrid_SHA256_update`/`hybrid_SHA512_update` (stesso motore di compressione). SHA1 Hybrid invece usava ancora il vecchio pattern per-blocco.
+- **Fix**: stesso pattern a fette da 4096 byte (64 blocchi da 64 byte) già collaudato per SHA-256/512, canarino incluso. Rimossa anche una variabile globale `sCaps` ormai inutilizzata (ogni funzione ora legge le capability CPU in una variabile locale, come già faceva SHA-256/512).
+- **Stato**: compilato senza warning. **Non ancora testato su hardware reale** (richiede reboot).
+
+### 0j. BLAKE2 Hybrid: nessuna protezione FPU attorno alle istruzioni SIMD (scoperta collaterale, NON ancora corretta)
+- **File**: `hybrid_blake_opt.cpp` (`hybrid_blake2b_update`, `hybrid_blake2s_update` e le rispettive `finalize`).
+- **Come è emerso**: controllando se ci fossero altri motori Hybrid con lo stesso problema di batching di #0h-bis/#0i, trovato che `blake2b_compress_avx2`/`blake2b_compress_sse` (e l'equivalente BLAKE2s) vengono chiamate **senza alcun `disable_interrupts`/`bcrypto_save_regs`/`bcrypto_restore_regs`** attorno — a differenza di TUTTI gli altri motori Hybrid (SHA1/256/512) e di AES-NI, che salvano sempre lo stato XMM/YMM prima di usarlo e lo ripristinano dopo.
+- **Rischio**: usare registri XMM/YMM nel kernel senza salvare lo stato esistente può corrompere silenziosamente lo stato SIMD/FPU di qualunque thread userspace venga interrotto durante l'esecuzione di queste funzioni — un bug di correttezza/sicurezza indipendente dalla corruzione dell'heap di #0h/#0h-bis, non ancora collegato ad alcun crash osservato finora (ma i test BLAKE2 fatti finora hanno usato solo "abc", 3 byte — un solo blocco, quindi questo codice è stato poco esercitato rispetto a SHA-512 su un file da 1.2GB).
+- **Stato**: SOLO SEGNALATO, non ancora corretto — da affrontare come intervento a parte (serve capire se aggiungere lo stesso save/restore di XSAVE/FXSAVE usato altrove, dato che qui non c'è nemmeno un contesto FPU dedicato nella struct).
+
 ---
 
 ## 🔴 Bug critici (rompono cifratura/digest/RNG)
