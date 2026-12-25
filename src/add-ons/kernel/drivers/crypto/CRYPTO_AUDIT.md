@@ -47,6 +47,19 @@ Metodologia: lettura diretta riga per riga di ogni file del driver/kit/header da
 - **Fix**: `ghash_accel` forzato a `false` — AES-NI continua a fare la cifratura CTR (verificata corretta, ciphertext combacia con OpenSSL), ma il GHASH/MAC passa sempre dal ramo software scalare (`ghash_update_internal`/`soft_ghash_multiply`), già verificato corretto e con il controllo del tag in decifratura presente e funzionante.
 - **Stato**: corretto e compilato, da riverificare al prossimo boot. Il ramo PCLMULQDQ resta nel codice ma disattivato, da riscrivere e riverificare in futuro se si vuole recuperarne le prestazioni.
 
+### 0f. SHA-1 Hybrid: message schedule vettorizzato legge parole non ancora calcolate (digest completamente sbagliato)
+- **File**: `hybrid_sha_opt.cpp` (`hybrid_sha1_transform_sse`, `hybrid_sha1_transform_avx2`).
+- **Come si è manifestato**: testando SHA-1 isolato per motore (`digest-sha1-hybrid`) contro l'oracolo OpenSSL (`printf 'abc' | openssl dgst -sha1 -r` → `a9993e364706816aba3e25717850c26c9cd0d89d`), il motore Hybrid produceva un hash completamente diverso (`36bee372215decf54f26a2ce3068dbbb9227a19b`), mentre Software era corretto — prima trovato grazie a un controllo di lunghezza dei vettori di test stessi (SHA1/SHA224/SHA512 attesi erano stati trascritti a mano con un carattere hex mancante ciascuno: SHA224 e SHA512 Hybrid risultavano in realtà già corretti, solo SHA1 Hybrid è un bug reale).
+- **Causa**: l'estensione del message schedule di SHA-1 (`W[i] = ROL32(W[i-3] ^ W[i-8] ^ W[i-14] ^ W[i-16], 1)` per `i` da 16 a 79) ha una distanza di dipendenza minima di 3 — troppo stretta per essere vettorizzata ingenuamente a blocchi larghi. Sia la variante SSE (4 parole per blocco) sia quella AVX2 (8 parole per blocco) caricavano con `_mm_loadu_si128`/`_mm256_loadu_si256` l'intero vettore `W[i-3..]` PRIMA che le corsie più avanzate dello stesso blocco (`W[i+1]`, `W[i+2]`, `W[i+3]`, ecc.) fossero state scritte — leggendo quindi dati stantii/non ancora calcolati per la maggior parte delle word del blocco.
+- **Fix**: sostituito entrambi i loop SIMD con lo stesso loop scalare, per costruzione corretto perché rispetta l'ordine di dipendenza riga per riga:
+  ```cpp
+  for (int i = 16; i < 80; i++) {
+      W[i] = ROL32(W[i-3] ^ W[i-8] ^ W[i-14] ^ W[i-16], 1);
+  }
+  ```
+- **Nota**: la variante AVX2 non è raggiungibile sull'hardware di test attuale (Celeron N4120, niente AVX2) — corretta comunque per correttezza su altro hardware, non ancora verificata a runtime su una CPU che la eserciti davvero.
+- **Stato**: corretto e compilato (entrambe le varianti), da verificare al prossimo boot con `./ExtensiveTest digest-sha1-hybrid`.
+
 ---
 
 ## 🔴 Bug critici (rompono cifratura/digest/RNG)
