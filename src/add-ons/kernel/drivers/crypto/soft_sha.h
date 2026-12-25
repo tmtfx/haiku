@@ -11,6 +11,11 @@
 extern const uint32 K256[64];
 extern const uint64 K512[80];
 
+// Valore sentinella usato dai campi "canary"/"fpu_guard" qui sotto, per
+// rilevare un overflow dell'area XSAVE/FXSAVE (fpu_save) incorporata in
+// questi contesti -- vedi CRYPTO_AUDIT.md per il perche'.
+#define BCRYPTO_FPU_CANARY 0xDEADC0DE
+
 /*
 struct SoftSHA256Context {
     uint32 state[8];
@@ -24,17 +29,19 @@ struct SoftSHA1Context {
     size_t buflen;
     size_t outlen;
     alignas(64) BCryptoFPUContext fpu_save; //16
+    uint32 canary; // subito dopo fpu_save: rileva un overflow di XSAVE/FXSAVE
 };
 
 // SHA-256 (e 224) Context
 struct SoftSHA256Context {
 	alignas(64) BCryptoFPUContext fpu_save; //16
+    uint32 fpu_guard; // subito dopo fpu_save: rileva un overflow di XSAVE/FXSAVE
     uint32 state[8] __attribute__((aligned(16)));
     uint64 count;
     uint8  buffer[64] __attribute__((aligned(16)));
     size_t buflen;
     size_t outlen;
-    uint32 canary; // Il nostro "canarino" nella miniera
+    uint32 canary; // Il nostro "canarino" nella miniera (fine struct)
 };
 typedef struct SoftSHA256Context SoftSHA224Context;
 
@@ -47,6 +54,7 @@ struct SoftSHA512Context {
     size_t buflen;
     size_t outlen;
     alignas(64) BCryptoFPUContext fpu_save; //32
+    uint32 canary; // subito dopo fpu_save: rileva un overflow di XSAVE/FXSAVE
 };
 typedef struct SoftSHA512Context SoftSHA384Context;
 

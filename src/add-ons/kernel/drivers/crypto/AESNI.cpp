@@ -592,6 +592,8 @@ aesni_process_gcm(BCryptoRequest* request)
     ctx = (AESNIContext*)memalign(64, sizeof(AESNIContext));
     if (!ctx) return B_NO_MEMORY;
     memset(ctx, 0, sizeof(AESNIContext));
+    ctx->fpu_guard = BCRYPTO_FPU_CANARY;
+    ctx->canary = BCRYPTO_FPU_CANARY;
 
     cpu_state = disable_interrupts();
     if (!bcrypto_save_regs(&ctx->fpu_save)) {
@@ -759,6 +761,10 @@ aesni_process_gcm(BCryptoRequest* request)
 cleanup:
     bcrypto_restore_regs(&ctx->fpu_save);
     restore_interrupts(cpu_state);
+    if (ctx->fpu_guard != BCRYPTO_FPU_CANARY || ctx->canary != BCRYPTO_FPU_CANARY) {
+        panic("BCRYPTO: AESNIContext overflow (fpu_save?) fpu_guard=0x%08x canary=0x%08x ctx=%p",
+            ctx->fpu_guard, ctx->canary, ctx);
+    }
     secure_memzero(ctx, sizeof(AESNIContext));
     free(ctx);
     return st;
@@ -785,6 +791,8 @@ aesni_process(BCryptoRequest* request)
 
     // Pulizia iniziale (fondamentale!)
     memset(ctx, 0, sizeof(AESNIContext));
+    ctx->fpu_guard = BCRYPTO_FPU_CANARY;
+    ctx->canary = BCRYPTO_FPU_CANARY;
 
     /* ---- validate algorithm ---- */
     if (request->ivLength > 0) {
@@ -808,6 +816,10 @@ aesni_process(BCryptoRequest* request)
     	st = aesni_expand_key(*ctx, (const uint8*)request->key, request->keyLength);
     	bcrypto_restore_regs(&ctx->fpu_save);
         restore_interrupts(cpu_state);
+        if (ctx->fpu_guard != BCRYPTO_FPU_CANARY || ctx->canary != BCRYPTO_FPU_CANARY) {
+            panic("BCRYPTO: AESNIContext overflow (fpu_save?) fpu_guard=0x%08x canary=0x%08x ctx=%p",
+                ctx->fpu_guard, ctx->canary, ctx);
+        }
     }
     if (st != B_OK)
         goto out;
@@ -844,7 +856,11 @@ aesni_process(BCryptoRequest* request)
             
             bcrypto_restore_regs(&ctx->fpu_save);
             restore_interrupts(cpu_state);
-    
+            if (ctx->fpu_guard != BCRYPTO_FPU_CANARY || ctx->canary != BCRYPTO_FPU_CANARY) {
+                panic("BCRYPTO: AESNIContext overflow (fpu_save?) fpu_guard=0x%08x canary=0x%08x ctx=%p",
+                    ctx->fpu_guard, ctx->canary, ctx);
+            }
+
             if (st != B_OK) goto out;
     
             remaining -= chunkSize;
@@ -859,6 +875,10 @@ aesni_process(BCryptoRequest* request)
 out:
     //secure_memzero(&ctx, sizeof(ctx));
     if (ctx != NULL) {
+        if (ctx->fpu_guard != BCRYPTO_FPU_CANARY || ctx->canary != BCRYPTO_FPU_CANARY) {
+            panic("BCRYPTO: AESNIContext overflow (fpu_save?) fpu_guard=0x%08x canary=0x%08x ctx=%p",
+                ctx->fpu_guard, ctx->canary, ctx);
+        }
         secure_memzero(ctx, sizeof(AESNIContext)); // Azzera la struttura vera
         free(ctx);
     }

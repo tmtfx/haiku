@@ -727,6 +727,10 @@ void hybrid_SHA1_update(SoftSHA1Context* ctx, const uint8* in, size_t inLen) {
             //restore_interrupts(cpu);
             bcrypto_restore_regs(&ctx->fpu_save);
             restore_interrupts(cpu_state);
+            if (ctx->canary != BCRYPTO_FPU_CANARY) {
+                panic("BCRYPTO: SoftSHA1Context overflow (fpu_save?) canary=0x%08x ctx=%p",
+                    ctx->canary, ctx);
+            }
             ctx->count += 512;
             ctx->buflen = 0;
         }
@@ -824,6 +828,11 @@ void hybrid_SHA256_update(SoftSHA256Context* ctx, const uint8* in, size_t inLen)
                     hybrid_sha256_transform_sse_full(ctx, ctx->buffer); //scalare
                 
                 bcrypto_restore_regs(&ctx->fpu_save);
+                if (ctx->fpu_guard != BCRYPTO_FPU_CANARY || ctx->canary != BCRYPTO_FPU_CANARY) {
+                    panic("BCRYPTO: SoftSHA256Context overflow (fpu_save?) "
+                        "fpu_guard=0x%08x canary=0x%08x ctx=%p",
+                        ctx->fpu_guard, ctx->canary, ctx);
+                }
             } else {
                 sha256_transform(ctx, ctx->buffer);
             }
@@ -851,6 +860,11 @@ void hybrid_SHA256_update(SoftSHA256Context* ctx, const uint8* in, size_t inLen)
             }
 
             bcrypto_restore_regs(&ctx->fpu_save);
+            if (ctx->fpu_guard != BCRYPTO_FPU_CANARY || ctx->canary != BCRYPTO_FPU_CANARY) {
+                panic("BCRYPTO: SoftSHA256Context overflow (fpu_save?) "
+                    "fpu_guard=0x%08x canary=0x%08x ctx=%p",
+                    ctx->fpu_guard, ctx->canary, ctx);
+            }
         } else {
             for (size_t i = 0; i < blocksInSlice; i++)
                 sha256_transform(ctx, in + (i * 64));
@@ -868,9 +882,10 @@ void hybrid_SHA256_update(SoftSHA256Context* ctx, const uint8* in, size_t inLen)
     }
   
     // Verifica finale canary
-    //if (ctx->canary != 0xDEADC0DE) {
-    //    panic("BCRYPTO: Memory corruption detected! Canary is 0x%08x", ctx->canary);
-    //}
+    if (ctx->fpu_guard != BCRYPTO_FPU_CANARY || ctx->canary != BCRYPTO_FPU_CANARY) {
+        panic("BCRYPTO: SoftSHA256Context overflow detected! fpu_guard=0x%08x canary=0x%08x ctx=%p",
+            ctx->fpu_guard, ctx->canary, ctx);
+    }
 }
 void hybrid_SHA512_update(SoftSHA512Context* ctx, const uint8* in, size_t inLen) {
 	sCaps = BGetStoredCryptoCapabilities();
@@ -921,7 +936,11 @@ void hybrid_SHA512_update(SoftSHA512Context* ctx, const uint8* in, size_t inLen)
             //restore_interrupts(cpu);
             bcrypto_restore_regs(&ctx->fpu_save);
             restore_interrupts(cpu_state);
-            
+            if (ctx->canary != BCRYPTO_FPU_CANARY) {
+                panic("BCRYPTO: SoftSHA512Context overflow (fpu_save?) canary=0x%08x ctx=%p",
+                    ctx->canary, ctx);
+            }
+
             ctx->buflen = 0;
         }
     }
