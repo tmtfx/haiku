@@ -1440,13 +1440,19 @@ BInitAESNICrypto()
     if (!(caps & B_CRYPTO_HW_AES_NI))
         return B_UNSUPPORTED;
         
-    ghash_accel = caps & B_CRYPTO_GHASH_PCLMULQDQ;
-    /* per ora lasciamo ghash_accel a false
-     * visto che non caviamo un ragno dal buco
-     * quando troveremo la logica corretta o avremo
-     * funzioni che sputano quel che serve
-     * riattiveremo questa condizione
-     */
+    // NOTA: questa riga faceva "ghash_accel = caps & B_CRYPTO_GHASH_PCLMULQDQ;",
+    // il che riattivava DAVVERO il ramo PCLMULQDQ su qualunque CPU che lo
+    // supporti (commento sottostante ormai superato dal codice, non lo
+    // teneva più disattivato come diceva). Verificato su hardware reale: con
+    // ghash_accel=true il tag calcolato in cifratura non combacia con
+    // l'oracolo OpenSSL (manca il passo di riduzione nel campo di Galois
+    // dopo lo shift di H), e PEGGIO la verifica del tag in decifratura esiste
+    // nel codice ma e' dentro un blocco morto (commentato) nel ramo
+    // accelerato -- la decifratura "riesce" sempre, anche con dati manomessi.
+    // Il ramo software (sotto, GHASH scalare) e' verificato corretto,
+    // controllo del tag incluso: lo usiamo sempre finche' quello accelerato
+    // non viene riscritto e riverificato.
+    ghash_accel = false;
     const char* gcm_name = ghash_accel ? "AES-GCM (AES-NI/PCLMULQDQ)" : "AES-GCM (AES-NI/GHASH software)";
     
     /*

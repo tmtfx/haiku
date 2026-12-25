@@ -57,8 +57,11 @@ static void test_digest(BCryptoAlgorithmID algo, const char* algoName,
         bytesToHex(digest, hLen, got);
         ok = strcmp(got, expectedHex) == 0;
     }
-    char label[128];
-    snprintf(label, sizeof(label), "%s(\"%s\") = %s", algoName, input, st == B_OK ? got : "ERRORE");
+    char label[160];
+    if (st == B_OK)
+        snprintf(label, sizeof(label), "%s(\"%s\") = %s", algoName, input, got);
+    else
+        snprintf(label, sizeof(label), "%s(\"%s\") ERRORE: st=%d (%s)", algoName, input, (int)st, strerror(st));
     report(label, engineSubstr, ok);
     BCrypto::SetForcedEngine(NULL);
 }
@@ -199,68 +202,125 @@ static void test_rng(const char* engineSubstr)
     BCrypto::SetForcedEngine(NULL);
 }
 
-int main()
+// NOTA SULLA GRANULARITÀ: dopo aver trovato una corruzione dell'heap del
+// kernel innescata eseguendo digest con piu' motori diversi in sequenza
+// nello stesso processo (Software -> Hybrid -> SHA-NI, che condividono/
+// riusano strutture dati simili), ogni singolo test e' selezionabile per
+// nome da riga di comando ed eseguibile in un processo SEPARATO. Lanciare
+// "list" per vedere i nomi disponibili, "safe-batch" per il sottoinsieme
+// che NON mescola motori digest diversi nello stesso processo (AES/GCM/RNG).
+
+const char* key128 = "2b7e151628aed2a6abf7158809cf4f3c";
+const char* ivCbc = "000102030405060708090a0b0c0d0e0f";
+const char* ptBlocks = "6bc1bee22e409f96e93d7e117393172a"
+                        "ae2d8a571e03ac9c9eb76fac45af8e51"
+                        "30c81c46a35ce411e5fbc1191a0a52ef"
+                        "f69f2445df4f9b17ad2b417be66c3710";
+const char* ctCbc = "7649abac8119b246cee98e9b12e9197d"
+                     "5086cb9b507219ee95db113a917678b2"
+                     "73bed6b8e3c1743b7116e69e22229516"
+                     "3ff1caa1681fac09120eca307586e1a7";
+const char* ivCtr = "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff";
+const char* ctCtr = "874d6191b620e3261bef6864990db6ce"
+                     "9806f66b7970fdff8617187bb9fffdff"
+                     "5ae4df3edbd5d35e5b4f09020db03eab"
+                     "1e031dda2fbe03d1792170a0f3009cee";
+
+static void run(const char* name) {
+    if (!strcmp(name, "digest-sha256-software"))
+        test_digest(B_CRYPTO_SHA256, "SHA256", "Software", "abc",
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    else if (!strcmp(name, "digest-sha256-hybrid"))
+        test_digest(B_CRYPTO_SHA256, "SHA256", "Hybrid", "abc",
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    else if (!strcmp(name, "digest-sha256-shani"))
+        test_digest(B_CRYPTO_SHA256, "SHA256", "SHA-NI", "abc",
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    else if (!strcmp(name, "digest-sha1-hybrid"))
+        test_digest(B_CRYPTO_SHA1, "SHA1", "Hybrid", "abc",
+            "a9993e364706816aba3e25717850c26c9cd0d89");
+    else if (!strcmp(name, "digest-sha224-hybrid"))
+        test_digest(B_CRYPTO_SHA224, "SHA224", "Hybrid", "abc",
+            "23097d223405d8228642a477bda255b32aadbce4bda0b3f7e36c9da");
+    else if (!strcmp(name, "digest-sha384-hybrid"))
+        test_digest(B_CRYPTO_SHA384, "SHA384", "Hybrid", "abc",
+            "cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed8086072ba1e7cc2358baeca134c825a7");
+    else if (!strcmp(name, "digest-sha512-hybrid"))
+        test_digest(B_CRYPTO_SHA512, "SHA512", "Hybrid", "abc",
+            "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49");
+    else if (!strcmp(name, "digest-blake2b-software"))
+        test_digest(B_CRYPTO_BLAKE2B, "BLAKE2b", "Software", "abc",
+            "ba80a53f981c4d0d6a2797b69f12f6e94c212f14685ac4b74b12bb6fdbffa2d17d87c5392aab792dc252d5de4533cc9518d38aa8dbf1925ab92386edd4009923");
+    else if (!strcmp(name, "digest-blake2b-hybrid"))
+        test_digest(B_CRYPTO_BLAKE2B, "BLAKE2b", "Hybrid", "abc",
+            "ba80a53f981c4d0d6a2797b69f12f6e94c212f14685ac4b74b12bb6fdbffa2d17d87c5392aab792dc252d5de4533cc9518d38aa8dbf1925ab92386edd4009923");
+    else if (!strcmp(name, "digest-blake2s-software"))
+        test_digest(B_CRYPTO_BLAKE2S, "BLAKE2s", "Software", "abc",
+            "508c5e8c327c14e2e1a72ba34eeb452f37458b209ed63a294d999b4c86675982");
+    else if (!strcmp(name, "digest-blake2s-hybrid"))
+        test_digest(B_CRYPTO_BLAKE2S, "BLAKE2s", "Hybrid", "abc",
+            "508c5e8c327c14e2e1a72ba34eeb452f37458b209ed63a294d999b4c86675982");
+    else if (!strcmp(name, "aes-cbc-software"))
+        test_aes_blockmode(B_CRYPTO_MODE_CBC, "CBC", "Software", key128, ivCbc, ptBlocks, ctCbc, 64);
+    else if (!strcmp(name, "aes-cbc-aesni"))
+        test_aes_blockmode(B_CRYPTO_MODE_CBC, "CBC", "AES-NI", key128, ivCbc, ptBlocks, ctCbc, 64);
+    else if (!strcmp(name, "aes-ctr-software"))
+        test_aes_blockmode(B_CRYPTO_MODE_CTR, "CTR", "Software", key128, ivCtr, ptBlocks, ctCtr, 64);
+    else if (!strcmp(name, "aes-ctr-aesni"))
+        test_aes_blockmode(B_CRYPTO_MODE_CTR, "CTR", "AES-NI", key128, ivCtr, ptBlocks, ctCtr, 64);
+    else if (!strcmp(name, "gcm-software"))
+        test_gcm("Software");
+    else if (!strcmp(name, "gcm-aesni"))
+        test_gcm("AES-NI");
+    else if (!strcmp(name, "rng-hardware"))
+        test_rng("Hardware");
+    else if (!strcmp(name, "rng-software"))
+        test_rng("Software");
+    else
+        printf("Test sconosciuto: %s\n", name);
+}
+
+static const char* kAllTests[] = {
+    "digest-sha256-software", "digest-sha256-hybrid", "digest-sha256-shani",
+    "digest-sha1-hybrid", "digest-sha224-hybrid", "digest-sha384-hybrid", "digest-sha512-hybrid",
+    "digest-blake2b-software", "digest-blake2b-hybrid",
+    "digest-blake2s-software", "digest-blake2s-hybrid",
+    "aes-cbc-software", "aes-cbc-aesni", "aes-ctr-software", "aes-ctr-aesni",
+    "gcm-software", "gcm-aesni",
+    "rng-hardware", "rng-software",
+};
+static const char* kSafeBatch[] = {
+    // Nessuno di questi mescola nello stesso processo motori digest diversi
+    // che condividono/riusano lo stesso tipo di struttura dati.
+    "aes-cbc-software", "aes-cbc-aesni", "aes-ctr-software", "aes-ctr-aesni",
+    "gcm-software", "gcm-aesni",
+    "rng-hardware", "rng-software",
+};
+
+int main(int argc, char** argv)
 {
-    printf("=== Test estesi BCrypto: tutti i motori (PadLock escluso) ===\n\n");
+    if (argc < 2) {
+        printf("Uso: %s <nome-test | list | safe-batch | all-in-one-process>\n", argv[0]);
+        printf("\"list\" per l'elenco dei test singoli.\n");
+        printf("\"safe-batch\" esegue in un solo processo i test che non mescolano motori digest diversi.\n");
+        printf("\"all-in-one-process\" esegue TUTTO in un solo processo (il pattern che ha causato il crash originale -- da evitare finche' il bug non e' risolto).\n");
+        return 1;
+    }
 
-    printf("--- DIGEST ---\n");
-    // SHA-256: Software, Hybrid, SHA-NI
-    test_digest(B_CRYPTO_SHA256, "SHA256", "Software", "abc",
-        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
-    test_digest(B_CRYPTO_SHA256, "SHA256", "Hybrid", "abc",
-        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
-    test_digest(B_CRYPTO_SHA256, "SHA256", "SHA-NI", "abc",
-        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    if (!strcmp(argv[1], "list")) {
+        for (const char* n : kAllTests) printf("%s\n", n);
+        return 0;
+    }
 
-    // SHA1/224/384/512: solo Hybrid (il software non li implementa)
-    test_digest(B_CRYPTO_SHA1, "SHA1", "Hybrid", "abc",
-        "a9993e364706816aba3e25717850c26c9cd0d89");
-    test_digest(B_CRYPTO_SHA224, "SHA224", "Hybrid", "abc",
-        "23097d223405d8228642a477bda255b32aadbce4bda0b3f7e36c9da");
-    test_digest(B_CRYPTO_SHA384, "SHA384", "Hybrid", "abc",
-        "cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed8086072ba1e7cc2358baeca134c825a7");
-    test_digest(B_CRYPTO_SHA512, "SHA512", "Hybrid", "abc",
-        "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49");
+    printf("=== Test BCrypto: %s ===\n\n", argv[1]);
 
-    // BLAKE2b/2s: Software, Hybrid
-    test_digest(B_CRYPTO_BLAKE2B, "BLAKE2b", "Software", "abc",
-        "ba80a53f981c4d0d6a2797b69f12f6e94c212f14685ac4b74b12bb6fdbffa2d17d87c5392aab792dc252d5de4533cc9518d38aa8dbf1925ab92386edd4009923");
-    test_digest(B_CRYPTO_BLAKE2B, "BLAKE2b", "Hybrid", "abc",
-        "ba80a53f981c4d0d6a2797b69f12f6e94c212f14685ac4b74b12bb6fdbffa2d17d87c5392aab792dc252d5de4533cc9518d38aa8dbf1925ab92386edd4009923");
-    test_digest(B_CRYPTO_BLAKE2S, "BLAKE2s", "Software", "abc",
-        "508c5e8c327c14e2e1a72ba34eeb452f37458b209ed63a294d999b4c86675982");
-    test_digest(B_CRYPTO_BLAKE2S, "BLAKE2s", "Hybrid", "abc",
-        "508c5e8c327c14e2e1a72ba34eeb452f37458b209ed63a294d999b4c86675982");
-
-    printf("\n--- AES CBC/CTR (vettori NIST SP800-38A) ---\n");
-    const char* key128 = "2b7e151628aed2a6abf7158809cf4f3c";
-    const char* ivCbc = "000102030405060708090a0b0c0d0e0f";
-    const char* pt = "6bc1bee22e409f96e93d7e117393172a"
-                      "ae2d8a571e03ac9c9eb76fac45af8e51"
-                      "30c81c46a35ce411e5fbc1191a0a52ef"
-                      "f69f2445df4f9b17ad2b417be66c3710";
-    const char* ctCbc = "7649abac8119b246cee98e9b12e9197d"
-                         "5086cb9b507219ee95db113a917678b2"
-                         "73bed6b8e3c1743b7116e69e22229516"
-                         "3ff1caa1681fac09120eca307586e1a7";
-    test_aes_blockmode(B_CRYPTO_MODE_CBC, "CBC", "Software", key128, ivCbc, pt, ctCbc, 64);
-    test_aes_blockmode(B_CRYPTO_MODE_CBC, "CBC", "AES-NI", key128, ivCbc, pt, ctCbc, 64);
-
-    const char* ivCtr = "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff";
-    const char* ctCtr = "874d6191b620e3261bef6864990db6ce"
-                         "9806f66b7970fdff8617187bb9fffdff"
-                         "5ae4df3edbd5d35e5b4f09020db03eab"
-                         "1e031dda2fbe03d1792170a0f3009cee";
-    test_aes_blockmode(B_CRYPTO_MODE_CTR, "CTR", "Software", key128, ivCtr, pt, ctCtr, 64);
-    test_aes_blockmode(B_CRYPTO_MODE_CTR, "CTR", "AES-NI", key128, ivCtr, pt, ctCtr, 64);
-
-    printf("\n--- AES-GCM con AAD (oracolo OpenSSL) ---\n");
-    test_gcm("Software");
-    test_gcm("AES-NI");
-
-    printf("\n--- RNG ---\n");
-    test_rng("Hardware");
-    test_rng("Software");
+    if (!strcmp(argv[1], "safe-batch")) {
+        for (const char* n : kSafeBatch) run(n);
+    } else if (!strcmp(argv[1], "all-in-one-process")) {
+        for (const char* n : kAllTests) run(n);
+    } else {
+        run(argv[1]);
+    }
 
     printf("\n=== RISULTATO: %d/%d test passati ===\n", gPassed, gTotal);
     return (gPassed == gTotal) ? 0 : 1;

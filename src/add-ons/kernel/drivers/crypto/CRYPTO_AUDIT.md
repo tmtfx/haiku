@@ -40,6 +40,13 @@ Metodologia: lettura diretta riga per riga di ogni file del driver/kit/header da
 - **Fix**: corretto il flag su OGNI chiamata a `lock_memory()`/`unlock_memory()` nel file — sorgenti e AAD (sola lettura) usano `0`, destinazioni (scritte dal driver) usano `B_READ_DEVICE`.
 - **Stato**: corretto e compilato, da verificare al prossimo boot.
 
+### 0e. AES-NI GCM: tag sbagliato E verifica del tag assente in decifratura (bypass di autenticazione) — risolto disattivando il ramo PCLMULQDQ
+- **File**: `AESNI.cpp` (`BInitAESNICrypto`, `aesni_process_gcm`).
+- **Come si è manifestato**: testando GCM con AAD contro un oracolo OpenSSL generato apposta, su tutti e due i motori: Software passa tutto (ciphertext, tag, decifratura, rifiuto manomissione); AES-NI ha il ciphertext corretto ma il **tag sbagliato**, e — più grave — la decifratura **riesce comunque** anche passando il tag corretto di OpenSSL (diverso da quello, sbagliato, che calcolerebbe internamente) e anche con ciphertext/tag **manomessi**.
+- **Causa**: il commento nel codice ("per ora lasciamo ghash_accel a false... troveremo la logica corretta... riattiveremo") non rifletteva più il codice reale: una riga (`ghash_accel = caps & B_CRYPTO_GHASH_PCLMULQDQ;`) riattivava davvero il ramo accelerato PCLMULQDQ su qualunque CPU che lo supporti (questa CPU lo supporta). In quel ramo: (a) la preparazione della chiave H per PCLMULQDQ manca il passo di riduzione nel campo di Galois dopo lo shift, producendo un tag sbagliato; (b) il controllo `if (!encrypt) { confronta tag... }` esiste nel codice ma è dentro un blocco `/* ... */` morto — il codice realmente eseguito **non verifica mai il tag in decifratura**, un bypass completo dell'autenticazione GCM.
+- **Fix**: `ghash_accel` forzato a `false` — AES-NI continua a fare la cifratura CTR (verificata corretta, ciphertext combacia con OpenSSL), ma il GHASH/MAC passa sempre dal ramo software scalare (`ghash_update_internal`/`soft_ghash_multiply`), già verificato corretto e con il controllo del tag in decifratura presente e funzionante.
+- **Stato**: corretto e compilato, da riverificare al prossimo boot. Il ramo PCLMULQDQ resta nel codice ma disattivato, da riscrivere e riverificare in futuro se si vuole recuperarne le prestazioni.
+
 ---
 
 ## 🔴 Bug critici (rompono cifratura/digest/RNG)
