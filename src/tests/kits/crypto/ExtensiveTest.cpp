@@ -237,17 +237,21 @@ static void run(const char* name) {
         test_digest(B_CRYPTO_SHA256, "SHA256", "SHA-NI", "abc",
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
     else if (!strcmp(name, "digest-sha1-hybrid"))
+        // Vettore verificato con "printf 'abc' | openssl dgst -sha1 -r"
+        // (il valore precedente, a memoria, mancava l'ultimo carattere esadecimale).
         test_digest(B_CRYPTO_SHA1, "SHA1", "Hybrid", "abc",
-            "a9993e364706816aba3e25717850c26c9cd0d89");
+            "a9993e364706816aba3e25717850c26c9cd0d89d");
     else if (!strcmp(name, "digest-sha224-hybrid"))
+        // Vettore verificato con "printf 'abc' | openssl dgst -sha224 -r".
         test_digest(B_CRYPTO_SHA224, "SHA224", "Hybrid", "abc",
-            "23097d223405d8228642a477bda255b32aadbce4bda0b3f7e36c9da");
+            "23097d223405d8228642a477bda255b32aadbce4bda0b3f7e36c9da7");
     else if (!strcmp(name, "digest-sha384-hybrid"))
         test_digest(B_CRYPTO_SHA384, "SHA384", "Hybrid", "abc",
             "cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed8086072ba1e7cc2358baeca134c825a7");
     else if (!strcmp(name, "digest-sha512-hybrid"))
+        // Vettore verificato con "printf 'abc' | openssl dgst -sha512 -r".
         test_digest(B_CRYPTO_SHA512, "SHA512", "Hybrid", "abc",
-            "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49");
+            "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f");
     else if (!strcmp(name, "digest-blake2b-software"))
         test_digest(B_CRYPTO_BLAKE2B, "BLAKE2b", "Software", "abc",
             "ba80a53f981c4d0d6a2797b69f12f6e94c212f14685ac4b74b12bb6fdbffa2d17d87c5392aab792dc252d5de4533cc9518d38aa8dbf1925ab92386edd4009923");
