@@ -6,36 +6,50 @@
 #define _SOFT_BLAKE_H
 
 #include <SupportDefs.h>
+#include <crypto/BCryptoKernelInternal.h>
 
 /* Dimensioni massime dei digest */
 #define BLAKE2B_OUTBYTES 64
 #define BLAKE2S_OUTBYTES 32
 #define BLAKE3_OUTBYTES  32
 
+// Stessa sentinella usata per i contesti SHA (soft_sha.h) e AES-NI
+// (SoftCryptoPriv.h), per rilevare un overflow dell'area XSAVE/FXSAVE
+// incorporata (fpu_save) -- vedi CRYPTO_AUDIT.md.
+#ifndef BCRYPTO_FPU_CANARY
+#define BCRYPTO_FPU_CANARY 0xDEADC0DE
+#endif
+
 /* Contesto per BLAKE2b (64-bit) */
 typedef struct {
+    alignas(64) BCryptoFPUContext fpu_save;
+    uint32 fpu_guard; // subito dopo fpu_save: rileva un overflow di XSAVE/FXSAVE
     uint64 h[8] __attribute__((aligned(32)));
     uint64 t[2];
     uint64 f[2];
     uint8  buf[128] __attribute__((aligned(32)));
     size_t buflen;
     size_t outlen;
-    
-    uint64 v_work[16]; 
+
+    uint64 v_work[16];
     uint64 m_work[16];
+    uint32 canary; // fine struct: ulteriore rete di sicurezza
 } SoftBlake2bContext;
 
 /* Contesto per BLAKE2s (32-bit) */
 typedef struct {
+    alignas(64) BCryptoFPUContext fpu_save;
+    uint32 fpu_guard; // subito dopo fpu_save: rileva un overflow di XSAVE/FXSAVE
     uint32 h[8] __attribute__((aligned(16)));
     uint32 t[2];
     uint32 f[2];
     uint8  buf[64] __attribute__((aligned(16)));
     size_t buflen;
     size_t outlen;
-    
-    uint32 v_work[16]; 
+
+    uint32 v_work[16];
     uint32 m_work[16];
+    uint32 canary; // fine struct: ulteriore rete di sicurezza
 } SoftBlake2sContext;
 
 /* Contesto per BLAKE3 */

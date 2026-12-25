@@ -13,6 +13,7 @@
 #include <arch/x86/arch_cpu.h>
 #include <string.h>
 #include <stdlib.h>
+#include <malloc.h>
 
 // Helper interno per il processo one-shot
 static status_t
@@ -27,7 +28,9 @@ hybrid_blake2_process(BCryptoRequest* request)
     switch(request->algorithm) {
         case B_CRYPTO_BLAKE2B: {
             if (destLen < 64) return B_BAD_VALUE;
-            SoftBlake2bContext* ctx = (SoftBlake2bContext*)malloc(sizeof(SoftBlake2bContext));
+            // memalign(64, ...): fpu_save richiede allineamento a 64 byte per
+            // XSAVE/XRSTOR (bcrypto_save_regs lo impone rigidamente).
+            SoftBlake2bContext* ctx = (SoftBlake2bContext*)memalign(64, sizeof(SoftBlake2bContext));
             if (ctx == NULL) return B_NO_MEMORY;
 
             hybrid_blake2b_init(ctx, 64);
@@ -45,7 +48,7 @@ hybrid_blake2_process(BCryptoRequest* request)
 
         case B_CRYPTO_BLAKE2S: {
             if (destLen < 32) return B_BAD_VALUE;
-            SoftBlake2sContext* ctx = (SoftBlake2sContext*)malloc(sizeof(SoftBlake2sContext));
+            SoftBlake2sContext* ctx = (SoftBlake2sContext*)memalign(64, sizeof(SoftBlake2sContext));
             if (ctx == NULL) return B_NO_MEMORY;
 
             hybrid_blake2s_init(ctx, 32);
@@ -80,7 +83,7 @@ hybrid_blake2b_init_bridge(void** context, size_t* contextSize)
 {
     if (context == NULL || contextSize == NULL) return B_BAD_VALUE;
     *contextSize = sizeof(SoftBlake2bContext);
-    *context = malloc(*contextSize);
+    *context = memalign(64, *contextSize);
     if (*context == NULL) return B_NO_MEMORY;
 
     hybrid_blake2b_init((SoftBlake2bContext*)*context, 64);
@@ -115,7 +118,7 @@ hybrid_blake2s_init_bridge(void** context, size_t* contextSize)
 {
     if (context == NULL || contextSize == NULL) return B_BAD_VALUE;
     *contextSize = sizeof(SoftBlake2sContext);
-    *context = malloc(*contextSize);
+    *context = memalign(64, *contextSize);
     if (*context == NULL) return B_NO_MEMORY;
 
     hybrid_blake2s_init((SoftBlake2sContext*)*context, 32);

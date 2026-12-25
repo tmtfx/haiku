@@ -96,8 +96,10 @@ void soft_blake2b_init(SoftBlake2bContext* ctx, size_t outlen)
 	memset(ctx, 0, sizeof(SoftBlake2bContext));
 	// IV XORed con i parametri (output length e key length)
 	for (int i = 0; i < 8; ++i) ctx->h[i] = blake2b_iv[i];
-	ctx->h[0] ^= 0x01010000 | outlen; 
+	ctx->h[0] ^= 0x01010000 | outlen;
 	ctx->outlen = outlen;
+	ctx->fpu_guard = BCRYPTO_FPU_CANARY;
+	ctx->canary = BCRYPTO_FPU_CANARY;
 }
 
 void soft_blake2b_update(SoftBlake2bContext* ctx, const uint8* in, size_t inlen)
@@ -210,9 +212,11 @@ void soft_blake2s_init(SoftBlake2sContext* ctx, size_t outlen)
     // BLAKE2s specifica: h[0] ^= 0x01010000 | (keylen << 8) | outlen
     // Con keylen = 0 e outlen = 32: 0x01010020
     uint32 param = 0x01010000 | (uint32)outlen;
-    ctx->h[0] ^= param; 
-    
+    ctx->h[0] ^= param;
+
     ctx->outlen = outlen;
+    ctx->fpu_guard = BCRYPTO_FPU_CANARY;
+    ctx->canary = BCRYPTO_FPU_CANARY;
 }
 
 void soft_blake2s_update(SoftBlake2sContext* ctx, const uint8* in, size_t inlen)
