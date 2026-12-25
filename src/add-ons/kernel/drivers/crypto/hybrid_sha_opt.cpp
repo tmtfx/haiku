@@ -887,62 +887,93 @@ void hybrid_SHA256_update(SoftSHA256Context* ctx, const uint8* in, size_t inLen)
             ctx->fpu_guard, ctx->canary, ctx);
     }
 }
+// Avanza il contatore a 128 bit di "blocksCount" blocchi da 128 byte.
+static inline void
+hybrid_sha512_advance_count(SoftSHA512Context* ctx, uint64 blocksCount)
+{
+    uint64_t old_low = ctx->count[0];
+    ctx->count[0] += blocksCount * 1024; // 128 byte * 8 bit per blocco
+    if (ctx->count[0] < old_low) ctx->count[1]++;
+}
+
 void hybrid_SHA512_update(SoftSHA512Context* ctx, const uint8* in, size_t inLen) {
-	sCaps = BGetStoredCryptoCapabilities();
-    while (inLen > 0) {
-        size_t left = 128 - ctx->buflen; // SHA-512 usa blocchi da 128 byte
+    uint32 sCaps = BGetStoredCryptoCapabilities();
+    const size_t SLICE_SIZE = 4096; // 32 blocchi da 128 byte per ciclo XSAVE/XRSTOR
+
+    // 1. Gestione del residuo nel buffer interno
+    if (ctx->buflen > 0) {
+        size_t left = 128 - ctx->buflen;
         size_t fill = (inLen > left) ? left : inLen;
-        
         memcpy(ctx->buffer + ctx->buflen, in, fill);
         ctx->buflen += fill;
         in += fill;
         inLen -= fill;
 
         if (ctx->buflen == 128) {
-        	//fpu_state_t fpu_save __attribute__((aligned(32)));
-        	//BCryptoFPUContext fpu_save;
-            
-            //_fxsave(&fpu_save);
-            //bcrypto_save_regs(&fpu_save);
-            //cpu_status cpu = disable_interrupts();
-            //bcrypto_save_regs(&ctx->fpu_save);
             cpu_status cpu_state = disable_interrupts();
-            //bcrypto_save_regs(&ctx->fpu_save);
-            if (!bcrypto_save_regs(&ctx->fpu_save)) {
-                restore_interrupts(cpu_state);
-                
-                dprintf("fallback to soft_sha");
-                uint64_t old_low = ctx->count[0];
-                ctx->count[0] += 1024; // 128 bytes * 8 bits
-                if (ctx->count[0] < old_low) ctx->count[1]++;
-                //sha512_transform(ctx, ctx->buffer);  TODO DA IMPLEMENTARE in soft_sha
-                ctx->buflen = 0;
-                return;
-            }
-            // Aggiorniamo il contatore a 128 bit (count[0] low, count[1] high)
-            uint64_t old_low = ctx->count[0];
-            ctx->count[0] += 1024; // 128 bytes * 8 bits
-            if (ctx->count[0] < old_low) ctx->count[1]++;
+            if (bcrypto_save_regs(&ctx->fpu_save)) {
+                if (sCaps & B_CRYPTO_HW_AVX2)
+                    hybrid_sha512_transform_avx2(ctx, ctx->buffer);
+                else
+                    hybrid_sha512_transform_sse(ctx, ctx->buffer);
 
-            //if (gHasAVX2) 
-            if (sCaps & B_CRYPTO_HW_AVX2)
-                hybrid_sha512_transform_avx2(ctx, ctx->buffer);
-            else 
-                hybrid_sha512_transform_sse(ctx, ctx->buffer);
-            
-            //_fxrstor(&fpu_save);
-            //bcrypto_restore_regs(&fpu_save);
-            //bcrypto_restore_regs(&ctx->fpu_save);
-            //restore_interrupts(cpu);
-            bcrypto_restore_regs(&ctx->fpu_save);
+                bcrypto_restore_regs(&ctx->fpu_save);
+                if (ctx->canary != BCRYPTO_FPU_CANARY) {
+                    panic("BCRYPTO: SoftSHA512Context overflow (fpu_save?) canary=0x%08x ctx=%p",
+                        ctx->canary, ctx);
+                }
+            }
             restore_interrupts(cpu_state);
+
+            hybrid_sha512_advance_count(ctx, 1);
+            ctx->buflen = 0;
+        }
+    }
+
+    // 2. TRASFORMAZIONE MASSIVA (Bulk): un solo ciclo XSAVE/XRSTOR ogni
+    // SLICE_SIZE byte, non uno per ogni singolo blocco da 128 byte --
+    // prima di questo fix ogni blocco pagava il costo pieno di
+    // disable_interrupts+XSAVE+XRSTOR+restore_interrupts, rendendo questo
+    // motore molto piu' lento del dovuto (notato dall'utente confrontando
+    // con "openssl sha512sum" su un file da 1.2GB).
+    while (inLen >= 128) {
+        size_t bytesToProcess = (inLen > SLICE_SIZE) ? SLICE_SIZE : (inLen & ~(size_t)127);
+        size_t blocksInSlice = bytesToProcess / 128;
+
+        cpu_status cpu_state = disable_interrupts();
+        if (bcrypto_save_regs(&ctx->fpu_save)) {
+            for (size_t i = 0; i < blocksInSlice; i++) {
+                if (sCaps & B_CRYPTO_HW_AVX2)
+                    hybrid_sha512_transform_avx2(ctx, in + (i * 128));
+                else
+                    hybrid_sha512_transform_sse(ctx, in + (i * 128));
+            }
+
+            bcrypto_restore_regs(&ctx->fpu_save);
             if (ctx->canary != BCRYPTO_FPU_CANARY) {
                 panic("BCRYPTO: SoftSHA512Context overflow (fpu_save?) canary=0x%08x ctx=%p",
                     ctx->canary, ctx);
             }
-
-            ctx->buflen = 0;
+        } else {
+            // Nessun fallback scalare per SHA-512 (mai implementato in
+            // soft_sha.cpp): se XSAVE/FXSAVE non riescono (disallineamento,
+            // che non dovrebbe mai accadere dato memalign(64, ...)), questi
+            // blocchi non possono essere elaborati qui.
+            restore_interrupts(cpu_state);
+            dprintf("BCRYPTO: SHA512 Hybrid, impossibile salvare i registri FPU, blocchi persi");
+            return;
         }
+        restore_interrupts(cpu_state);
+
+        hybrid_sha512_advance_count(ctx, blocksInSlice);
+        in += bytesToProcess;
+        inLen -= bytesToProcess;
+    }
+
+    // 3. Salva l'avanzo finale nel buffer
+    if (inLen > 0) {
+        memcpy(ctx->buffer, in, inLen);
+        ctx->buflen = inLen;
     }
 }
 
