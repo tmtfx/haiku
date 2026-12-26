@@ -10,14 +10,23 @@
 #include <crypto/BCryptoKernelInternal.h> // Per BCryptoFPUContext
 #include <immintrin.h>      // Per __m128i
 
+// Stessa sentinella usata per i contesti SHA (soft_sha.h), per rilevare un
+// overflow dell'area XSAVE/FXSAVE incorporata (fpu_save) -- vedi
+// CRYPTO_AUDIT.md.
+#ifndef BCRYPTO_FPU_CANARY
+#define BCRYPTO_FPU_CANARY 0xDEADC0DE
+#endif
+
 #if defined(__x86_64__) || defined(__i386__)
 // --- I MOTORI (Specifici) ---
 struct AESNIContext {
 	alignas(64) BCryptoFPUContext fpu_save;
-    alignas(16) __m128i encRoundKeys[15]; 
+    uint32  fpu_guard; // subito dopo fpu_save: rileva un overflow di XSAVE/FXSAVE
+    alignas(16) __m128i encRoundKeys[15];
     alignas(16) __m128i decRoundKeys[15];
     int     rounds;
     uint8   iv[16];
+    uint32  canary; // fine struct: ulteriore rete di sicurezza
 } __attribute__((aligned(64)));
 #endif
 

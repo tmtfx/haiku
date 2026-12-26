@@ -108,7 +108,8 @@ void soft_sha256_init(SoftSHA256Context* ctx) {
     ctx->state[4] = 0x510e527f; ctx->state[5] = 0x9b05688c; ctx->state[6] = 0x1f83d9ab; ctx->state[7] = 0x5be0cd19;
     ctx->count = 0;
     ctx->outlen = 32;
-    ctx->canary = 0xDEADC0DE;
+    ctx->fpu_guard = BCRYPTO_FPU_CANARY;
+    ctx->canary = BCRYPTO_FPU_CANARY;
 }
 /*
 void soft_sha256_update(SoftSHA256Context* ctx, const uint8* input, size_t len) {
@@ -183,6 +184,7 @@ void soft_sha1_init(SoftSHA1Context* ctx) {
     ctx->state[4] = 0xC3D2E1F0;
     ctx->count = 0;
     ctx->outlen = 20;
+    ctx->canary = BCRYPTO_FPU_CANARY;
 }
 
 
@@ -195,6 +197,8 @@ void soft_sha224_init(SoftSHA256Context* ctx) {
     ctx->state[6] = 0x64f98fa7; ctx->state[7] = 0xbefa4fa4;
     ctx->count = 0;
     ctx->outlen = 28;
+    ctx->fpu_guard = BCRYPTO_FPU_CANARY;
+    ctx->canary = BCRYPTO_FPU_CANARY;
 }
 /* --- SHA-512 --- */
 void soft_sha512_init(SoftSHA512Context* ctx) {
@@ -210,6 +214,7 @@ void soft_sha512_init(SoftSHA512Context* ctx) {
     ctx->count[0] = 0; // SHA-512 usa 128 bit per il conteggio
     ctx->count[1] = 0;
     ctx->outlen = 64;
+    ctx->canary = BCRYPTO_FPU_CANARY;
 }
 
 /* --- SHA-384 --- */
@@ -227,4 +232,5 @@ void soft_sha384_init(SoftSHA512Context* ctx) {
     ctx->count[0] = 0;
     ctx->count[1] = 0;
     ctx->outlen = 48;
+    ctx->canary = BCRYPTO_FPU_CANARY;
 }

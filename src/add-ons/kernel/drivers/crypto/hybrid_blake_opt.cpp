@@ -12,9 +12,9 @@
 #include <string.h>
 #include <ByteOrder.h>
 #include <debug.h>
+#include <KernelExport.h>
 
 //static bool sUseAVX2 = false;
-static uint32 sCaps = 0;
 //void hybrid_set_use_avx2(bool enable) {
 //    sUseAVX2 = enable;
 //}
@@ -304,36 +304,100 @@ void hybrid_blake2b_init(SoftBlake2bContext* ctx, size_t outLen) {
     soft_blake2b_init(ctx, outLen);
 }
 
+// Verifica i due canarini attorno a fpu_save (vedi soft_blake.h/CRYPTO_AUDIT.md).
+static inline void
+_blake2b_check_canary(SoftBlake2bContext* ctx)
+{
+    if (ctx->fpu_guard != BCRYPTO_FPU_CANARY || ctx->canary != BCRYPTO_FPU_CANARY) {
+        panic("BCRYPTO: SoftBlake2bContext overflow (fpu_save?) "
+            "fpu_guard=0x%08x canary=0x%08x ctx=%p",
+            ctx->fpu_guard, ctx->canary, ctx);
+    }
+}
+
 void hybrid_blake2b_update(SoftBlake2bContext* ctx, const uint8* in, size_t inLen) {
-	sCaps = BGetStoredCryptoCapabilities();
-    while (inLen > 0) {
-        size_t left = 128 - ctx->buflen;
+    uint32 sCaps = BGetStoredCryptoCapabilities();
+    const size_t BLOCK = 128;
+    const size_t SLICE_SIZE = 4096; // 32 blocchi da 128 byte per ciclo XSAVE/XRSTOR
+
+    // 1. Residuo nel buffer interno. BLAKE2 (a differenza di SHA) deve
+    // SEMPRE tenere l'ultimo blocco pieno non compresso finche' non sa se
+    // e' davvero l'ultimo (serve il flag di finalizzazione f[0]) -- per
+    // questo comprimiamo solo se c'e' GIA' altro input oltre questo blocco.
+    if (ctx->buflen > 0) {
+        size_t left = BLOCK - ctx->buflen;
         size_t fill = (inLen > left) ? left : inLen;
         memcpy(ctx->buf + ctx->buflen, in, fill);
         ctx->buflen += fill; in += fill; inLen -= fill;
-        if (ctx->buflen == 128 && inLen > 0) {
-            ctx->t[0] += 128; if (ctx->t[0] < 128) ctx->t[1]++;
-            if (sCaps & B_CRYPTO_HW_AVX2) blake2b_compress_avx2(ctx, ctx->buf);
-            //if (gHasAVX2) blake2b_compress_avx2(ctx, ctx->buf);
-            else blake2b_compress_sse(ctx, ctx->buf);
-            //blake2b_compress_sse(ctx, ctx->buf); //ONLY For test purposes
-            //soft_blake2b_compress(ctx, ctx->buf); //ONLY For test purposes
+
+        if (ctx->buflen == BLOCK && inLen > 0) {
+            ctx->t[0] += BLOCK; if (ctx->t[0] < BLOCK) ctx->t[1]++;
+            cpu_status cpu_state = disable_interrupts();
+            if (bcrypto_save_regs(&ctx->fpu_save)) {
+                if (sCaps & B_CRYPTO_HW_AVX2) blake2b_compress_avx2(ctx, ctx->buf);
+                else blake2b_compress_sse(ctx, ctx->buf);
+                bcrypto_restore_regs(&ctx->fpu_save);
+                _blake2b_check_canary(ctx);
+            }
+            restore_interrupts(cpu_state);
             ctx->buflen = 0;
         }
+    }
+
+    // 2. TRASFORMAZIONE MASSIVA (Bulk): un solo ciclo XSAVE/XRSTOR ogni
+    // SLICE_SIZE byte, come gia' fatto per SHA-1/256/512 Hybrid. Teniamo
+    // sempre da parte almeno l'ultimo blocco (vedi nota sopra).
+    while (inLen > BLOCK) {
+        size_t fullBlocksAvailable = (inLen - 1) / BLOCK;
+        size_t maxBlocksPerSlice = SLICE_SIZE / BLOCK;
+        size_t blocksInSlice = (fullBlocksAvailable > maxBlocksPerSlice)
+            ? maxBlocksPerSlice : fullBlocksAvailable;
+        size_t bytesToProcess = blocksInSlice * BLOCK;
+
+        cpu_status cpu_state = disable_interrupts();
+        if (bcrypto_save_regs(&ctx->fpu_save)) {
+            for (size_t i = 0; i < blocksInSlice; i++) {
+                ctx->t[0] += BLOCK; if (ctx->t[0] < BLOCK) ctx->t[1]++;
+                if (sCaps & B_CRYPTO_HW_AVX2)
+                    blake2b_compress_avx2(ctx, in + (i * BLOCK));
+                else
+                    blake2b_compress_sse(ctx, in + (i * BLOCK));
+            }
+            bcrypto_restore_regs(&ctx->fpu_save);
+            _blake2b_check_canary(ctx);
+        } else {
+            restore_interrupts(cpu_state);
+            dprintf("BCRYPTO: BLAKE2b Hybrid, impossibile salvare i registri FPU, blocchi persi");
+            return;
+        }
+        restore_interrupts(cpu_state);
+
+        in += bytesToProcess;
+        inLen -= bytesToProcess;
+    }
+
+    // 3. Il resto (l'ultimo blocco, pieno o parziale) resta nel buffer per
+    // un prossimo update() o per finalize().
+    if (inLen > 0) {
+        memcpy(ctx->buf, in, inLen);
+        ctx->buflen = inLen;
     }
 }
 
 void hybrid_blake2b_finalize(SoftBlake2bContext* ctx, uint8* out) {
-	sCaps = BGetStoredCryptoCapabilities();
+    uint32 sCaps = BGetStoredCryptoCapabilities();
     ctx->t[0] += ctx->buflen;
     if (ctx->t[0] < ctx->buflen) ctx->t[1]++;
     ctx->f[0] = 0xFFFFFFFFFFFFFFFF;
     memset(ctx->buf + ctx->buflen, 0, 128 - ctx->buflen);
-    //if (gHasAVX2) blake2b_compress_avx2(ctx, ctx->buf);
-    if (sCaps & B_CRYPTO_HW_AVX2) blake2b_compress_avx2(ctx, ctx->buf);
-    else blake2b_compress_sse(ctx, ctx->buf); 
-    //blake2b_compress_sse(ctx, ctx->buf); //ONLY For test purposes
-    //soft_blake2b_compress(ctx, ctx->buf); //ONLY For test purposes
+    cpu_status cpu_state = disable_interrupts();
+    if (bcrypto_save_regs(&ctx->fpu_save)) {
+        if (sCaps & B_CRYPTO_HW_AVX2) blake2b_compress_avx2(ctx, ctx->buf);
+        else blake2b_compress_sse(ctx, ctx->buf);
+        bcrypto_restore_regs(&ctx->fpu_save);
+        _blake2b_check_canary(ctx);
+    }
+    restore_interrupts(cpu_state);
     uint8* p = out;
     for (size_t i = 0; i < (ctx->outlen / 8); i++) {
         uint64_t v = B_HOST_TO_LENDIAN_INT64(ctx->h[i]);
@@ -351,17 +415,73 @@ void hybrid_blake2b_finalize(SoftBlake2bContext* ctx, uint8* out) {
 
 void hybrid_blake2s_init(SoftBlake2sContext* ctx, size_t outLen) { soft_blake2s_init(ctx, outLen); }
 
+// Verifica i due canarini attorno a fpu_save (vedi soft_blake.h/CRYPTO_AUDIT.md).
+static inline void
+_blake2s_check_canary(SoftBlake2sContext* ctx)
+{
+    if (ctx->fpu_guard != BCRYPTO_FPU_CANARY || ctx->canary != BCRYPTO_FPU_CANARY) {
+        panic("BCRYPTO: SoftBlake2sContext overflow (fpu_save?) "
+            "fpu_guard=0x%08x canary=0x%08x ctx=%p",
+            ctx->fpu_guard, ctx->canary, ctx);
+    }
+}
+
 void hybrid_blake2s_update(SoftBlake2sContext* ctx, const uint8* in, size_t inLen) {
-    while (inLen > 0) {
-        size_t left = 64 - ctx->buflen;
+    const size_t BLOCK = 64;
+    const size_t SLICE_SIZE = 4096; // 64 blocchi da 64 byte per ciclo XSAVE/XRSTOR
+
+    // 1. Residuo nel buffer interno (vedi nota in hybrid_blake2b_update sul
+    // perche' BLAKE2 deve sempre tenere l'ultimo blocco per finalize()).
+    if (ctx->buflen > 0) {
+        size_t left = BLOCK - ctx->buflen;
         size_t fill = (inLen > left) ? left : inLen;
         memcpy(ctx->buf + ctx->buflen, in, fill);
         ctx->buflen += fill; in += fill; inLen -= fill;
-        if (ctx->buflen == 64 && inLen > 0) {
-            ctx->t[0] += 64; if (ctx->t[0] < 64) ctx->t[1]++;
-            blake2s_compress_sse(ctx, ctx->buf);
+
+        if (ctx->buflen == BLOCK && inLen > 0) {
+            ctx->t[0] += BLOCK; if (ctx->t[0] < BLOCK) ctx->t[1]++;
+            cpu_status cpu_state = disable_interrupts();
+            if (bcrypto_save_regs(&ctx->fpu_save)) {
+                blake2s_compress_sse(ctx, ctx->buf);
+                bcrypto_restore_regs(&ctx->fpu_save);
+                _blake2s_check_canary(ctx);
+            }
+            restore_interrupts(cpu_state);
             ctx->buflen = 0;
         }
+    }
+
+    // 2. TRASFORMAZIONE MASSIVA (Bulk)
+    while (inLen > BLOCK) {
+        size_t fullBlocksAvailable = (inLen - 1) / BLOCK;
+        size_t maxBlocksPerSlice = SLICE_SIZE / BLOCK;
+        size_t blocksInSlice = (fullBlocksAvailable > maxBlocksPerSlice)
+            ? maxBlocksPerSlice : fullBlocksAvailable;
+        size_t bytesToProcess = blocksInSlice * BLOCK;
+
+        cpu_status cpu_state = disable_interrupts();
+        if (bcrypto_save_regs(&ctx->fpu_save)) {
+            for (size_t i = 0; i < blocksInSlice; i++) {
+                ctx->t[0] += BLOCK; if (ctx->t[0] < BLOCK) ctx->t[1]++;
+                blake2s_compress_sse(ctx, in + (i * BLOCK));
+            }
+            bcrypto_restore_regs(&ctx->fpu_save);
+            _blake2s_check_canary(ctx);
+        } else {
+            restore_interrupts(cpu_state);
+            dprintf("BCRYPTO: BLAKE2s Hybrid, impossibile salvare i registri FPU, blocchi persi");
+            return;
+        }
+        restore_interrupts(cpu_state);
+
+        in += bytesToProcess;
+        inLen -= bytesToProcess;
+    }
+
+    // 3. Il resto resta nel buffer per un prossimo update() o per finalize().
+    if (inLen > 0) {
+        memcpy(ctx->buf, in, inLen);
+        ctx->buflen = inLen;
     }
 }
 
@@ -370,7 +490,13 @@ void hybrid_blake2s_finalize(SoftBlake2sContext* ctx, uint8* out) {
     if (ctx->t[0] < ctx->buflen) ctx->t[1]++;
     ctx->f[0] = 0xFFFFFFFF;
     memset(ctx->buf + ctx->buflen, 0, 64 - ctx->buflen);
-    blake2s_compress_sse(ctx, ctx->buf);
+    cpu_status cpu_state = disable_interrupts();
+    if (bcrypto_save_regs(&ctx->fpu_save)) {
+        blake2s_compress_sse(ctx, ctx->buf);
+        bcrypto_restore_regs(&ctx->fpu_save);
+        _blake2s_check_canary(ctx);
+    }
+    restore_interrupts(cpu_state);
     for (int i = 0; i < 8; i++) {
         ((uint32*)out)[i] = B_HOST_TO_LENDIAN_INT32(ctx->h[i]);
     }

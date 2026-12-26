@@ -8,6 +8,12 @@ SEARCH on [ FGristFiles userguide quicktour welcome ]
 SYSTEM_BIN += userguide quicktour welcome ;
 
 SYSTEM_BIN += [ FFilterByBuildFeatures
+	BCrypto-b2sum
+	BCrypto-sha1sum
+	BCrypto-sha224sum
+	BCrypto-sha256sum
+	BCrypto-sha384sum
+	BCrypto-sha512sum
 	cddb_lookup
 	clipboard
 	CortexAddOnHost

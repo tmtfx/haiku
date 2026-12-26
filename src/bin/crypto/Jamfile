@@ -1,0 +1,15 @@
+SubDir HAIKU_TOP src bin crypto ;
+
+UsePublicHeaders crypto ;
+
+# Tool a riga di comando stile coreutils (sha256sum, b2sum, ...) sopra il
+# kit BCrypto, usati per test/benchmark comodi da riga di comando. Prefisso
+# "BCrypto-" per non confondersi con gli eventuali equivalenti OpenSSL.
+StdBinCommands
+	BCrypto-b2sum.cpp
+	BCrypto-sha1sum.cpp
+	BCrypto-sha224sum.cpp
+	BCrypto-sha256sum.cpp
+	BCrypto-sha384sum.cpp
+	BCrypto-sha512sum.cpp
+	: be libcrypto_api.so [ TargetLibstdc++ ] ;

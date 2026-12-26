@@ -6,6 +6,8 @@
 
 #include "soft_sha.h"
 #include "soft_blake.h"
+#include "soft_md.h"
+#include "soft_ripemd.h"
 #include "BCryptoAlgorithm.h"
 #include "BCryptoCore.h"
 #include <crypto/BCryptoDefs.h>
@@ -121,6 +123,48 @@ soft_digest_process(BCryptoRequest* request)
             break;
         }
         
+        case B_CRYPTO_MD4: {
+            if (destLen < 16) return B_BAD_VALUE;
+            SoftMD4Context ctx;
+            soft_md4_init(&ctx);
+            for (size_t i = 0; i < request->vectorCount; i++) {
+                if (request->source[i].iov_base && request->source[i].iov_len > 0)
+                    soft_md4_update(&ctx, (const uint8*)request->source[i].iov_base, request->source[i].iov_len);
+            }
+            soft_md4_finalize(&ctx, digest);
+            memcpy(request->destination[0].iov_base, digest, 16);
+            memset(&ctx, 0, sizeof(SoftMD4Context));
+            break;
+        }
+
+        case B_CRYPTO_MD5: {
+            if (destLen < 16) return B_BAD_VALUE;
+            SoftMD5Context ctx;
+            soft_md5_init(&ctx);
+            for (size_t i = 0; i < request->vectorCount; i++) {
+                if (request->source[i].iov_base && request->source[i].iov_len > 0)
+                    soft_md5_update(&ctx, (const uint8*)request->source[i].iov_base, request->source[i].iov_len);
+            }
+            soft_md5_finalize(&ctx, digest);
+            memcpy(request->destination[0].iov_base, digest, 16);
+            memset(&ctx, 0, sizeof(SoftMD5Context));
+            break;
+        }
+
+        case B_CRYPTO_RIPEMD160: {
+            if (destLen < 20) return B_BAD_VALUE;
+            SoftRipemd160Context ctx;
+            soft_ripemd160_init(&ctx);
+            for (size_t i = 0; i < request->vectorCount; i++) {
+                if (request->source[i].iov_base && request->source[i].iov_len > 0)
+                    soft_ripemd160_update(&ctx, (const uint8*)request->source[i].iov_base, request->source[i].iov_len);
+            }
+            soft_ripemd160_finalize(&ctx, digest);
+            memcpy(request->destination[0].iov_base, digest, 20);
+            memset(&ctx, 0, sizeof(SoftRipemd160Context));
+            break;
+        }
+
         case B_CRYPTO_BLAKE3: {
         	if (destLen < 32) return B_BAD_VALUE;
         	/* attenzione può occupare 3.2k meglio usare malloc */
@@ -138,7 +182,6 @@ soft_digest_process(BCryptoRequest* request)
             }
             //soft_blake3_finalize(&ctx, digest, 32); se in stack ma noi usiamo heap
             soft_blake3_finalize(ctx, digest, 32);
-            dprintf("BLAKE3 Kernel Digest: %02x%02x%02x%02x\n", digest[0], digest[1], digest[2], digest[3]);
             //memcpy(request->destination[0].iov_base, digest, 32);
             if (request->destination[0].iov_base != NULL) {
                 memcpy(request->destination[0].iov_base, digest, 32);
@@ -301,6 +344,111 @@ soft_blake2s_final_bridge(void* context, uint8* outDigest)
     return B_OK;
 }
 
+// --- BRIDGE PER MD4 ---
+static status_t
+soft_md4_init_bridge(void** context, size_t* contextSize)
+{
+    if (context == NULL || contextSize == NULL) return B_BAD_VALUE;
+    *contextSize = sizeof(SoftMD4Context);
+    *context = malloc(*contextSize);
+    if (*context == NULL) return B_NO_MEMORY;
+
+    soft_md4_init((SoftMD4Context*)*context);
+    return B_OK;
+}
+
+static status_t
+soft_md4_update_bridge(void* context, const iovec* vecs, size_t count)
+{
+    if (context == NULL) return B_BAD_VALUE;
+    SoftMD4Context* ctx = (SoftMD4Context*)context;
+    for (size_t i = 0; i < count; i++) {
+        if (vecs[i].iov_base && vecs[i].iov_len > 0)
+            soft_md4_update(ctx, (const uint8*)vecs[i].iov_base, vecs[i].iov_len);
+    }
+    return B_OK;
+}
+
+static status_t
+soft_md4_final_bridge(void* context, uint8* outDigest)
+{
+    if (context == NULL || outDigest == NULL) return B_BAD_VALUE;
+    SoftMD4Context* ctx = (SoftMD4Context*)context;
+    soft_md4_finalize(ctx, outDigest);
+    memset(ctx, 0, sizeof(SoftMD4Context));
+    return B_OK;
+}
+
+// --- BRIDGE PER MD5 ---
+static status_t
+soft_md5_init_bridge(void** context, size_t* contextSize)
+{
+    if (context == NULL || contextSize == NULL) return B_BAD_VALUE;
+    *contextSize = sizeof(SoftMD5Context);
+    *context = malloc(*contextSize);
+    if (*context == NULL) return B_NO_MEMORY;
+
+    soft_md5_init((SoftMD5Context*)*context);
+    return B_OK;
+}
+
+static status_t
+soft_md5_update_bridge(void* context, const iovec* vecs, size_t count)
+{
+    if (context == NULL) return B_BAD_VALUE;
+    SoftMD5Context* ctx = (SoftMD5Context*)context;
+    for (size_t i = 0; i < count; i++) {
+        if (vecs[i].iov_base && vecs[i].iov_len > 0)
+            soft_md5_update(ctx, (const uint8*)vecs[i].iov_base, vecs[i].iov_len);
+    }
+    return B_OK;
+}
+
+static status_t
+soft_md5_final_bridge(void* context, uint8* outDigest)
+{
+    if (context == NULL || outDigest == NULL) return B_BAD_VALUE;
+    SoftMD5Context* ctx = (SoftMD5Context*)context;
+    soft_md5_finalize(ctx, outDigest);
+    memset(ctx, 0, sizeof(SoftMD5Context));
+    return B_OK;
+}
+
+// --- BRIDGE PER RIPEMD-160 ---
+static status_t
+soft_ripemd160_init_bridge(void** context, size_t* contextSize)
+{
+    if (context == NULL || contextSize == NULL) return B_BAD_VALUE;
+    *contextSize = sizeof(SoftRipemd160Context);
+    *context = malloc(*contextSize);
+    if (*context == NULL) return B_NO_MEMORY;
+
+    soft_ripemd160_init((SoftRipemd160Context*)*context);
+    return B_OK;
+}
+
+static status_t
+soft_ripemd160_update_bridge(void* context, const iovec* vecs, size_t count)
+{
+    if (context == NULL) return B_BAD_VALUE;
+    SoftRipemd160Context* ctx = (SoftRipemd160Context*)context;
+    for (size_t i = 0; i < count; i++) {
+        if (vecs[i].iov_base && vecs[i].iov_len > 0)
+            soft_ripemd160_update(ctx, (const uint8*)vecs[i].iov_base, vecs[i].iov_len);
+    }
+    return B_OK;
+}
+
+static status_t
+soft_ripemd160_final_bridge(void* context, uint8* outDigest)
+{
+    if (context == NULL || outDigest == NULL) return B_BAD_VALUE;
+    SoftRipemd160Context* ctx = (SoftRipemd160Context*)context;
+    soft_ripemd160_finalize(ctx, outDigest);
+    memset(ctx, 0, sizeof(SoftRipemd160Context));
+    return B_OK;
+}
+
 // --- BRIDGE PER BLAKE3 ---
 static status_t
 soft_blake3_init_bridge(void** context, size_t* contextSize)
@@ -379,7 +527,37 @@ status_t BInitSoftDigest()
             .HashInit  = soft_blake2s_init_bridge,
             .HashUpdate = soft_blake2s_update_bridge,
             .HashFinal = soft_blake2s_final_bridge
-        }/*,
+        },
+        {
+            .algorithm = B_CRYPTO_MD4,
+            .flags     = B_CRYPTO_ALG_SOFTWARE,
+            .name      = "MD4 (Software)",
+            .priority  = 10,
+            .Process   = soft_digest_process,
+            .HashInit  = soft_md4_init_bridge,
+            .HashUpdate = soft_md4_update_bridge,
+            .HashFinal = soft_md4_final_bridge
+        },
+        {
+            .algorithm = B_CRYPTO_MD5,
+            .flags     = B_CRYPTO_ALG_SOFTWARE,
+            .name      = "MD5 (Software)",
+            .priority  = 10,
+            .Process   = soft_digest_process,
+            .HashInit  = soft_md5_init_bridge,
+            .HashUpdate = soft_md5_update_bridge,
+            .HashFinal = soft_md5_final_bridge
+        },
+        {
+            .algorithm = B_CRYPTO_RIPEMD160,
+            .flags     = B_CRYPTO_ALG_SOFTWARE,
+            .name      = "RIPEMD-160 (Software)",
+            .priority  = 10,
+            .Process   = soft_digest_process,
+            .HashInit  = soft_ripemd160_init_bridge,
+            .HashUpdate = soft_ripemd160_update_bridge,
+            .HashFinal = soft_ripemd160_final_bridge
+        },
         {
             .algorithm = B_CRYPTO_BLAKE3,
             .flags     = B_CRYPTO_ALG_SOFTWARE,
@@ -389,7 +567,7 @@ status_t BInitSoftDigest()
             .HashInit  = soft_blake3_init_bridge,
             .HashUpdate = soft_blake3_update_bridge,
             .HashFinal = soft_blake3_final_bridge
-        }*/
+        }
     };
 
     status_t status = B_OK;
