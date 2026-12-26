@@ -102,6 +102,14 @@ Metodologia: lettura diretta riga per riga di ogni file del driver/kit/header da
 - **Percorso Software (`SoftDigest.cpp`)**: non toccato — non usa mai SIMD/XSAVE per BLAKE2 (compressione scalare pura), quindi non necessitava di questa protezione; l'allocazione resta `malloc()` semplice.
 - **Stato**: corretto e compilato senza warning. **Non ancora testato su hardware reale** (richiede reboot).
 
+### 0k. SHA-1 via SHA-NI non era mai stato implementato (feature mancante, non un bug) — AGGIUNTO
+- **File**: `x86CPUDigest.h`, `x86CPUDigest.cpp`, `ExtensiveTest.cpp`.
+- **Contesto**: dopo i benchmark dell'utente su file da 1.2GB (SHA256 Hybrid ~vicino a OpenSSL, **SHA256 SHA-NI 3s contro i 13s di OpenSSL**), domanda diretta: "abbiamo implementato tutta l'accelerazione SHA-NI?". Risposta: no — `BCryptoCPU.cpp` rileva correttamente che il bit SHA-NI copre SIA SHA-1 SIA SHA-256 (`SET_ALGO(info, B_CRYPTO_SHA1)` e `SET_ALGO(info, B_CRYPTO_SHA256)` nello stesso `if`), ma `x86CPUDigest.cpp` registrava solo l'algoritmo SHA256. SHA-1 via SHA-NI non era mai stato scritto. (SHA-512 invece NON è accelerabile dalle classiche istruzioni SHA-NI — richiede un set di istruzioni diverso e molto più recente, non disponibile su questo hardware: resta correttamente limitato a Hybrid/software.)
+- **Metodologia**: data la storia di DUE bug indipendenti già trovati nel message schedule della versione SHA256-NI in questo stesso file, l'implementazione Intel SHA Extensions per SHA-1 (SHA1RNDS4/SHA1NEXTE/SHA1MSG1/SHA1MSG2, dal whitepaper pubblico Intel, la stessa usata — con variazioni cosmetiche — in OpenSSL/Linux kernel/Botan) è stata prima verificata in un harness isolato in userspace (`g++ -msha -msse4.1 -mssse3`) contro i vettori FIPS 180-4 (vuoto, "abc", vettore a due blocchi, un milione di "a"), con MATCH su tutti, PRIMA di essere portata nel driver.
+- **Design**: a differenza di SHA256RNDS2 (che richiede lo stato impacchettato ABEF/CDGH), SHA1RNDS4 lavora con lo stato tenuto nel formato piatto standard A,B,C,D,E — il repacking avviene internamente ad ogni chiamata della funzione di trasformazione, che accetta comodamente anche più blocchi di fila in una sola chiamata (nessun bisogno di un ciclo di batching a fette separato come per gli Hybrid: qui il "batching" è nativo).
+- **Aggiunto anche**: protezione a doppio canarino (`fpu_guard`/`canary`, coerente con tutto il resto della sessione) sia al nuovo `x86_sha1_context` sia — mancava — al preesistente `x86_sha256_context`, verificata dopo ogni ciclo save/trasformazione/restore. Aggiunto il test isolato `digest-sha1-shani` in `ExtensiveTest.cpp`.
+- **Stato**: verificato in isolamento (userspace, oracolo FIPS 180-4 indipendente) e compilato senza warning nel driver. **Non ancora testato live sul driver reale** (richiede reboot) — da confermare con `./ExtensiveTest digest-sha1-shani`.
+
 ---
 
 ## 🔴 Bug critici (rompono cifratura/digest/RNG)

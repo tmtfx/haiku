@@ -283,10 +283,12 @@ status_t x86_sha256_init_bridge(void** ctx_out, size_t* size) {
     *size = sizeof(x86_sha256_context);
     *ctx_out = memalign(64, *size);
     if (!*ctx_out) return B_NO_MEMORY;
-    
+
     x86_sha256_context* ctx = (x86_sha256_context*)*ctx_out;
     memset(ctx, 0, sizeof(x86_sha256_context));
-    
+    ctx->fpu_guard = BCRYPTO_FPU_CANARY;
+    ctx->canary = BCRYPTO_FPU_CANARY;
+
     // SHA256RNDS2 richiede lo stato impacchettato come ABEF/CDGH (interleaving
     // fisso fra i due registri), non come ABCD/EFGH piatto: questo era il bug
     // che rendeva l'hash sistematicamente sbagliato fin dal primo blocco.
@@ -310,6 +312,10 @@ status_t x86_sha256_update_bridge(void* ctx_void, const iovec* vecs, size_t coun
         _update(ctx, (const uint8*)vecs[i].iov_base, vecs[i].iov_len);
     bcrypto_restore_regs(&ctx->fpu_save);
     restore_interrupts(cpu_state);
+    if (ctx->fpu_guard != BCRYPTO_FPU_CANARY || ctx->canary != BCRYPTO_FPU_CANARY) {
+        panic("BCRYPTO: x86_sha256_context overflow (fpu_save?) fpu_guard=0x%08x canary=0x%08x ctx=%p",
+            ctx->fpu_guard, ctx->canary, ctx);
+    }
     return B_OK;
 }
 
@@ -355,9 +361,13 @@ status_t x86_sha256_final_bridge(void* ctx_void, uint8* out) {
         _sha256_transform_core(ctx->state0, ctx->state1, pad + 64);
 
     extract_digest(ctx->state0, ctx->state1, out);
-    
+
     bcrypto_restore_regs(&ctx->fpu_save);
     restore_interrupts(cpu_state);
+    if (ctx->fpu_guard != BCRYPTO_FPU_CANARY || ctx->canary != BCRYPTO_FPU_CANARY) {
+        panic("BCRYPTO: x86_sha256_context overflow (fpu_save?) fpu_guard=0x%08x canary=0x%08x ctx=%p",
+            ctx->fpu_guard, ctx->canary, ctx);
+    }
     free(ctx);
     return B_OK;
 }
@@ -371,16 +381,330 @@ status_t x86_sha256_process(BCryptoRequest* request) {
     return x86_sha256_final_bridge(ctx, (uint8*)request->destination[0].iov_base);
 }
 
+/* ================= SHA-1 via Intel SHA Extensions ================= */
+// Implementazione Intel SHA Extensions per SHA-1 (SHA1RNDS4/SHA1NEXTE/
+// SHA1MSG1/SHA1MSG2), dal whitepaper pubblico "Intel SHA Extensions"
+// (sha1_update_intel) -- verificata in isolamento in userspace contro i
+// vettori FIPS 180-4 (vuoto, "abc", vettore a due blocchi, un milione di
+// 'a') prima di essere portata qui, proprio perche' la versione SHA-256
+// aveva gia' avuto due bug indipendenti nel message schedule in questo
+// stesso file. A differenza di SHA256RNDS2, qui lo stato e' tenuto nel
+// formato piatto standard A,B,C,D,E: il repacking avviene internamente ad
+// ogni chiamata (gestisce comodamente anche piu' blocchi di fila in una
+// sola chiamata, senza dover ri-impacchettare i registri fra un blocco e
+// l'altro).
+static void
+_sha1_transform_core(uint32 state[5], const uint8* data, size_t numBlocks)
+{
+    __m128i abcd, abcd_save, e0, e0_save, e1;
+    __m128i msg0, msg1, msg2, msg3;
+    const __m128i shuf_mask = _mm_set_epi64x(0x0001020304050607ULL, 0x08090a0b0c0d0e0fULL);
+
+    abcd = _mm_loadu_si128((const __m128i*)state);
+    e0 = _mm_set_epi32((int)state[4], 0, 0, 0);
+    abcd = _mm_shuffle_epi32(abcd, 0x1B);
+
+    while (numBlocks--) {
+        abcd_save = abcd;
+        e0_save = e0;
+
+        msg0 = _mm_loadu_si128((const __m128i*)(data + 0));
+        msg0 = _mm_shuffle_epi8(msg0, shuf_mask);
+        e0 = _mm_add_epi32(e0, msg0);
+        e1 = abcd;
+        abcd = _mm_sha1rnds4_epu32(abcd, e0, 0);
+
+        msg1 = _mm_loadu_si128((const __m128i*)(data + 16));
+        msg1 = _mm_shuffle_epi8(msg1, shuf_mask);
+        e1 = _mm_sha1nexte_epu32(e1, msg1);
+        e0 = abcd;
+        abcd = _mm_sha1rnds4_epu32(abcd, e1, 0);
+        msg0 = _mm_sha1msg1_epu32(msg0, msg1);
+
+        msg2 = _mm_loadu_si128((const __m128i*)(data + 32));
+        msg2 = _mm_shuffle_epi8(msg2, shuf_mask);
+        e0 = _mm_sha1nexte_epu32(e0, msg2);
+        e1 = abcd;
+        abcd = _mm_sha1rnds4_epu32(abcd, e0, 0);
+        msg1 = _mm_sha1msg1_epu32(msg1, msg2);
+        msg0 = _mm_xor_si128(msg0, msg2);
+
+        msg3 = _mm_loadu_si128((const __m128i*)(data + 48));
+        msg3 = _mm_shuffle_epi8(msg3, shuf_mask);
+        e1 = _mm_sha1nexte_epu32(e1, msg3);
+        e0 = abcd;
+        msg0 = _mm_sha1msg2_epu32(msg0, msg3);
+        abcd = _mm_sha1rnds4_epu32(abcd, e1, 0);
+        msg2 = _mm_sha1msg1_epu32(msg2, msg3);
+        msg1 = _mm_xor_si128(msg1, msg3);
+
+        e0 = _mm_sha1nexte_epu32(e0, msg0);
+        e1 = abcd;
+        msg1 = _mm_sha1msg2_epu32(msg1, msg0);
+        abcd = _mm_sha1rnds4_epu32(abcd, e0, 0);
+        msg3 = _mm_sha1msg1_epu32(msg3, msg0);
+        msg2 = _mm_xor_si128(msg2, msg0);
+
+        e1 = _mm_sha1nexte_epu32(e1, msg1);
+        e0 = abcd;
+        msg2 = _mm_sha1msg2_epu32(msg2, msg1);
+        abcd = _mm_sha1rnds4_epu32(abcd, e1, 1);
+        msg0 = _mm_sha1msg1_epu32(msg0, msg1);
+        msg3 = _mm_xor_si128(msg3, msg1);
+
+        e0 = _mm_sha1nexte_epu32(e0, msg2);
+        e1 = abcd;
+        msg3 = _mm_sha1msg2_epu32(msg3, msg2);
+        abcd = _mm_sha1rnds4_epu32(abcd, e0, 1);
+        msg1 = _mm_sha1msg1_epu32(msg1, msg2);
+        msg0 = _mm_xor_si128(msg0, msg2);
+
+        e1 = _mm_sha1nexte_epu32(e1, msg3);
+        e0 = abcd;
+        msg0 = _mm_sha1msg2_epu32(msg0, msg3);
+        abcd = _mm_sha1rnds4_epu32(abcd, e1, 1);
+        msg2 = _mm_sha1msg1_epu32(msg2, msg3);
+        msg1 = _mm_xor_si128(msg1, msg3);
+
+        e0 = _mm_sha1nexte_epu32(e0, msg0);
+        e1 = abcd;
+        msg1 = _mm_sha1msg2_epu32(msg1, msg0);
+        abcd = _mm_sha1rnds4_epu32(abcd, e0, 1);
+        msg3 = _mm_sha1msg1_epu32(msg3, msg0);
+        msg2 = _mm_xor_si128(msg2, msg0);
+
+        e1 = _mm_sha1nexte_epu32(e1, msg1);
+        e0 = abcd;
+        msg2 = _mm_sha1msg2_epu32(msg2, msg1);
+        abcd = _mm_sha1rnds4_epu32(abcd, e1, 1);
+        msg0 = _mm_sha1msg1_epu32(msg0, msg1);
+        msg3 = _mm_xor_si128(msg3, msg1);
+
+        e0 = _mm_sha1nexte_epu32(e0, msg2);
+        e1 = abcd;
+        msg3 = _mm_sha1msg2_epu32(msg3, msg2);
+        abcd = _mm_sha1rnds4_epu32(abcd, e0, 2);
+        msg1 = _mm_sha1msg1_epu32(msg1, msg2);
+        msg0 = _mm_xor_si128(msg0, msg2);
+
+        e1 = _mm_sha1nexte_epu32(e1, msg3);
+        e0 = abcd;
+        msg0 = _mm_sha1msg2_epu32(msg0, msg3);
+        abcd = _mm_sha1rnds4_epu32(abcd, e1, 2);
+        msg2 = _mm_sha1msg1_epu32(msg2, msg3);
+        msg1 = _mm_xor_si128(msg1, msg3);
+
+        e0 = _mm_sha1nexte_epu32(e0, msg0);
+        e1 = abcd;
+        msg1 = _mm_sha1msg2_epu32(msg1, msg0);
+        abcd = _mm_sha1rnds4_epu32(abcd, e0, 2);
+        msg3 = _mm_sha1msg1_epu32(msg3, msg0);
+        msg2 = _mm_xor_si128(msg2, msg0);
+
+        e1 = _mm_sha1nexte_epu32(e1, msg1);
+        e0 = abcd;
+        msg2 = _mm_sha1msg2_epu32(msg2, msg1);
+        abcd = _mm_sha1rnds4_epu32(abcd, e1, 2);
+        msg0 = _mm_sha1msg1_epu32(msg0, msg1);
+        msg3 = _mm_xor_si128(msg3, msg1);
+
+        e0 = _mm_sha1nexte_epu32(e0, msg2);
+        e1 = abcd;
+        msg3 = _mm_sha1msg2_epu32(msg3, msg2);
+        abcd = _mm_sha1rnds4_epu32(abcd, e0, 2);
+        msg1 = _mm_sha1msg1_epu32(msg1, msg2);
+        msg0 = _mm_xor_si128(msg0, msg2);
+
+        e1 = _mm_sha1nexte_epu32(e1, msg3);
+        e0 = abcd;
+        msg0 = _mm_sha1msg2_epu32(msg0, msg3);
+        abcd = _mm_sha1rnds4_epu32(abcd, e1, 3);
+        msg2 = _mm_sha1msg1_epu32(msg2, msg3);
+        msg1 = _mm_xor_si128(msg1, msg3);
+
+        e0 = _mm_sha1nexte_epu32(e0, msg0);
+        e1 = abcd;
+        msg1 = _mm_sha1msg2_epu32(msg1, msg0);
+        abcd = _mm_sha1rnds4_epu32(abcd, e0, 3);
+        msg3 = _mm_sha1msg1_epu32(msg3, msg0);
+        msg2 = _mm_xor_si128(msg2, msg0);
+
+        e1 = _mm_sha1nexte_epu32(e1, msg1);
+        e0 = abcd;
+        msg2 = _mm_sha1msg2_epu32(msg2, msg1);
+        abcd = _mm_sha1rnds4_epu32(abcd, e1, 3);
+        msg3 = _mm_xor_si128(msg3, msg1);
+
+        e0 = _mm_sha1nexte_epu32(e0, msg2);
+        e1 = abcd;
+        msg3 = _mm_sha1msg2_epu32(msg3, msg2);
+        abcd = _mm_sha1rnds4_epu32(abcd, e0, 3);
+
+        e1 = _mm_sha1nexte_epu32(e1, msg3);
+        e0 = abcd;
+        abcd = _mm_sha1rnds4_epu32(abcd, e1, 3);
+
+        e0 = _mm_sha1nexte_epu32(e0, e0_save);
+        abcd = _mm_add_epi32(abcd, abcd_save);
+
+        data += 64;
+    }
+
+    abcd = _mm_shuffle_epi32(abcd, 0x1B);
+    _mm_storeu_si128((__m128i*)state, abcd);
+    state[4] = (uint32)_mm_extract_epi32(e0, 3);
+}
+
+static void
+_sha1_update(x86_sha1_context* ctx, const uint8* data, size_t len)
+{
+    if (len == 0) return;
+    ctx->total_len += len;
+
+    if (ctx->buffer_len > 0) {
+        size_t fill = 64 - ctx->buffer_len;
+        if (len >= fill) {
+            memcpy(ctx->buffer + ctx->buffer_len, data, fill);
+            _sha1_transform_core(ctx->state, ctx->buffer, 1);
+            ctx->buffer_len = 0;
+            len -= fill;
+            data += fill;
+        }
+    }
+
+    if (len >= 64) {
+        size_t numBlocks = len / 64;
+        _sha1_transform_core(ctx->state, data, numBlocks);
+        data += numBlocks * 64;
+        len -= numBlocks * 64;
+    }
+
+    if (len > 0) {
+        memcpy(ctx->buffer + ctx->buffer_len, data, len);
+        ctx->buffer_len += len;
+    }
+}
+
+status_t x86_sha1_init_bridge(void** ctx_out, size_t* size) {
+    *size = sizeof(x86_sha1_context);
+    *ctx_out = memalign(64, *size);
+    if (!*ctx_out) return B_NO_MEMORY;
+
+    x86_sha1_context* ctx = (x86_sha1_context*)*ctx_out;
+    memset(ctx, 0, sizeof(x86_sha1_context));
+    ctx->state[0] = 0x67452301;
+    ctx->state[1] = 0xEFCDAB89;
+    ctx->state[2] = 0x98BADCFE;
+    ctx->state[3] = 0x10325476;
+    ctx->state[4] = 0xC3D2E1F0;
+    ctx->fpu_guard = BCRYPTO_FPU_CANARY;
+    ctx->canary = BCRYPTO_FPU_CANARY;
+    return B_OK;
+}
+
+status_t x86_sha1_update_bridge(void* ctx_void, const iovec* vecs, size_t count) {
+    x86_sha1_context* ctx = (x86_sha1_context*)ctx_void;
+    cpu_status cpu_state = disable_interrupts();
+    if (!bcrypto_save_regs(&ctx->fpu_save)) {
+        restore_interrupts(cpu_state);
+        dprintf("SHA-NI: impossibile salvare i registri FPU (SHA1)\n");
+        return B_NO_MEMORY;
+    }
+    for (size_t i = 0; i < count; i++)
+        _sha1_update(ctx, (const uint8*)vecs[i].iov_base, vecs[i].iov_len);
+    bcrypto_restore_regs(&ctx->fpu_save);
+    restore_interrupts(cpu_state);
+    if (ctx->fpu_guard != BCRYPTO_FPU_CANARY || ctx->canary != BCRYPTO_FPU_CANARY) {
+        panic("BCRYPTO: x86_sha1_context overflow (fpu_save?) fpu_guard=0x%08x canary=0x%08x ctx=%p",
+            ctx->fpu_guard, ctx->canary, ctx);
+    }
+    return B_OK;
+}
+
+status_t x86_sha1_final_bridge(void* ctx_void, uint8* out) {
+    x86_sha1_context* ctx = (x86_sha1_context*)ctx_void;
+    cpu_status cpu_state = disable_interrupts();
+    if (!bcrypto_save_regs(&ctx->fpu_save)) {
+        restore_interrupts(cpu_state);
+        dprintf("SHA-NI: impossibile salvare i registri FPU (SHA1)\n");
+        return B_NO_MEMORY;
+    }
+
+    // Stessa verifica difensiva di x86_sha256_final_bridge (vedi commento
+    // li' per il KDL reale che l'ha motivata): ctx->buffer_len deve essere
+    // <=63 per costruzione, altrimenti la memcpy sotto sfonderebbe lo stack.
+    if (ctx->buffer_len > 63) {
+        dprintf("SHA-NI: ctx->buffer_len corrotto (%zu, 0x%zx) a ctx=%p, total_len=%" B_PRIu64 " -- abort invece di sfondare lo stack\n",
+            ctx->buffer_len, ctx->buffer_len, ctx, ctx->total_len);
+        bcrypto_restore_regs(&ctx->fpu_save);
+        restore_interrupts(cpu_state);
+        free(ctx);
+        return B_ERROR;
+    }
+
+    alignas(16) uint8 pad[128];
+    uint64 total_bits = ctx->total_len * 8;
+
+    size_t last_len = ctx->buffer_len;
+    memcpy(pad, ctx->buffer, last_len);
+    pad[last_len++] = 0x80;
+
+    size_t pad_size = (last_len <= 56) ? 64 : 128;
+    memset(pad + last_len, 0, pad_size - last_len);
+
+    uint64 be_bits = __builtin_bswap64(total_bits);
+    memcpy(pad + pad_size - 8, &be_bits, 8);
+
+    _sha1_transform_core(ctx->state, pad, pad_size / 64);
+
+    for (int i = 0; i < 5; i++) {
+        uint32 be = __builtin_bswap32(ctx->state[i]);
+        memcpy(out + i * 4, &be, 4);
+    }
+
+    bcrypto_restore_regs(&ctx->fpu_save);
+    restore_interrupts(cpu_state);
+    if (ctx->fpu_guard != BCRYPTO_FPU_CANARY || ctx->canary != BCRYPTO_FPU_CANARY) {
+        panic("BCRYPTO: x86_sha1_context overflow (fpu_save?) fpu_guard=0x%08x canary=0x%08x ctx=%p",
+            ctx->fpu_guard, ctx->canary, ctx);
+    }
+    free(ctx);
+    return B_OK;
+}
+
+status_t x86_sha1_process(BCryptoRequest* request) {
+    void* ctx;
+    size_t size;
+    x86_sha1_init_bridge(&ctx, &size);
+    x86_sha1_update_bridge(ctx, request->source, request->vectorCount);
+    return x86_sha1_final_bridge(ctx, (uint8*)request->destination[0].iov_base);
+}
+
 status_t BInitx86CPUDigest() {
     if (!(BGetStoredCryptoCapabilities() & B_CRYPTO_HW_SHA_NI))
         return B_UNSUPPORTED;
+
+    static BCryptoAlgorithm sSHA1_HW = {
+        .algorithm = B_CRYPTO_SHA1,
+        .mode      = B_CRYPTO_MODE_ANY,
+        .flags     = B_CRYPTO_ALG_HW_ACCEL,
+        .name      = "SHA1 (SHA-NI)",
+        .priority  = 95,
+        .Process   = x86_sha1_process,
+        .HashInit   = x86_sha1_init_bridge,
+        .HashUpdate = x86_sha1_update_bridge,
+        .HashFinal  = x86_sha1_final_bridge
+    };
+    status_t sha1Status = BRegisterCryptoAlgorithm(&sSHA1_HW);
+    if (sha1Status != B_OK)
+        return sha1Status;
 
     static BCryptoAlgorithm sSHA256_HW = {
         .algorithm = B_CRYPTO_SHA256,
         .mode      = B_CRYPTO_MODE_ANY,
         .flags     = B_CRYPTO_ALG_HW_ACCEL,
         .name      = "SHA256 (SHA-NI)",
-        .priority  = 95, 
+        .priority  = 95,
         .Process   = x86_sha256_process,
         .HashInit   = x86_sha256_init_bridge,
         .HashUpdate = x86_sha256_update_bridge,

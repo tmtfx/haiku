@@ -241,6 +241,9 @@ static void run(const char* name) {
         // (il valore precedente, a memoria, mancava l'ultimo carattere esadecimale).
         test_digest(B_CRYPTO_SHA1, "SHA1", "Hybrid", "abc",
             "a9993e364706816aba3e25717850c26c9cd0d89d");
+    else if (!strcmp(name, "digest-sha1-shani"))
+        test_digest(B_CRYPTO_SHA1, "SHA1", "SHA-NI", "abc",
+            "a9993e364706816aba3e25717850c26c9cd0d89d");
     else if (!strcmp(name, "digest-sha224-hybrid"))
         // Vettore verificato con "printf 'abc' | openssl dgst -sha224 -r".
         test_digest(B_CRYPTO_SHA224, "SHA224", "Hybrid", "abc",
@@ -286,7 +289,8 @@ static void run(const char* name) {
 
 static const char* kAllTests[] = {
     "digest-sha256-software", "digest-sha256-hybrid", "digest-sha256-shani",
-    "digest-sha1-hybrid", "digest-sha224-hybrid", "digest-sha384-hybrid", "digest-sha512-hybrid",
+    "digest-sha1-hybrid", "digest-sha1-shani",
+    "digest-sha224-hybrid", "digest-sha384-hybrid", "digest-sha512-hybrid",
     "digest-blake2b-software", "digest-blake2b-hybrid",
     "digest-blake2s-software", "digest-blake2s-hybrid",
     "aes-cbc-software", "aes-cbc-aesni", "aes-ctr-software", "aes-ctr-aesni",
