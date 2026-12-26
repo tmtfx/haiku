@@ -182,7 +182,6 @@ soft_digest_process(BCryptoRequest* request)
             }
             //soft_blake3_finalize(&ctx, digest, 32); se in stack ma noi usiamo heap
             soft_blake3_finalize(ctx, digest, 32);
-            dprintf("BLAKE3 Kernel Digest: %02x%02x%02x%02x\n", digest[0], digest[1], digest[2], digest[3]);
             //memcpy(request->destination[0].iov_base, digest, 32);
             if (request->destination[0].iov_base != NULL) {
                 memcpy(request->destination[0].iov_base, digest, 32);
@@ -558,7 +557,7 @@ status_t BInitSoftDigest()
             .HashInit  = soft_ripemd160_init_bridge,
             .HashUpdate = soft_ripemd160_update_bridge,
             .HashFinal = soft_ripemd160_final_bridge
-        }/*,
+        },
         {
             .algorithm = B_CRYPTO_BLAKE3,
             .flags     = B_CRYPTO_ALG_SOFTWARE,
@@ -568,7 +567,7 @@ status_t BInitSoftDigest()
             .HashInit  = soft_blake3_init_bridge,
             .HashUpdate = soft_blake3_update_bridge,
             .HashFinal = soft_blake3_final_bridge
-        }*/
+        }
     };
 
     status_t status = B_OK;

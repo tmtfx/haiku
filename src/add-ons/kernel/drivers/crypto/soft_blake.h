@@ -77,7 +77,11 @@ typedef struct {
     uint32 h[8];
     uint32 t[2];        // Counter (numero di blocchi nel chunk corrente)
     uint32 stack[64][8]; // Per conservare gli hash dei nodi genitori
-    uint8  stack_depth;
+    // uint32, non uint8: stack_depth e' anche il contatore dei chunk
+    // completati (1024 byte l'uno) -- un uint8 traboccherebbe per qualunque
+    // file oltre ~255 chunk (~255KB), producendo un digest sbagliato su
+    // qualunque file di dimensione realistica. Vedi CRYPTO_AUDIT.md.
+    uint32 stack_depth;
     uint8  buf[BLAKE3_CHUNK_SIZE];
     size_t buflen;
     uint32 flags;

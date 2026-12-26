@@ -279,6 +279,12 @@ static void run(const char* name) {
         // Vettore verificato con "printf 'abc' | openssl dgst -ripemd160 -r".
         test_digest(B_CRYPTO_RIPEMD160, "RIPEMD160", "Software", "abc",
             "8eb208f7e05d987a9b044a8e98c6b087f15a0bfc");
+    else if (!strcmp(name, "digest-blake3-software"))
+        // Vettore ufficiale BLAKE3 per "abc", verificato con @noble/hashes
+        // (libreria JS indipendente) -- vedi CRYPTO_AUDIT.md per la storia
+        // dei tre bug trovati e corretti in questo motore.
+        test_digest(B_CRYPTO_BLAKE3, "BLAKE3", "Software", "abc",
+            "6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85");
     else if (!strcmp(name, "aes-cbc-software"))
         test_aes_blockmode(B_CRYPTO_MODE_CBC, "CBC", "Software", key128, ivCbc, ptBlocks, ctCbc, 64);
     else if (!strcmp(name, "aes-cbc-aesni"))
@@ -306,6 +312,7 @@ static const char* kAllTests[] = {
     "digest-blake2b-software", "digest-blake2b-hybrid",
     "digest-blake2s-software", "digest-blake2s-hybrid",
     "digest-md4-software", "digest-md5-software", "digest-ripemd160-software",
+    "digest-blake3-software",
     "aes-cbc-software", "aes-cbc-aesni", "aes-ctr-software", "aes-ctr-aesni",
     "gcm-software", "gcm-aesni",
     "rng-hardware", "rng-software",
