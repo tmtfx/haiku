@@ -39,6 +39,8 @@ KernelAddon crypto :
     HybridSHADigest.cpp
     soft_sha.cpp
     soft_blake.cpp
+    soft_md.cpp
+    soft_ripemd.cpp
     hybrid_blake_opt.cpp
     hybrid_sha_opt.cpp
 ;

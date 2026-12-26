@@ -267,6 +267,18 @@ static void run(const char* name) {
     else if (!strcmp(name, "digest-blake2s-hybrid"))
         test_digest(B_CRYPTO_BLAKE2S, "BLAKE2s", "Hybrid", "abc",
             "508c5e8c327c14e2e1a72ba34eeb452f37458b209ed63a294d999b4c86675982");
+    else if (!strcmp(name, "digest-md4-software"))
+        // Vettore verificato con "printf 'abc' | openssl dgst -md4 -r".
+        test_digest(B_CRYPTO_MD4, "MD4", "Software", "abc",
+            "a448017aaf21d8525fc10ae87aa6729d");
+    else if (!strcmp(name, "digest-md5-software"))
+        // Vettore verificato con "printf 'abc' | openssl dgst -md5 -r".
+        test_digest(B_CRYPTO_MD5, "MD5", "Software", "abc",
+            "900150983cd24fb0d6963f7d28e17f72");
+    else if (!strcmp(name, "digest-ripemd160-software"))
+        // Vettore verificato con "printf 'abc' | openssl dgst -ripemd160 -r".
+        test_digest(B_CRYPTO_RIPEMD160, "RIPEMD160", "Software", "abc",
+            "8eb208f7e05d987a9b044a8e98c6b087f15a0bfc");
     else if (!strcmp(name, "aes-cbc-software"))
         test_aes_blockmode(B_CRYPTO_MODE_CBC, "CBC", "Software", key128, ivCbc, ptBlocks, ctCbc, 64);
     else if (!strcmp(name, "aes-cbc-aesni"))
@@ -293,6 +305,7 @@ static const char* kAllTests[] = {
     "digest-sha224-hybrid", "digest-sha384-hybrid", "digest-sha512-hybrid",
     "digest-blake2b-software", "digest-blake2b-hybrid",
     "digest-blake2s-software", "digest-blake2s-hybrid",
+    "digest-md4-software", "digest-md5-software", "digest-ripemd160-software",
     "aes-cbc-software", "aes-cbc-aesni", "aes-ctr-software", "aes-ctr-aesni",
     "gcm-software", "gcm-aesni",
     "rng-hardware", "rng-software",

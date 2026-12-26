@@ -56,6 +56,8 @@ enum BCryptoAlgorithmID {
     B_CRYPTO_BLAKE2B        = B_CRYPTO_ALGO_ID(1, 8),
     B_CRYPTO_BLAKE2S        = B_CRYPTO_ALGO_ID(1, 9),// Ottimizzato 32-bit
     B_CRYPTO_BLAKE3         = B_CRYPTO_ALGO_ID(1, 10),
+    B_CRYPTO_MD4            = B_CRYPTO_ALGO_ID(1, 11), // rotto crittograficamente, per completezza/compatibilita'
+    B_CRYPTO_RIPEMD160      = B_CRYPTO_ALGO_ID(1, 12),
 
     // RNG e altro (Blocco 2)
     B_CRYPTO_RNG            = B_CRYPTO_ALGO_ID(2, 0)  // 64
@@ -175,6 +177,8 @@ decode_hash_length(BCryptoAlgorithmID algo)
 {
     switch (algo) {
         case B_CRYPTO_MD5:       return 16;
+        case B_CRYPTO_MD4:       return 16;
+        case B_CRYPTO_RIPEMD160: return 20;
         case B_CRYPTO_SHA1:      return 20;
         case B_CRYPTO_SHA224:    return 28;
         case B_CRYPTO_SHA256:    return 32;
