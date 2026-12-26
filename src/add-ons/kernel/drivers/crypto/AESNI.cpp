@@ -98,13 +98,25 @@ aesni_expand_key_192(AESNIContext& ctx, const uint8* key)
     t2 = _mm_loadl_epi64((const __m128i*)(key + 16));
 
     ctx.encRoundKeys[0] = t1;
+    // Salviamo subito il registro "basso" (W4,W5) cosi' com'e': dopo la
+    // prima aesni_192_assist() verra' mutato in place, e i suoi 64 bit alti
+    // diventano spazzatura (non corrispondono a nessuna parola di chiave
+    // valida -- derivazione verificata a mano contro FIPS-197). Il bug
+    // originale leggeva quegli alti 64 bit DOPO la mutazione invece che
+    // PRIMA, producendo round-key 1/4/7/10 sbagliate (da cui AES-192 rotto
+    // sia in cifratura che decifratura, con AES-128/256 invece corretti).
+    ctx.encRoundKeys[1] = t2;
 
     // RCON 0x01
     t3 = _mm_aeskeygenassist_si128(t2, 0x01);
     aesni_192_assist(&t1, &t2, t3);
-    ctx.encRoundKeys[1] = _mm_castpd_si128(_mm_move_sd(_mm_castsi128_pd(t2), _mm_castsi128_pd(t1)));
-    ctx.encRoundKeys[2] = _mm_shuffle_epi32(t1, 0x44);
-    ctx.encRoundKeys[2] = _mm_castpd_si128(_mm_move_sd(_mm_castsi128_pd(ctx.encRoundKeys[2]), _mm_castsi128_pd(t2)));
+    // shuffle_pd(..., 0) legge SOLO i 64 bit bassi di entrambi gli
+    // operandi (a[63:0], b[63:0]) -- mai gli alti, quindi la spazzatura
+    // in t2[127:64] non viene mai letta.
+    ctx.encRoundKeys[1] = _mm_castpd_si128(_mm_shuffle_pd(
+        _mm_castsi128_pd(ctx.encRoundKeys[1]), _mm_castsi128_pd(t1), 0));
+    ctx.encRoundKeys[2] = _mm_castpd_si128(_mm_shuffle_pd(
+        _mm_castsi128_pd(t1), _mm_castsi128_pd(t2), 1));
 
     // RCON 0x02
     t3 = _mm_aeskeygenassist_si128(t2, 0x02);
@@ -115,9 +127,10 @@ aesni_expand_key_192(AESNIContext& ctx, const uint8* key)
     // RCON 0x04
     t3 = _mm_aeskeygenassist_si128(t2, 0x04);
     aesni_192_assist(&t1, &t2, t3);
-    ctx.encRoundKeys[4] = _mm_castpd_si128(_mm_move_sd(_mm_castsi128_pd(t2), _mm_castsi128_pd(t1)));
-    ctx.encRoundKeys[5] = _mm_shuffle_epi32(t1, 0x44);
-    ctx.encRoundKeys[5] = _mm_castpd_si128(_mm_move_sd(_mm_castsi128_pd(ctx.encRoundKeys[5]), _mm_castsi128_pd(t2)));
+    ctx.encRoundKeys[4] = _mm_castpd_si128(_mm_shuffle_pd(
+        _mm_castsi128_pd(ctx.encRoundKeys[4]), _mm_castsi128_pd(t1), 0));
+    ctx.encRoundKeys[5] = _mm_castpd_si128(_mm_shuffle_pd(
+        _mm_castsi128_pd(t1), _mm_castsi128_pd(t2), 1));
 
     // RCON 0x08
     t3 = _mm_aeskeygenassist_si128(t2, 0x08);
@@ -128,9 +141,10 @@ aesni_expand_key_192(AESNIContext& ctx, const uint8* key)
     // RCON 0x10
     t3 = _mm_aeskeygenassist_si128(t2, 0x10);
     aesni_192_assist(&t1, &t2, t3);
-    ctx.encRoundKeys[7] = _mm_castpd_si128(_mm_move_sd(_mm_castsi128_pd(t2), _mm_castsi128_pd(t1)));
-    ctx.encRoundKeys[8] = _mm_shuffle_epi32(t1, 0x44);
-    ctx.encRoundKeys[8] = _mm_castpd_si128(_mm_move_sd(_mm_castsi128_pd(ctx.encRoundKeys[8]), _mm_castsi128_pd(t2)));
+    ctx.encRoundKeys[7] = _mm_castpd_si128(_mm_shuffle_pd(
+        _mm_castsi128_pd(ctx.encRoundKeys[7]), _mm_castsi128_pd(t1), 0));
+    ctx.encRoundKeys[8] = _mm_castpd_si128(_mm_shuffle_pd(
+        _mm_castsi128_pd(t1), _mm_castsi128_pd(t2), 1));
 
     // RCON 0x20
     t3 = _mm_aeskeygenassist_si128(t2, 0x20);
@@ -141,9 +155,10 @@ aesni_expand_key_192(AESNIContext& ctx, const uint8* key)
     // RCON 0x40
     t3 = _mm_aeskeygenassist_si128(t2, 0x40);
     aesni_192_assist(&t1, &t2, t3);
-    ctx.encRoundKeys[10] = _mm_castpd_si128(_mm_move_sd(_mm_castsi128_pd(t2), _mm_castsi128_pd(t1)));
-    ctx.encRoundKeys[11] = _mm_shuffle_epi32(t1, 0x44);
-    ctx.encRoundKeys[11] = _mm_castpd_si128(_mm_move_sd(_mm_castsi128_pd(ctx.encRoundKeys[11]), _mm_castsi128_pd(t2)));
+    ctx.encRoundKeys[10] = _mm_castpd_si128(_mm_shuffle_pd(
+        _mm_castsi128_pd(ctx.encRoundKeys[10]), _mm_castsi128_pd(t1), 0));
+    ctx.encRoundKeys[11] = _mm_castpd_si128(_mm_shuffle_pd(
+        _mm_castsi128_pd(t1), _mm_castsi128_pd(t2), 1));
 
     // RCON 0x80
     t3 = _mm_aeskeygenassist_si128(t2, 0x80);
