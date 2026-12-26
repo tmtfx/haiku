@@ -681,6 +681,17 @@ aesni_process_gcm(BCryptoRequest* request)
         }
         process_block(len_blk_accel, 16);
 
+        // Riconvertiamo l'accumulatore dal dominio "naturale" PCLMULQDQ al
+        // dominio normale (byte GCM) PRIMA di XORarlo con S0 (che e' gia' in
+        // formato normale) -- mm_bit_reverse e' un'involuzione, la stessa
+        // funzione usata per entrare nel dominio serve anche per uscirne.
+        // Omesso per errore nella prima stesura: l'harness di verifica
+        // isolato faceva questo passo esplicitamente, il codice portato qui
+        // no, producendo un tag sbagliato nonostante la matematica GHASH di
+        // base fosse corretta (verificato su hardware reale). Vedi
+        // CRYPTO_AUDIT.md.
+        acc = mm_bit_reverse(acc);
+
         // --- TAG: XOR con E(K, J0) ---
         aesni_encrypt_block_xmm(ctx, j0, s0);
         __m128i tag_res = _mm_xor_si128(acc, _mm_loadu_si128((__m128i*)s0));
