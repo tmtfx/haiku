@@ -393,14 +393,20 @@ soft_aes_zero(SoftAESContext* ctx)
     secure_memzero(ctx, sizeof(*ctx));
 }
 
-void 
+void
 soft_aes_ctr_update(SoftAESContext* ctx, uint8* counter, const uint8* in, uint8* out, size_t len)
 {
     uint8 keystream[16];
     for (size_t i = 0; i < len; i += 16) {
         soft_aes_encrypt_block(ctx, counter, keystream); // Cifra il counter
-        for (int j = 0; j < 16; j++) out[i+j] = in[i+j] ^ keystream[j]; // XOR
-        
+
+        // Blocco finale parziale: NON scrivere/leggere oltre len, altrimenti
+        // si sfora il buffer del chiamante (dimensionato esattamente su len,
+        // non arrotondato a multiplo di 16) -- trovato con CryptoVerifyOpenSSL
+        // su lunghezze non allineate (es. 1000 byte), vedi CRYPTO_AUDIT.md.
+        size_t chunk = (len - i < 16) ? (len - i) : 16;
+        for (size_t j = 0; j < chunk; j++) out[i+j] = in[i+j] ^ keystream[j]; // XOR
+
         // Incrementa solo gli ultimi 32 bit (standard GCM)
         for (int j = 15; j >= 12; j--) {
             if (++counter[j] != 0) break;
