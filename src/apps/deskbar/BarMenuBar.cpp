@@ -171,7 +171,7 @@ TBarMenuBar::TBarMenuBar(BRect frame, const char* name, TBarView* barView)
 
         BMessage archiveMessage;
         // 2. Unflatten del buffer grezzo
-        status_t status = archiveMessage.Unflatten((const char*)data);
+        status_t status = archiveMessage.Unflatten(data, dataSize);
         if (status != B_OK) {
             log_team(LOG_ERR, "TBarMenuBar: Unflatten del BMessage fallito! Errore: %s", strerror(status));
         } else {
