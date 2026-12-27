@@ -35,6 +35,7 @@
 
 #include <crypto/BCrypto.h>
 #include <crypto/BCryptoDefs.h>
+#include <crypto/BCryptoEngineSettings.h>
 
 #include <openssl/evp.h>
 #include <openssl/rsa.h>
@@ -1207,52 +1208,60 @@ KeyStoreServer::_GetOrAskSessionPassword()
 									size_t plainBufSize = cipherLen32;
 									uint8* plain = new(std::nothrow) uint8[plainBufSize];
 									if (plain != NULL) {
-#ifndef IS_PIRATI_BUILD
-										EVP_CIPHER_CTX* ctx = EVP_CIPHER_CTX_new();
-										int len = 0;
-										int plainLen = 0;
-										bool decryptOk = false;
+#ifdef IS_PIRATI_BUILD
+										bool useOpenSSL = bcrypto_runtime_use_openssl();
+#else
+										bool useOpenSSL = true;
+#endif
+										if (useOpenSSL) {
+											EVP_CIPHER_CTX* ctx = EVP_CIPHER_CTX_new();
+											int len = 0;
+											int plainLen = 0;
+											bool decryptOk = false;
 
-										if (ctx != NULL
-											&& EVP_DecryptInit_ex(ctx, EVP_aes_256_cbc(), NULL, keyBuf, iv) == 1) {
-											EVP_CIPHER_CTX_set_padding(ctx, 1);
-											if (EVP_DecryptUpdate(ctx, plain, &len, cipher, (int)cipherLen32) == 1) {
-												plainLen = len;
-												if (EVP_DecryptFinal_ex(ctx, plain + len, &len) == 1) {
-													plainLen += len;
-													decryptOk = true;
+											if (ctx != NULL
+												&& EVP_DecryptInit_ex(ctx, EVP_aes_256_cbc(), NULL, keyBuf, iv) == 1) {
+												EVP_CIPHER_CTX_set_padding(ctx, 1);
+												if (EVP_DecryptUpdate(ctx, plain, &len, cipher, (int)cipherLen32) == 1) {
+													plainLen = len;
+													if (EVP_DecryptFinal_ex(ctx, plain + len, &len) == 1) {
+														plainLen += len;
+														decryptOk = true;
+													}
 												}
 											}
+
+											if (ctx != NULL)
+												EVP_CIPHER_CTX_free(ctx);
+
+											secure_memzero_server(keyBuf, sizeof(keyBuf));
+
+											if (decryptOk && plainLen >= 0) {
+												fingerprintCandidate.SetTo((const char*)plain, plainLen);
+												haveFingerprintCandidate = true;
+											}
 										}
+#ifdef IS_PIRATI_BUILD
+										else {
+											// keystore.settings non chiede OpenSSL:
+											// BCrypto e' il motore reale (stesso
+											// algoritmo/padding gia' verificato
+											// identico a OpenSSL byte-per-byte).
+											BCrypto crypto;
+											crypto.SetAlgorithm(B_CRYPTO_AES);
+											crypto.SetMode(B_CRYPTO_MODE_CBC);
+											crypto.SetPadding(true, B_CRYPTO_PKCS7);
 
-										if (ctx != NULL)
-											EVP_CIPHER_CTX_free(ctx);
-
-										secure_memzero_server(keyBuf, sizeof(keyBuf));
-
-										if (decryptOk && plainLen >= 0) {
-											fingerprintCandidate.SetTo((const char*)plain, plainLen);
-											haveFingerprintCandidate = true;
-										}
-#else
-										// IS_PIRATI_BUILD: BCrypto e' il motore
-										// reale (stesso algoritmo/padding gia'
-										// verificato identico a OpenSSL
-										// byte-per-byte, vedi Keyring.cpp).
-										BCrypto crypto;
-										crypto.SetAlgorithm(B_CRYPTO_AES);
-										crypto.SetMode(B_CRYPTO_MODE_CBC);
-										crypto.SetPadding(true, B_CRYPTO_PKCS7);
-
-										ssize_t plainLen = crypto.Decrypt(keyBuf,
-											32, iv, sizeof(iv), cipher,
-											cipherLen32, plain, plainBufSize);
-										secure_memzero_server(keyBuf,
-											sizeof(keyBuf));
-										if (plainLen >= 0) {
-											fingerprintCandidate.SetTo(
-												(const char*)plain, plainLen);
-											haveFingerprintCandidate = true;
+											ssize_t plainLen = crypto.Decrypt(keyBuf,
+												32, iv, sizeof(iv), cipher,
+												cipherLen32, plain, plainBufSize);
+											secure_memzero_server(keyBuf,
+												sizeof(keyBuf));
+											if (plainLen >= 0) {
+												fingerprintCandidate.SetTo(
+													(const char*)plain, plainLen);
+												haveFingerprintCandidate = true;
+											}
 										}
 #endif
 										secure_memzero_server(plain, plainBufSize);
@@ -1731,32 +1740,40 @@ KeyStoreServer::_EnableFingerprintUnlock(const int32* sequence,
 	int cipherLen = 0;
 	bool encryptOk = false;
 
-#ifndef IS_PIRATI_BUILD
-	EVP_CIPHER_CTX* ctx = EVP_CIPHER_CTX_new();
-	if (ctx == NULL) {
-		secure_memzero_server(key, sizeof(key));
-		delete[] cipher;
-		return B_NO_MEMORY;
-	}
+#ifdef IS_PIRATI_BUILD
+	bool useOpenSSL = bcrypto_runtime_use_openssl();
+#else
+	bool useOpenSSL = true;
+#endif
 
-	int len = 0;
+	if (useOpenSSL) {
+		EVP_CIPHER_CTX* ctx = EVP_CIPHER_CTX_new();
+		if (ctx == NULL) {
+			secure_memzero_server(key, sizeof(key));
+			delete[] cipher;
+			return B_NO_MEMORY;
+		}
 
-	if (EVP_EncryptInit_ex(ctx, EVP_aes_256_cbc(), NULL, key, iv) == 1) {
-		EVP_CIPHER_CTX_set_padding(ctx, 1);
-		if (EVP_EncryptUpdate(ctx, cipher, &len, plainPtr, plainLen) == 1) {
-			cipherLen = len;
-			if (EVP_EncryptFinal_ex(ctx, cipher + len, &len) == 1) {
-				cipherLen += len;
-				encryptOk = true;
+		int len = 0;
+
+		if (EVP_EncryptInit_ex(ctx, EVP_aes_256_cbc(), NULL, key, iv) == 1) {
+			EVP_CIPHER_CTX_set_padding(ctx, 1);
+			if (EVP_EncryptUpdate(ctx, cipher, &len, plainPtr, plainLen) == 1) {
+				cipherLen = len;
+				if (EVP_EncryptFinal_ex(ctx, cipher + len, &len) == 1) {
+					cipherLen += len;
+					encryptOk = true;
+				}
 			}
 		}
-	}
 
-	EVP_CIPHER_CTX_free(ctx);
-#else
-	// IS_PIRATI_BUILD: BCrypto e' il motore reale (stesso algoritmo/padding
-	// gia' verificato identico a OpenSSL byte-per-byte, vedi Keyring.cpp).
-	{
+		EVP_CIPHER_CTX_free(ctx);
+	}
+#ifdef IS_PIRATI_BUILD
+	else {
+		// keystore.settings non chiede OpenSSL: BCrypto e' il motore
+		// reale (stesso algoritmo/padding gia' verificato identico a
+		// OpenSSL byte-per-byte, vedi Keyring.cpp).
 		crypto.SetAlgorithm(B_CRYPTO_AES);
 		crypto.SetMode(B_CRYPTO_MODE_CBC);
 		crypto.SetPadding(true, B_CRYPTO_PKCS7);
@@ -2134,23 +2151,30 @@ KeyStoreServer::_DecryptMasterPrivateKey()
 
 	uint8_t aesKey[32];
 
-#ifndef IS_PIRATI_BUILD
-	unsigned int mdLen = 0;
-
-	// Primo round
-	EVP_Digest(kdfInput, inputLen, aesKey, &mdLen, EVP_sha256(), NULL);
-	secure_memzero_server(kdfInput, inputLen);
-	delete[] kdfInput;
-
-	// Restanti 999 round
-	for (int i = 1; i < 1000; i++) {
-		EVP_Digest(aesKey, 32, aesKey, &mdLen, EVP_sha256(), NULL);
-	}
+#ifdef IS_PIRATI_BUILD
+	bool useOpenSSLForKdf = bcrypto_runtime_use_openssl();
 #else
-	// IS_PIRATI_BUILD: stesso KDF (SHA-256 x1000) con BCrypto come motore
-	// reale -- identico pattern gia' usato in Keyring.cpp::derive_key() e
-	// nell'installer.
-	{
+	bool useOpenSSLForKdf = true;
+#endif
+
+	if (useOpenSSLForKdf) {
+		unsigned int mdLen = 0;
+
+		// Primo round
+		EVP_Digest(kdfInput, inputLen, aesKey, &mdLen, EVP_sha256(), NULL);
+		secure_memzero_server(kdfInput, inputLen);
+		delete[] kdfInput;
+
+		// Restanti 999 round
+		for (int i = 1; i < 1000; i++) {
+			EVP_Digest(aesKey, 32, aesKey, &mdLen, EVP_sha256(), NULL);
+		}
+	}
+#ifdef IS_PIRATI_BUILD
+	else {
+		// keystore.settings non chiede OpenSSL: stesso KDF (SHA-256 x1000)
+		// con BCrypto come motore reale -- identico pattern gia' usato in
+		// Keyring.cpp::derive_key() e nell'installer.
 		BCrypto kdfCrypto;
 		if (kdfCrypto.InitCheck() != B_OK) {
 			secure_memzero_server(kdfInput, inputLen);
@@ -2215,32 +2239,40 @@ KeyStoreServer::_DecryptMasterPrivateKey()
 
 	int privLen = 0;
 
-#ifndef IS_PIRATI_BUILD
-	// --- DECIFRATURA DIRETTA CON EVP DI OPENSSL ---
-	EVP_CIPHER_CTX* ctx = EVP_CIPHER_CTX_new();
-	int len = 0;
-
-	EVP_DecryptInit_ex(ctx, EVP_aes_256_cbc(), NULL, aesKey, iv);
-	// Abilitiamo il padding PKCS7 nativo di OpenSSL
-	EVP_CIPHER_CTX_set_padding(ctx, 1);
-
-	if (EVP_DecryptUpdate(ctx, privDer, &len, encPriv, encPrivLen) != 1) {
-		LogDebug("[DEBUG] Errore in DecryptUpdate\n");
-	}
-	privLen = len;
-
-	if (EVP_DecryptFinal_ex(ctx, privDer + len, &len) != 1) {
-		LogDebug("[DEBUG] Errore in DecryptFinal (Padding non valido! Chiave errata?)\n");
-		privLen = -1;
-	} else {
-		privLen += len;
-	}
-
-	EVP_CIPHER_CTX_free(ctx);
+#ifdef IS_PIRATI_BUILD
+	bool useOpenSSLForPriv = bcrypto_runtime_use_openssl();
 #else
-	// IS_PIRATI_BUILD: BCrypto e' il motore reale (stesso algoritmo/padding
-	// gia' verificato identico a OpenSSL byte-per-byte, vedi Keyring.cpp).
-	{
+	bool useOpenSSLForPriv = true;
+#endif
+
+	if (useOpenSSLForPriv) {
+		// --- DECIFRATURA DIRETTA CON EVP DI OPENSSL ---
+		EVP_CIPHER_CTX* ctx = EVP_CIPHER_CTX_new();
+		int len = 0;
+
+		EVP_DecryptInit_ex(ctx, EVP_aes_256_cbc(), NULL, aesKey, iv);
+		// Abilitiamo il padding PKCS7 nativo di OpenSSL
+		EVP_CIPHER_CTX_set_padding(ctx, 1);
+
+		if (EVP_DecryptUpdate(ctx, privDer, &len, encPriv, encPrivLen) != 1) {
+			LogDebug("[DEBUG] Errore in DecryptUpdate\n");
+		}
+		privLen = len;
+
+		if (EVP_DecryptFinal_ex(ctx, privDer + len, &len) != 1) {
+			LogDebug("[DEBUG] Errore in DecryptFinal (Padding non valido! Chiave errata?)\n");
+			privLen = -1;
+		} else {
+			privLen += len;
+		}
+
+		EVP_CIPHER_CTX_free(ctx);
+	}
+#ifdef IS_PIRATI_BUILD
+	else {
+		// keystore.settings non chiede OpenSSL: BCrypto e' il motore
+		// reale (stesso algoritmo/padding gia' verificato identico a
+		// OpenSSL byte-per-byte, vedi Keyring.cpp).
 		BCrypto crypto;
 		if (crypto.InitCheck() == B_OK) {
 			crypto.SetAlgorithm(B_CRYPTO_AES);

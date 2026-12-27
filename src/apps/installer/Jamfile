@@ -1,5 +1,8 @@
 SubDir HAIKU_TOP src apps installer ;
 
+SubDirCcFlags -DIS_PIRATI_BUILD ;
+SubDirC++Flags -DIS_PIRATI_BUILD ;
+
 UsePrivateHeaders app interface shared storage tracker ;
 UsePrivateSystemHeaders ;
 UsePublicHeaders crypto support ;

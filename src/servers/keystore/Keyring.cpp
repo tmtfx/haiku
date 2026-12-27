@@ -12,6 +12,7 @@
 
 #include <crypto/BCrypto.h>
 #include <crypto/BCryptoDefs.h>
+#include <crypto/BCryptoEngineSettings.h>
 
 #include <openssl/evp.h>
 
@@ -848,33 +849,40 @@ Keyring::_EncryptToFlatBuffer()
 		int cipherLen = 0;
 		bool encryptOk = false;
 
-#ifndef IS_PIRATI_BUILD
-		EVP_CIPHER_CTX* ctx = EVP_CIPHER_CTX_new();
-		if (ctx == NULL) {
-			secure_memzero(key, sizeof(key));
-			delete[] cipher;
-			return B_NO_MEMORY;
-		}
+#ifdef IS_PIRATI_BUILD
+		bool useOpenSSL = bcrypto_runtime_use_openssl();
+#else
+		bool useOpenSSL = true; // build stock: BCrypto non disponibile
+#endif
 
-		int len = 0;
+		if (useOpenSSL) {
+			EVP_CIPHER_CTX* ctx = EVP_CIPHER_CTX_new();
+			if (ctx == NULL) {
+				secure_memzero(key, sizeof(key));
+				delete[] cipher;
+				return B_NO_MEMORY;
+			}
 
-		if (EVP_EncryptInit_ex(ctx, EVP_aes_256_cbc(), NULL, key, iv) == 1) {
-			EVP_CIPHER_CTX_set_padding(ctx, 1);
-			if (EVP_EncryptUpdate(ctx, cipher, &len, plainPtr, (int)plainLen) == 1) {
-				cipherLen = len;
-				if (EVP_EncryptFinal_ex(ctx, cipher + len, &len) == 1) {
-					cipherLen += len;
-					encryptOk = true;
+			int len = 0;
+
+			if (EVP_EncryptInit_ex(ctx, EVP_aes_256_cbc(), NULL, key, iv) == 1) {
+				EVP_CIPHER_CTX_set_padding(ctx, 1);
+				if (EVP_EncryptUpdate(ctx, cipher, &len, plainPtr, (int)plainLen) == 1) {
+					cipherLen = len;
+					if (EVP_EncryptFinal_ex(ctx, cipher + len, &len) == 1) {
+						cipherLen += len;
+						encryptOk = true;
+					}
 				}
 			}
-		}
 
-		EVP_CIPHER_CTX_free(ctx);
-#else
-		// IS_PIRATI_BUILD: BCrypto e' il motore reale, non solo un
-		// confronto. Stesso algoritmo/padding gia' verificato identico a
-		// OpenSSL byte-per-byte nella build stock (vedi il ramo sopra).
-		{
+			EVP_CIPHER_CTX_free(ctx);
+		}
+#ifdef IS_PIRATI_BUILD
+		else {
+			// keystore.settings non chiede OpenSSL: BCrypto e' il motore
+			// reale, non solo un confronto. Stesso algoritmo/padding gia'
+			// verificato identico a OpenSSL byte-per-byte.
 			BCrypto bc;
 			if (bc.InitCheck() == B_OK) {
 				bc.SetAlgorithm(B_CRYPTO_AES);
@@ -887,8 +895,7 @@ Keyring::_EncryptToFlatBuffer()
 					cipherLen = (int)bcLen;
 					encryptOk = true;
 					debug_printf("[BCRYPTO] Keyring::_EncryptToFlatBuffer(\"%s\"): "
-						"motore BCrypto (IS_PIRATI_BUILD), %ld byte\n",
-						fName.String(), (long)bcLen);
+						"motore BCrypto, %ld byte\n", fName.String(), (long)bcLen);
 				} else {
 					debug_printf("[BCRYPTO] Keyring Encrypt fallito: "
 						"status=%ld\n", (long)bcLen);
@@ -1002,35 +1009,42 @@ Keyring::_DecryptFromFlatBuffer()
 		int plainLen = 0;
 		bool decryptOk = false;
 
-#ifndef IS_PIRATI_BUILD
-		EVP_CIPHER_CTX* ctx = EVP_CIPHER_CTX_new();
-		if (ctx == NULL) {
-			secure_memzero(key, sizeof(key));
-			secure_memzero(cipher, cipherLen32);
-			delete[] cipher;
-			delete[] plain;
-			return B_NO_MEMORY;
-		}
+#ifdef IS_PIRATI_BUILD
+		bool useOpenSSL = bcrypto_runtime_use_openssl();
+#else
+		bool useOpenSSL = true; // build stock: BCrypto non disponibile
+#endif
 
-		int len = 0;
+		if (useOpenSSL) {
+			EVP_CIPHER_CTX* ctx = EVP_CIPHER_CTX_new();
+			if (ctx == NULL) {
+				secure_memzero(key, sizeof(key));
+				secure_memzero(cipher, cipherLen32);
+				delete[] cipher;
+				delete[] plain;
+				return B_NO_MEMORY;
+			}
 
-		if (EVP_DecryptInit_ex(ctx, EVP_aes_256_cbc(), NULL, key, iv) == 1) {
-			EVP_CIPHER_CTX_set_padding(ctx, 1);
-			if (EVP_DecryptUpdate(ctx, plain, &len, cipher, (int)cipherLen32) == 1) {
-				plainLen = len;
-				if (EVP_DecryptFinal_ex(ctx, plain + len, &len) == 1) {
-					plainLen += len;
-					decryptOk = true;
+			int len = 0;
+
+			if (EVP_DecryptInit_ex(ctx, EVP_aes_256_cbc(), NULL, key, iv) == 1) {
+				EVP_CIPHER_CTX_set_padding(ctx, 1);
+				if (EVP_DecryptUpdate(ctx, plain, &len, cipher, (int)cipherLen32) == 1) {
+					plainLen = len;
+					if (EVP_DecryptFinal_ex(ctx, plain + len, &len) == 1) {
+						plainLen += len;
+						decryptOk = true;
+					}
 				}
 			}
-		}
 
-		EVP_CIPHER_CTX_free(ctx);
-#else
-		// IS_PIRATI_BUILD: BCrypto e' il motore reale, non solo un
-		// confronto. Stesso algoritmo/padding gia' verificato identico a
-		// OpenSSL byte-per-byte nella build stock (vedi il ramo sopra).
-		{
+			EVP_CIPHER_CTX_free(ctx);
+		}
+#ifdef IS_PIRATI_BUILD
+		else {
+			// keystore.settings non chiede OpenSSL: BCrypto e' il motore
+			// reale, non solo un confronto. Stesso algoritmo/padding gia'
+			// verificato identico a OpenSSL byte-per-byte.
 			BCrypto bc;
 			if (bc.InitCheck() == B_OK) {
 				bc.SetAlgorithm(B_CRYPTO_AES);
@@ -1043,8 +1057,7 @@ Keyring::_DecryptFromFlatBuffer()
 					plainLen = (int)bcLen;
 					decryptOk = true;
 					debug_printf("[BCRYPTO] Keyring::_DecryptFromFlatBuffer(\"%s\"): "
-						"motore BCrypto (IS_PIRATI_BUILD), %ld byte\n",
-						fName.String(), (long)bcLen);
+						"motore BCrypto, %ld byte\n", fName.String(), (long)bcLen);
 				} else {
 					debug_printf("[BCRYPTO] Keyring Decrypt fallito: "
 						"status=%ld\n", (long)bcLen);

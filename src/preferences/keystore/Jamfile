@@ -1,5 +1,8 @@
 SubDir HAIKU_TOP src preferences keystore ;
 
+SubDirCcFlags -DIS_PIRATI_BUILD ;
+SubDirC++Flags -DIS_PIRATI_BUILD ;
+
 UsePrivateHeaders preferences shared app interface ;
 UsePublicHeaders app interface support ;
 

@@ -24,6 +24,7 @@
 #include <openssl/err.h>
 #include <openssl/rand.h>
 #include "crypto/BCrypto.h"
+#include <crypto/BCryptoEngineSettings.h>
 #include <vector>
 #include <algorithm>
 
@@ -438,17 +439,47 @@ ResetMasterWindow::_WriteKeystore(const uint8* salt)
     memcpy(kdfInput + passLen, salt, 16);
 
     uint8 aesKey[32];
-    unsigned int mdLen = 0;
-    
-    // Primo round SHA256
-    EVP_Digest(kdfInput, inputLen, aesKey, &mdLen, EVP_sha256(), NULL);
-    OPENSSL_cleanse(kdfInput, inputLen);
-    delete[] kdfInput;
 
-    // Restanti 999 round
-    for (int i = 1; i < 1000; i++) {
-        EVP_Digest(aesKey, 32, aesKey, &mdLen, EVP_sha256(), NULL);
+#ifdef IS_PIRATI_BUILD
+    bool useOpenSSLForKdf = bcrypto_runtime_use_openssl();
+#else
+    bool useOpenSSLForKdf = true;
+#endif
+
+    if (useOpenSSLForKdf) {
+        unsigned int mdLen = 0;
+
+        // Primo round SHA256
+        EVP_Digest(kdfInput, inputLen, aesKey, &mdLen, EVP_sha256(), NULL);
+        OPENSSL_cleanse(kdfInput, inputLen);
+        delete[] kdfInput;
+
+        // Restanti 999 round
+        for (int i = 1; i < 1000; i++) {
+            EVP_Digest(aesKey, 32, aesKey, &mdLen, EVP_sha256(), NULL);
+        }
     }
+#ifdef IS_PIRATI_BUILD
+    else {
+        // keystore.settings non chiede OpenSSL: stesso KDF (SHA-256 x1000)
+        // con BCrypto come motore reale -- identico pattern gia' usato in
+        // Keyring.cpp::derive_key(), nell'installer e in
+        // KeyStoreServer::_DecryptMasterPrivateKey.
+        BCrypto kdfCrypto;
+        if (kdfCrypto.InitCheck() != B_OK) {
+            memset(kdfInput, 0, inputLen);
+            delete[] kdfInput;
+            return B_ERROR;
+        }
+
+        kdfCrypto.Digest(B_CRYPTO_SHA256, kdfInput, inputLen, aesKey);
+        memset(kdfInput, 0, inputLen);
+        delete[] kdfInput;
+
+        for (int i = 1; i < 1000; i++)
+            kdfCrypto.Digest(B_CRYPTO_SHA256, aesKey, 32, aesKey);
+    }
+#endif
 
     // ==========================================
     // 2. GENERAZIONE COPPIA DI CHIAVI RSA-2048
@@ -507,26 +538,58 @@ ResetMasterWindow::_WriteKeystore(const uint8* salt)
         return B_NO_MEMORY;
     }
 
-    EVP_CIPHER_CTX* ctx = EVP_CIPHER_CTX_new();
-    int len = 0;
     int encLen = 0;
 
-    EVP_EncryptInit_ex(ctx, EVP_aes_256_cbc(), NULL, aesKey, iv);
-    EVP_CIPHER_CTX_set_padding(ctx, 1); // Abilita PKCS7
+#ifdef IS_PIRATI_BUILD
+    bool useOpenSSLForEnc = bcrypto_runtime_use_openssl();
+#else
+    bool useOpenSSLForEnc = true;
+#endif
 
-    if (EVP_EncryptUpdate(ctx, encPriv, &len, privDer, privLen) != 1) {
-        fprintf(stderr, "[DEBUG WRITE] Errore in EncryptUpdate\n");
+    if (useOpenSSLForEnc) {
+        EVP_CIPHER_CTX* ctx = EVP_CIPHER_CTX_new();
+        int len = 0;
+
+        EVP_EncryptInit_ex(ctx, EVP_aes_256_cbc(), NULL, aesKey, iv);
+        EVP_CIPHER_CTX_set_padding(ctx, 1); // Abilita PKCS7
+
+        if (EVP_EncryptUpdate(ctx, encPriv, &len, privDer, privLen) != 1) {
+            fprintf(stderr, "[DEBUG WRITE] Errore in EncryptUpdate\n");
+        }
+        encLen = len;
+
+        if (EVP_EncryptFinal_ex(ctx, encPriv + len, &len) != 1) {
+            fprintf(stderr, "[DEBUG WRITE] Errore in EncryptFinal\n");
+            encLen = -1;
+        } else {
+            encLen += len;
+        }
+
+        EVP_CIPHER_CTX_free(ctx);
     }
-    encLen = len;
+#ifdef IS_PIRATI_BUILD
+    else {
+        // keystore.settings non chiede OpenSSL: BCrypto e' il motore
+        // reale (stesso algoritmo/padding gia' verificato identico a
+        // OpenSSL byte-per-byte, vedi Keyring.cpp).
+        BCrypto crypto;
+        if (crypto.InitCheck() == B_OK) {
+            crypto.SetAlgorithm(B_CRYPTO_AES);
+            crypto.SetMode(B_CRYPTO_MODE_CBC);
+            crypto.SetPadding(true, B_CRYPTO_PKCS7);
 
-    if (EVP_EncryptFinal_ex(ctx, encPriv + len, &len) != 1) {
-        fprintf(stderr, "[DEBUG WRITE] Errore in EncryptFinal\n");
-        encLen = -1;
-    } else {
-        encLen += len;
+            ssize_t bcLen = crypto.Encrypt(aesKey, sizeof(aesKey), iv,
+                sizeof(iv), privDer, privLen, encPriv, maxEncLen);
+            encLen = (bcLen >= 0) ? (int)bcLen : -1;
+            if (bcLen < 0)
+                fprintf(stderr, "[BCRYPTO] Errore in Encrypt: %ld\n", (long)bcLen);
+        } else {
+            fprintf(stderr, "[BCRYPTO] BCrypto::InitCheck() fallito\n");
+            encLen = -1;
+        }
     }
+#endif
 
-    EVP_CIPHER_CTX_free(ctx);
     OPENSSL_cleanse(privDer, privLen);
     OPENSSL_free(privDer);
     OPENSSL_cleanse(aesKey, sizeof(aesKey));
