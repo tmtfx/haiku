@@ -4,7 +4,11 @@
  */
 #include "KeyStoreWindow.h"
 #include "ResetMasterWindow.h"
-#include <Button.h>
+#include "AddPasswordWindow.h"
+#include "AddKeyWindow.h"
+#include <MenuBar.h>
+#include <Menu.h>
+#include <MenuItem.h>
 #include <TextView.h>
 #include <ScrollView.h>
 #include <LayoutBuilder.h>
@@ -22,6 +26,8 @@ static const uint32 MSG_KEY_SELECTED       = 'YSEL';
 static const uint32 MSG_RESET_MASTER_PASS  = 'RSMP';
 static const uint32 MSG_LOCK_KEYRING       = 'LCKR';
 static const uint32 MSG_REMOVE_KEY         = 'RMKY';
+static const uint32 MSG_SET_PASSWORD       = 'ADDP';
+static const uint32 MSG_ADD_KEY            = 'ADDK';
 
 KeyItem::KeyItem(const BPasswordKey& key)
     : BStringItem("")
@@ -59,6 +65,38 @@ KeyStoreWindow::KeyStoreWindow()
       fKeysList(NULL),
       fDetailsView(NULL)
 {
+    // Menu bar
+    BMenuBar* menuBar = new BMenuBar("menu_bar");
+
+    BMenu* fileMenu = new BMenu(B_TRANSLATE("File"));
+    fileMenu->AddItem(new BMenuItem(B_TRANSLATE("Reset Master Password" B_UTF8_ELLIPSIS),
+        new BMessage(MSG_RESET_MASTER_PASS)));
+    fileMenu->AddSeparatorItem();
+    fileMenu->AddItem(new BMenuItem(B_TRANSLATE("Quit"),
+        new BMessage(B_QUIT_REQUESTED), 'Q'));
+    menuBar->AddItem(fileMenu);
+
+    BMenu* keyringMenu = new BMenu(B_TRANSLATE("Keyring"));
+    fLockKeyringItem = new BMenuItem(B_TRANSLATE("Lock Keyring"),
+        new BMessage(MSG_LOCK_KEYRING));
+    keyringMenu->AddItem(fLockKeyringItem);
+    fSetPasswordItem = new BMenuItem(B_TRANSLATE("Set Keyring Password" B_UTF8_ELLIPSIS),
+        new BMessage(MSG_SET_PASSWORD));
+    keyringMenu->AddItem(fSetPasswordItem);
+    keyringMenu->AddSeparatorItem();
+    fAddKeyItem = new BMenuItem(B_TRANSLATE("Add Key" B_UTF8_ELLIPSIS),
+        new BMessage(MSG_ADD_KEY));
+    keyringMenu->AddItem(fAddKeyItem);
+    fRemoveKeyItem = new BMenuItem(B_TRANSLATE("Remove Key"),
+        new BMessage(MSG_REMOVE_KEY));
+    keyringMenu->AddItem(fRemoveKeyItem);
+    menuBar->AddItem(keyringMenu);
+
+    fLockKeyringItem->SetEnabled(false);
+    fSetPasswordItem->SetEnabled(false);
+    fAddKeyItem->SetEnabled(false);
+    fRemoveKeyItem->SetEnabled(false);
+
     // Listview Portachiavi (Sinistra)
     fKeyringsList = new BListView("keyrings_list", B_SINGLE_SELECTION_LIST);
     fKeyringsList->SetSelectionMessage(new BMessage(MSG_KEYRING_SELECTED));
@@ -74,31 +112,17 @@ KeyStoreWindow::KeyStoreWindow()
     fDetailsView->MakeEditable(false);
     fDetailsScroll = new BScrollView("details_scroll", fDetailsView, B_WILL_DRAW, false, true);
 
-    // Pulsanti
-    fResetMasterButton = new BButton("reset_master", B_TRANSLATE("Reset Master Password" B_UTF8_ELLIPSIS),
-        new BMessage(MSG_RESET_MASTER_PASS));
-    fLockKeyringButton = new BButton("lock_keyring", B_TRANSLATE("Lock Keyring"),
-        new BMessage(MSG_LOCK_KEYRING));
-    fRemoveKeyButton = new BButton("remove_key", B_TRANSLATE("Remove Key"),
-        new BMessage(MSG_REMOVE_KEY));
-
-    fLockKeyringButton->SetEnabled(false);
-    fRemoveKeyButton->SetEnabled(false);
-
     // Costruzione del Layout con BLayoutBuilder
-    BLayoutBuilder::Group<>(this, B_HORIZONTAL, 10)
-        .SetInsets(10)
-        .AddGroup(B_VERTICAL, 10, 1) // Lato Sinistro: Portachiavi
-            .Add(fKeyringsScroll)
-            .Add(fResetMasterButton)
-        .End()
-        .AddGroup(B_VERTICAL, 10, 2) // Lato Destro: Chiavi & Dettagli
-            .Add(fKeysScroll, 3)
-            .Add(fDetailsScroll, 2)
-            .AddGroup(B_HORIZONTAL, 10)
-                .AddGlue()
-                .Add(fLockKeyringButton)
-                .Add(fRemoveKeyButton)
+    BLayoutBuilder::Group<>(this, B_VERTICAL, 0)
+        .Add(menuBar)
+        .AddGroup(B_HORIZONTAL, 10)
+            .SetInsets(10)
+            .AddGroup(B_VERTICAL, 10, 1) // Lato Sinistro: Portachiavi
+                .Add(fKeyringsScroll)
+            .End()
+            .AddGroup(B_VERTICAL, 10, 2) // Lato Destro: Chiavi & Dettagli
+                .Add(fKeysScroll, 3)
+                .Add(fDetailsScroll, 2)
             .End()
         .End()
     .End();
@@ -130,6 +154,12 @@ void KeyStoreWindow::MessageReceived(BMessage* msg)
         case MSG_REMOVE_KEY:
             _RemoveSelectedKey();
             break;
+        case MSG_SET_PASSWORD:
+            _SetSelectedKeyringPassword();
+            break;
+        case MSG_ADD_KEY:
+            _AddKeyToSelectedKeyring();
+            break;
         default:
             BWindow::MessageReceived(msg);
             break;
@@ -147,8 +177,10 @@ void KeyStoreWindow::_RefreshKeyrings()
     fKeyringsList->MakeEmpty();
     fKeysList->MakeEmpty();
     fDetailsView->SetText("");
-    fLockKeyringButton->SetEnabled(false);
-    fRemoveKeyButton->SetEnabled(false);
+    fLockKeyringItem->SetEnabled(false);
+    fSetPasswordItem->SetEnabled(false);
+    fAddKeyItem->SetEnabled(false);
+    fRemoveKeyItem->SetEnabled(false);
 
     BKeyStore store;
     uint32 cookie = 0;
@@ -169,11 +201,13 @@ void KeyStoreWindow::_RefreshKeys()
 {
     fKeysList->MakeEmpty();
     fDetailsView->SetText("");
-    fRemoveKeyButton->SetEnabled(false);
+    fRemoveKeyItem->SetEnabled(false);
 
     int32 selection = fKeyringsList->CurrentSelection();
     if (selection < 0) {
-        fLockKeyringButton->SetEnabled(false);
+        fLockKeyringItem->SetEnabled(false);
+        fSetPasswordItem->SetEnabled(false);
+        fAddKeyItem->SetEnabled(false);
         return;
     }
 
@@ -181,8 +215,7 @@ void KeyStoreWindow::_RefreshKeys()
     if (!item) return;
 
     // Assicurati che item->Name() restituisca il NOME REALE del keyring e non la traduzione
-    BString keyringName = item->Name(); 
-    //fLockKeyringButton->SetEnabled(true);
+    BString keyringName = item->Name();
 
     BKeyStore store;
     uint32 cookie = 0;
@@ -194,8 +227,16 @@ void KeyStoreWindow::_RefreshKeys()
 
     status_t err = B_OK;
     int32 count = 0;
-    
-    fLockKeyringButton->SetEnabled(store.IsKeyringUnlocked(keyringArg));
+
+    // SetUnlockKey()/AddEncryptedKey() sul server richiedono che il keyring
+    // sia già sbloccato (altrimenti forzerebbero un unlock al volo a metà
+    // dell'operazione), quindi queste voci hanno senso solo a quel punto.
+    // Vale anche per "Master": la sua unlock key è indipendente dalla
+    // Master Password (che cifra solo le B_PASSWORD_KEY).
+    bool unlocked = store.IsKeyringUnlocked(keyringArg);
+    fLockKeyringItem->SetEnabled(unlocked);
+    fSetPasswordItem->SetEnabled(unlocked);
+    fAddKeyItem->SetEnabled(unlocked);
 
     while (err == B_OK) {
     	err = store.GetNextKey(keyringArg, cookie, key);
@@ -215,7 +256,7 @@ void KeyStoreWindow::_RefreshKeys()
 void KeyStoreWindow::_UpdateKeyDetails()
 {
     fDetailsView->SetText("");
-    fRemoveKeyButton->SetEnabled(false);
+    fRemoveKeyItem->SetEnabled(false);
 
     int32 ringSel = fKeyringsList->CurrentSelection();
     int32 keySel = fKeysList->CurrentSelection();
@@ -225,7 +266,7 @@ void KeyStoreWindow::_UpdateKeyDetails()
     KeyItem* keyItem = dynamic_cast<KeyItem*>(fKeysList->ItemAt(keySel));
     if (!ringItem || !keyItem) return;
 
-    fRemoveKeyButton->SetEnabled(true);
+    fRemoveKeyItem->SetEnabled(true);
 
     const BKey& key = keyItem->Key();
     BString keyringName = ringItem->Name();
@@ -318,6 +359,36 @@ void KeyStoreWindow::_LockSelectedKeyring()
     }
 }
 
+void KeyStoreWindow::_SetSelectedKeyringPassword()
+{
+    int32 selection = fKeyringsList->CurrentSelection();
+    if (selection < 0) return;
+
+    KeyringItem* item = (KeyringItem*)fKeyringsList->ItemAt(selection);
+    if (!item) return;
+
+    BString keyringName = item->Name();
+    const char* keyringArg = (keyringName == B_TRANSLATE("Master")) ? "Master" : keyringName.String();
+
+    AddPasswordWindow* win = new AddPasswordWindow(this, keyringArg, keyringName.String());
+    win->Show();
+}
+
+void KeyStoreWindow::_AddKeyToSelectedKeyring()
+{
+    int32 selection = fKeyringsList->CurrentSelection();
+    if (selection < 0) return;
+
+    KeyringItem* item = (KeyringItem*)fKeyringsList->ItemAt(selection);
+    if (!item) return;
+
+    BString keyringName = item->Name();
+    const char* keyringArg = (keyringName == B_TRANSLATE("Master")) ? "Master" : keyringName.String();
+
+    AddKeyWindow* win = new AddKeyWindow(this, keyringArg, keyringName.String());
+    win->Show();
+}
+
 void KeyStoreWindow::_RemoveSelectedKey()
 {
     int32 ringSel = fKeyringsList->CurrentSelection();
@@ -335,7 +406,7 @@ void KeyStoreWindow::_RemoveSelectedKey()
     BAlert* alert = new BAlert(B_TRANSLATE("Confirm Delete"),
         B_TRANSLATE("Are you sure you want to permanently delete this key?"),
         B_TRANSLATE("Cancel"), B_TRANSLATE("Delete"), nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT);
-    
+
     if (alert->Go() == 1) {
         BKeyStore store;
         status_t err = store.RemoveKey(keyringArg, key);

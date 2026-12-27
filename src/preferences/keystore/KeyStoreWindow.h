@@ -10,7 +10,7 @@
 #include <StringItem.h>
 #include <Key.h>
 
-class BButton;
+class BMenuItem;
 class BTextView;
 class BScrollView;
 
@@ -45,6 +45,8 @@ private:
     void _UpdateKeyDetails();
     void _LockSelectedKeyring();
     void _RemoveSelectedKey();
+    void _SetSelectedKeyringPassword();
+    void _AddKeyToSelectedKeyring();
 
     BListView*   fKeyringsList;
     BScrollView* fKeyringsScroll;
@@ -55,9 +57,10 @@ private:
     BTextView*   fDetailsView;
     BScrollView* fDetailsScroll;
 
-    BButton*     fResetMasterButton;
-    BButton*     fLockKeyringButton;
-    BButton*     fRemoveKeyButton;
+    BMenuItem*   fLockKeyringItem;
+    BMenuItem*   fSetPasswordItem;
+    BMenuItem*   fAddKeyItem;
+    BMenuItem*   fRemoveKeyItem;
 };
 
 #endif // KEYSTORE_WINDOW_H

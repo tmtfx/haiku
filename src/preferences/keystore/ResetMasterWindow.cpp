@@ -142,11 +142,6 @@ void ResetMasterWindow::_OnReset()
     memset(salt, 0, sizeof(salt));
 
     if (err == B_OK) {
-        // Notifichiamo anche il daemon locale impostando la chiave attiva
-        BKeyStore store;
-        BPasswordKey key(password.String(), B_KEY_PURPOSE_KEYRING, "");
-        store.SetMasterUnlockKey(key);
-
         BAlert* alert = new BAlert(B_TRANSLATE("Success"),
             B_TRANSLATE("Master password reset and key pair regenerated successfully!"), B_TRANSLATE("OK"));
         alert->Go();

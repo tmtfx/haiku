@@ -16,6 +16,8 @@ Application KeyStore :
     KeyStoreApp.cpp
     KeyStoreWindow.cpp
     ResetMasterWindow.cpp
+    AddPasswordWindow.cpp
+    AddKeyWindow.cpp
     : be localestub [ TargetLibstdc++ ] [ TargetLibsupc++ ] shared $(cryptoLib) $(opensslLibs)
     : KeyStore.rdef
 ;
