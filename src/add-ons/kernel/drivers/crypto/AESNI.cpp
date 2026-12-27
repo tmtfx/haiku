@@ -33,8 +33,66 @@ secure_memzero(void* p, size_t s)
     volatile uint8* cp = (volatile uint8*)p;
     while (s--) *cp++ = 0;
 }
+
+// Diagnostica SMAP: legge EFLAGS.AC (bit 18, maschera 0x40000) dal core
+// corrente. Serve a verificare SE/QUANDO l'AC flag impostato da stac() (in
+// UserAccessExposer, nel chiamante) e' ancora attivo nel punto in cui
+// aesni_process_gcm tocca per la prima volta memoria utente vera (l'AAD).
+static inline uint64
+bcrypto_debug_read_ac()
+{
+    uint64 flags;
+    __asm__ __volatile__ ("pushfq; popq %0" : "=r" (flags));
+    return flags & 0x40000;
+}
+
+// Lo stac() fatto dal chiamante (UserAccessExposer in BCryptoCore.cpp,
+// prima di chiamare algo->Process()) non sopravvive in modo affidabile fino
+// a qui: tra l'ingresso di aesni_process_gcm e il punto in cui le
+// interruzioni vengono disabilitate, il codice fa ancora dprintf()/memalign()
+// che possono contendere un lock e prelazionare il thread -- e il
+// context-switch di Haiku non preserva EFLAGS.AC. Verificato empiricamente:
+// AC risultava 0x0 in modo intermittente proprio li' (vedi dprintf di
+// debug piu' sotto), causando "PANIC: SMAP violation" sulla lettura
+// dell'AAD. Fix: ri-armare stac QUI, subito dopo che le interruzioni sono
+// disabilitate (quindi dopo l'ultima operazione potenzialmente bloccante,
+// disable_interrupts()+bcrypto_save_regs() sono gia' avvenuti) e prima di
+// qualunque accesso a memoria utente -- da questo punto fino a clac()
+// nessun reschedule puo' avvenire (IF=0), quindi AC resta garantito attivo.
+static inline void
+bcrypto_stac_if_smap()
+{
+    if (bcrypto_has_smap())
+        __asm__ __volatile__ ("stac" : : : "cc");
+}
+
+static inline void
+bcrypto_clac_if_smap()
+{
+    if (bcrypto_has_smap())
+        __asm__ __volatile__ ("clac" : : : "cc");
+}
 //static ghash_multiply_func sGCMHashFunc = NULL;
 static bool ghash_accel=false;
+
+// --- BISEZIONE SMAP in aesni_process_gcm ---
+// Cambiare questo valore e ricompilare/riavviare per isolare il punto che
+// causa "PANIC: SMAP violation". Ogni checkpoint N esce con B_ERROR PRIMA
+// di eseguire il blocco N-esimo "a rischio" (accesso a memoria utente via
+// request->...). Se con sGcmBisectExit = N il KDL NON compare piu', il
+// colpevole e' nel blocco N (cioe' tra il checkpoint N e N+1). Se compare
+// ancora, il colpevole e' PRIMA o AL checkpoint N.
+//   1 = prima di qualsiasi lavoro (memalign ctx)
+//   2 = prima di disable_interrupts()/bcrypto_save_regs()
+//   3 = prima di aesni_expand_key() (prima lettura di request->key)
+//   4 = prima della cifratura di H (nessuna memoria utente coinvolta)
+//   5 = prima della lettura di request->iv (memcpy in j0)
+//   6 = prima della cifratura di S0 (nessuna memoria utente nuova)
+//   7 = prima di toccare l'AAD (request->aad) ed entrare nel branch
+//   8 = prima del loop sul payload (request->source[i]/destination[i])
+//   9 = prima della scrittura del tag su request->destination[...]
+//  10 = prima della verifica del tag letto da request->source[...] (decrypt)
+static const int sGcmBisectExit = 0; // bisezione disattivata: fix applicato, test completo
 
 static inline void
 aesni_increment_gcm_ctr(uint8 counter[16])
@@ -98,13 +156,25 @@ aesni_expand_key_192(AESNIContext& ctx, const uint8* key)
     t2 = _mm_loadl_epi64((const __m128i*)(key + 16));
 
     ctx.encRoundKeys[0] = t1;
+    // Salviamo subito il registro "basso" (W4,W5) cosi' com'e': dopo la
+    // prima aesni_192_assist() verra' mutato in place, e i suoi 64 bit alti
+    // diventano spazzatura (non corrispondono a nessuna parola di chiave
+    // valida -- derivazione verificata a mano contro FIPS-197). Il bug
+    // originale leggeva quegli alti 64 bit DOPO la mutazione invece che
+    // PRIMA, producendo round-key 1/4/7/10 sbagliate (da cui AES-192 rotto
+    // sia in cifratura che decifratura, con AES-128/256 invece corretti).
+    ctx.encRoundKeys[1] = t2;
 
     // RCON 0x01
     t3 = _mm_aeskeygenassist_si128(t2, 0x01);
     aesni_192_assist(&t1, &t2, t3);
-    ctx.encRoundKeys[1] = _mm_castpd_si128(_mm_move_sd(_mm_castsi128_pd(t2), _mm_castsi128_pd(t1)));
-    ctx.encRoundKeys[2] = _mm_shuffle_epi32(t1, 0x44);
-    ctx.encRoundKeys[2] = _mm_castpd_si128(_mm_move_sd(_mm_castsi128_pd(ctx.encRoundKeys[2]), _mm_castsi128_pd(t2)));
+    // shuffle_pd(..., 0) legge SOLO i 64 bit bassi di entrambi gli
+    // operandi (a[63:0], b[63:0]) -- mai gli alti, quindi la spazzatura
+    // in t2[127:64] non viene mai letta.
+    ctx.encRoundKeys[1] = _mm_castpd_si128(_mm_shuffle_pd(
+        _mm_castsi128_pd(ctx.encRoundKeys[1]), _mm_castsi128_pd(t1), 0));
+    ctx.encRoundKeys[2] = _mm_castpd_si128(_mm_shuffle_pd(
+        _mm_castsi128_pd(t1), _mm_castsi128_pd(t2), 1));
 
     // RCON 0x02
     t3 = _mm_aeskeygenassist_si128(t2, 0x02);
@@ -115,9 +185,10 @@ aesni_expand_key_192(AESNIContext& ctx, const uint8* key)
     // RCON 0x04
     t3 = _mm_aeskeygenassist_si128(t2, 0x04);
     aesni_192_assist(&t1, &t2, t3);
-    ctx.encRoundKeys[4] = _mm_castpd_si128(_mm_move_sd(_mm_castsi128_pd(t2), _mm_castsi128_pd(t1)));
-    ctx.encRoundKeys[5] = _mm_shuffle_epi32(t1, 0x44);
-    ctx.encRoundKeys[5] = _mm_castpd_si128(_mm_move_sd(_mm_castsi128_pd(ctx.encRoundKeys[5]), _mm_castsi128_pd(t2)));
+    ctx.encRoundKeys[4] = _mm_castpd_si128(_mm_shuffle_pd(
+        _mm_castsi128_pd(ctx.encRoundKeys[4]), _mm_castsi128_pd(t1), 0));
+    ctx.encRoundKeys[5] = _mm_castpd_si128(_mm_shuffle_pd(
+        _mm_castsi128_pd(t1), _mm_castsi128_pd(t2), 1));
 
     // RCON 0x08
     t3 = _mm_aeskeygenassist_si128(t2, 0x08);
@@ -128,9 +199,10 @@ aesni_expand_key_192(AESNIContext& ctx, const uint8* key)
     // RCON 0x10
     t3 = _mm_aeskeygenassist_si128(t2, 0x10);
     aesni_192_assist(&t1, &t2, t3);
-    ctx.encRoundKeys[7] = _mm_castpd_si128(_mm_move_sd(_mm_castsi128_pd(t2), _mm_castsi128_pd(t1)));
-    ctx.encRoundKeys[8] = _mm_shuffle_epi32(t1, 0x44);
-    ctx.encRoundKeys[8] = _mm_castpd_si128(_mm_move_sd(_mm_castsi128_pd(ctx.encRoundKeys[8]), _mm_castsi128_pd(t2)));
+    ctx.encRoundKeys[7] = _mm_castpd_si128(_mm_shuffle_pd(
+        _mm_castsi128_pd(ctx.encRoundKeys[7]), _mm_castsi128_pd(t1), 0));
+    ctx.encRoundKeys[8] = _mm_castpd_si128(_mm_shuffle_pd(
+        _mm_castsi128_pd(t1), _mm_castsi128_pd(t2), 1));
 
     // RCON 0x20
     t3 = _mm_aeskeygenassist_si128(t2, 0x20);
@@ -141,9 +213,10 @@ aesni_expand_key_192(AESNIContext& ctx, const uint8* key)
     // RCON 0x40
     t3 = _mm_aeskeygenassist_si128(t2, 0x40);
     aesni_192_assist(&t1, &t2, t3);
-    ctx.encRoundKeys[10] = _mm_castpd_si128(_mm_move_sd(_mm_castsi128_pd(t2), _mm_castsi128_pd(t1)));
-    ctx.encRoundKeys[11] = _mm_shuffle_epi32(t1, 0x44);
-    ctx.encRoundKeys[11] = _mm_castpd_si128(_mm_move_sd(_mm_castsi128_pd(ctx.encRoundKeys[11]), _mm_castsi128_pd(t2)));
+    ctx.encRoundKeys[10] = _mm_castpd_si128(_mm_shuffle_pd(
+        _mm_castsi128_pd(ctx.encRoundKeys[10]), _mm_castsi128_pd(t1), 0));
+    ctx.encRoundKeys[11] = _mm_castpd_si128(_mm_shuffle_pd(
+        _mm_castsi128_pd(t1), _mm_castsi128_pd(t2), 1));
 
     // RCON 0x80
     t3 = _mm_aeskeygenassist_si128(t2, 0x80);
@@ -550,11 +623,11 @@ internal_ghash_mul_only_xmm(__m128i a, __m128i h)
 static status_t
 aesni_process_gcm(BCryptoRequest* request)
 {
-	auto log_reg = [](const char* label, __m128i reg) {
-        alignas(16) uint64_t v[2];
-        _mm_storeu_si128((__m128i*)v, reg);
-        dprintf("GHASH_TRACE: %-15s | High: %016lx | Low: %016lx\n", label, v[1], v[0]);
-    };
+	//auto log_reg = [](const char* label, __m128i reg) {
+    //    alignas(16) uint64_t v[2];
+    //    _mm_storeu_si128((__m128i*)v, reg);
+    //    dprintf("GHASH_TRACE: %-15s | High: %016lx | Low: %016lx\n", label, v[1], v[0]);
+    //};
     AESNIContext* ctx = NULL;
     cpu_status cpu_state;
     status_t st = B_OK;
@@ -579,8 +652,10 @@ aesni_process_gcm(BCryptoRequest* request)
     uint8 *src, *dst;
     size_t vector_len, chunk;
     
-    dprintf("AESNI: VectorCount = %llu\n", (unsigned long long)request->vectorCount);
-    //dprintf("AESNI: Tag Destination Ptr = %p\n", request->destination[request->vectorCount - 1].iov_base);
+    //dprintf("AESNI: VectorCount = %llu\n", (unsigned long long)request->vectorCount);
+    //dprintf("AESNI GCM DEBUG: ingresso funzione, has_smap=%d AC=0x%llx\n",
+    //    (int)bcrypto_has_smap(), (unsigned long long)bcrypto_debug_read_ac());
+    ////dprintf("AESNI: Tag Destination Ptr = %p\n", request->destination[request->vectorCount - 1].iov_base);
     
     // AAD
     size_t aad_len = request->aadLength;
@@ -589,11 +664,18 @@ aesni_process_gcm(BCryptoRequest* request)
     // AESNIContext contiene BCryptoFPUContext come primo campo, che richiede
     // allineamento a 64 byte per XSAVE/XRSTOR (bcrypto_save_regs lo impone
     // rigidamente e fallisce silenziosamente l'operazione se non rispettato).
+    if (sGcmBisectExit == 1) return B_ERROR; // CP1: prima di qualsiasi lavoro
+
     ctx = (AESNIContext*)memalign(64, sizeof(AESNIContext));
     if (!ctx) return B_NO_MEMORY;
     memset(ctx, 0, sizeof(AESNIContext));
     ctx->fpu_guard = BCRYPTO_FPU_CANARY;
     ctx->canary = BCRYPTO_FPU_CANARY;
+
+    if (sGcmBisectExit == 2) { // CP2: prima di disable_interrupts/save_regs
+        free(ctx);
+        return B_ERROR;
+    }
 
     cpu_state = disable_interrupts();
     if (!bcrypto_save_regs(&ctx->fpu_save)) {
@@ -602,12 +684,25 @@ aesni_process_gcm(BCryptoRequest* request)
         return B_ERROR;
     }
 
+    // Da qui fino a bcrypto_clac_if_smap() in "cleanup:" le interruzioni sono
+    // disabilitate (IF=0): nessun reschedule puo' avvenire, quindi AC resta
+    // garantito attivo per tutta la durata degli accessi a memoria utente
+    // (key/iv sono gia' in buffer kernel a questo punto, ma AAD/payload/tag
+    // sotto non lo sono).
+    bcrypto_stac_if_smap();
+
+    if (sGcmBisectExit == 3) { st = B_ERROR; goto cleanup; } // CP3: prima di leggere request->key
+
     st = aesni_expand_key(*ctx, (const uint8*)request->key, request->keyLength);
     if (st != B_OK) goto cleanup;
-    
+
+    if (sGcmBisectExit == 4) { st = B_ERROR; goto cleanup; } // CP4: prima della cifratura di H
+
     aesni_encrypt_block_xmm(ctx, h_raw, h_raw);
-    log_reg("H_raw dopo cifratura blocco xmm", _mm_loadu_si128((const __m128i*)h_raw));
-    
+    //log_reg("H_raw dopo cifratura blocco xmm", _mm_loadu_si128((const __m128i*)h_raw));
+
+    if (sGcmBisectExit == 5) { st = B_ERROR; goto cleanup; } // CP5: prima di leggere request->iv
+
     if (request->ivLength == 12) {
         memcpy(j0, request->iv, 12);
         j0[15] = 1;
@@ -615,14 +710,21 @@ aesni_process_gcm(BCryptoRequest* request)
         st = B_NOT_SUPPORTED;
         goto cleanup;
     }
-    
+
+    if (sGcmBisectExit == 6) { st = B_ERROR; goto cleanup; } // CP6: prima della cifratura di S0
+
     aesni_encrypt_block_xmm(ctx, j0, s0);
-    
+
     memcpy(ctr_curr, j0, 16);
-    
+
     aesni_increment_gcm_ctr(ctr_curr);
-    
+
     dataVectorCount = request->vectorCount - 1;
+
+    //dprintf("AESNI GCM DEBUG: prima di leggere AAD, has_smap=%d AC=0x%llx aad_ptr=%p aad_len=%zu\n",
+    //    (int)bcrypto_has_smap(), (unsigned long long)bcrypto_debug_read_ac(), aad_ptr, aad_len);
+
+    if (sGcmBisectExit == 7) { st = B_ERROR; goto cleanup; } // CP7: prima di toccare request->aad / entrare nel branch (diagnostica gia' stampata sopra)
 
     if (ghash_accel) {
         // --- RAMO ACCELERATO (PCLMULQDQ) ---
@@ -647,6 +749,8 @@ aesni_process_gcm(BCryptoRequest* request)
             for (pos = 0; pos < aad_len; pos += 16)
                 process_block(aad_ptr + pos, min_c((size_t)16, aad_len - pos));
         }
+
+        if (sGcmBisectExit == 8) { st = B_ERROR; goto cleanup; } // CP8: prima del loop sul payload
 
         // Payload
         for (i = 0; i < dataVectorCount; i++) {
@@ -696,6 +800,8 @@ aesni_process_gcm(BCryptoRequest* request)
         aesni_encrypt_block_xmm(ctx, j0, s0);
         __m128i tag_res = _mm_xor_si128(acc, _mm_loadu_si128((__m128i*)s0));
 
+        if (sGcmBisectExit == 9) { st = B_ERROR; goto cleanup; } // CP9: prima della scrittura del tag
+
         uint8* tag_out = (uint8*)request->destination[request->vectorCount - 1].iov_base;
         if (tag_out) {
             if (encrypt) {
@@ -703,6 +809,9 @@ aesni_process_gcm(BCryptoRequest* request)
             } else {
                 alignas(16) uint8 tag_computed[16];
                 _mm_storeu_si128((__m128i*)tag_computed, tag_res);
+
+                if (sGcmBisectExit == 10) { st = B_ERROR; goto cleanup; } // CP10: prima della verifica del tag
+
                 uint8* tag_expected = (uint8*)request->source[request->vectorCount - 1].iov_base;
                 if (!bcrypto_consttime_equal(tag_computed, tag_expected, 16))
                     st = B_BAD_DATA;
@@ -725,6 +834,8 @@ aesni_process_gcm(BCryptoRequest* request)
             }
         }
         
+        if (sGcmBisectExit == 8) { st = B_ERROR; goto cleanup; } // CP8: prima del loop sul payload
+
         for (i = 0; i < dataVectorCount; i++) {
             src = (uint8*)request->source[i].iov_base;
             dst = (uint8*)request->destination[i].iov_base;
@@ -755,12 +866,17 @@ aesni_process_gcm(BCryptoRequest* request)
         
         aesni_encrypt_block_xmm(ctx, j0, s0);
         for (j = 0; j < 16; j++) tag_acc[j] ^= s0[j];
+
+        if (sGcmBisectExit == 9) { st = B_ERROR; goto cleanup; } // CP9: prima della scrittura del tag
+
         // USCITA
         dst = (uint8*)request->destination[dataVectorCount].iov_base;
         if (dst != NULL) {
                 memcpy(dst, tag_acc, 16);
         }
         if (!encrypt) {
+            if (sGcmBisectExit == 10) { st = B_ERROR; goto cleanup; } // CP10: prima della verifica del tag
+
             src = (uint8*)request->source[dataVectorCount].iov_base;
             if (!bcrypto_consttime_equal(tag_acc, src, 16)) {
                 st = B_BAD_DATA;
@@ -770,6 +886,7 @@ aesni_process_gcm(BCryptoRequest* request)
 
 
 cleanup:
+    bcrypto_clac_if_smap();
     bcrypto_restore_regs(&ctx->fpu_save);
     restore_interrupts(cpu_state);
     if (ctx->fpu_guard != BCRYPTO_FPU_CANARY || ctx->canary != BCRYPTO_FPU_CANARY) {

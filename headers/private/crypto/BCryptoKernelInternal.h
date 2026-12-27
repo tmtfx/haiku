@@ -45,13 +45,37 @@ struct crypto_session {
     bool                is_active;       // True se Init è stata chiamata
 };
 
+// x86_check_feature(..., FEATURE_7_EBX) risulta sempre falso su alcuni
+// hardware reali anche per bit effettivamente supportati (stessa causa
+// radice gia' documentata per SHA-NI/AVX2 in BCryptoCPU.cpp: la cache
+// per-CPU del kernel per la foglia 7 non e' affidabile in questo fork).
+// Se usato qui per decidere se eseguire stac/clac, il risultato e' che
+// stac non viene MAI eseguita su hardware con SMAP realmente attivo:
+// il codice crede di aver esposto la memoria utente, ma l'accesso diretto
+// nel driver (es. aesni_process_gcm) va comunque in PANIC: SMAP violation.
+// Leggiamo quindi la foglia 7 noi stessi con un cpuid diretto (cache
+// locale per evitare di ripeterlo ad ogni richiesta crypto).
+static inline bool
+bcrypto_has_smap()
+{
+    static int cached = -1;
+    if (cached < 0) {
+        uint32 eax, ebx, ecx, edx;
+        __asm__ volatile ("cpuid"
+            : "=a" (eax), "=b" (ebx), "=c" (ecx), "=d" (edx)
+            : "a" (7), "c" (0));
+        cached = (ebx & IA32_FEATURE_SMAP) ? 1 : 0;
+    }
+    return cached != 0;
+}
+
 struct UserAccessExposer {
     UserAccessExposer() {
-    	if (x86_check_feature(IA32_FEATURE_SMAP, FEATURE_7_EBX))
+    	if (bcrypto_has_smap())
             __asm__ __volatile__ ("stac" : : : "cc");
     }
     ~UserAccessExposer() {
-    	if (x86_check_feature(IA32_FEATURE_SMAP, FEATURE_7_EBX))
+    	if (bcrypto_has_smap())
             __asm__ __volatile__ ("clac" : : : "cc");
     }
 };
