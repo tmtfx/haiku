@@ -79,7 +79,7 @@ SurrogateBackgroundImage::Get(const BNode* node)
 	ssize_t bytesRead = node->ReadAttr(B_BACKGROUND_INFO, attrInfo.type, 0,
 		buffer, (size_t)attrInfo.size);
 	status_t status = bytesRead == attrInfo.size
-		? container.Unflatten(buffer) : B_ERROR;
+		? container.Unflatten(buffer, (size_t)attrInfo.size) : B_ERROR;
 	delete[] buffer;
 
 	if (status != B_OK)
