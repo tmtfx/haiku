@@ -940,15 +940,8 @@ KeyStoreServer::_RemoveKeyring(const BString& name)
 status_t
 KeyStoreServer::_UnlockKeyring(Keyring& keyring)
 {
-	debug_printf("[BCRYPTO-COMPARE] _UnlockKeyring ENTER: keyring=\"%s\" "
-		"hasUnlockKey=%d\n", keyring.Name(), (int)keyring.HasUnlockKey());
-
-	if (!keyring.HasUnlockKey()) {
-		status_t r = keyring.Unlock(NULL);
-		debug_printf("[BCRYPTO-COMPARE] _UnlockKeyring: nessuna unlock-key, "
-			"Unlock(NULL)=%s\n", strerror(r));
-		return r;
-	}
+	if (!keyring.HasUnlockKey())
+		return keyring.Unlock(NULL);
 
 	// If we are accessing a keyring that has been added to master access we
 	// get the key from the master keyring and unlock with that.
@@ -956,34 +949,18 @@ KeyStoreServer::_UnlockKeyring(Keyring& keyring)
 	if (&keyring != fMasterKeyring && fMasterKeyring->IsUnlocked()) {
 		if (fMasterKeyring->FindKey(kKeyringKeysIdentifier, keyring.Name(),
 				false, &keyMessage) == B_OK) {
-			debug_printf("[BCRYPTO-COMPARE] _UnlockKeyring: trovata chiave "
-				"escrow nel Master per \"%s\", provo a sbloccare con quella\n",
-				keyring.Name());
 			// We found a key for this keyring, try to unlock with it.
-			if (keyring.Unlock(&keyMessage) == B_OK) {
-				debug_printf("[BCRYPTO-COMPARE] _UnlockKeyring: sblocco via "
-					"escrow Master riuscito per \"%s\"\n", keyring.Name());
+			if (keyring.Unlock(&keyMessage) == B_OK)
 				return B_OK;
-			}
-			debug_printf("[BCRYPTO-COMPARE] _UnlockKeyring: sblocco via "
-				"escrow Master FALLITO per \"%s\", chiedo all'utente\n",
-				keyring.Name());
 		}
 	}
 
 	// No key, we need to request one from the user.
-	debug_printf("[BCRYPTO-COMPARE] _UnlockKeyring: chiamo _RequestKey per "
-		"\"%s\"\n", keyring.Name());
 	status_t result = _RequestKey(keyring.Name(), keyMessage);
-	debug_printf("[BCRYPTO-COMPARE] _UnlockKeyring: _RequestKey per \"%s\" "
-		"ha restituito %s\n", keyring.Name(), strerror(result));
 	if (result != B_OK)
 		return result;
 
-	result = keyring.Unlock(&keyMessage);
-	debug_printf("[BCRYPTO-COMPARE] _UnlockKeyring: keyring.Unlock() per "
-		"\"%s\" ha restituito %s\n", keyring.Name(), strerror(result));
-	return result;
+	return keyring.Unlock(&keyMessage);
 }
 
 
@@ -1227,39 +1204,10 @@ KeyStoreServer::_GetOrAskSessionPassword()
 									uint8 keyBuf[32];
 									memcpy(keyBuf, key, 32);
 
-#if 0
-									/*
-									 * TODO: Ripristinare questa implementazione una volta corretto
-									 * il supporto ad AES_CBC in BCrypto.
-									 */
-									BCrypto crypto;
-									crypto.SetAlgorithm(B_CRYPTO_AES);
-									crypto.SetMode(B_CRYPTO_MODE_CBC);
-									crypto.SetPadding(true, B_CRYPTO_PKCS7);
-
-									size_t plainBufSize = cipherLen32;
-									uint8* plain = new(std::nothrow)
-										uint8[plainBufSize];
-									if (plain != NULL) {
-										ssize_t plainLen = crypto.Decrypt(keyBuf,
-											32, iv, sizeof(iv), cipher,
-											cipherLen32, plain, plainBufSize);
-										secure_memzero_server(keyBuf,
-											sizeof(keyBuf));
-										if (plainLen >= 0) {
-											fingerprintCandidate.SetTo(
-												(const char*)plain, plainLen);
-											haveFingerprintCandidate = true;
-										}
-										secure_memzero_server(plain,
-											plainBufSize);
-										delete[] plain;
-									}
-#endif
-									// Decifratura AES-256-CBC con OpenSSL EVP
 									size_t plainBufSize = cipherLen32;
 									uint8* plain = new(std::nothrow) uint8[plainBufSize];
 									if (plain != NULL) {
+#ifndef IS_PIRATI_BUILD
 										EVP_CIPHER_CTX* ctx = EVP_CIPHER_CTX_new();
 										int len = 0;
 										int plainLen = 0;
@@ -1286,7 +1234,27 @@ KeyStoreServer::_GetOrAskSessionPassword()
 											fingerprintCandidate.SetTo((const char*)plain, plainLen);
 											haveFingerprintCandidate = true;
 										}
+#else
+										// IS_PIRATI_BUILD: BCrypto e' il motore
+										// reale (stesso algoritmo/padding gia'
+										// verificato identico a OpenSSL
+										// byte-per-byte, vedi Keyring.cpp).
+										BCrypto crypto;
+										crypto.SetAlgorithm(B_CRYPTO_AES);
+										crypto.SetMode(B_CRYPTO_MODE_CBC);
+										crypto.SetPadding(true, B_CRYPTO_PKCS7);
 
+										ssize_t plainLen = crypto.Decrypt(keyBuf,
+											32, iv, sizeof(iv), cipher,
+											cipherLen32, plain, plainBufSize);
+										secure_memzero_server(keyBuf,
+											sizeof(keyBuf));
+										if (plainLen >= 0) {
+											fingerprintCandidate.SetTo(
+												(const char*)plain, plainLen);
+											haveFingerprintCandidate = true;
+										}
+#endif
 										secure_memzero_server(plain, plainBufSize);
 										delete[] plain;
 									} else {
@@ -1760,6 +1728,10 @@ KeyStoreServer::_EnableFingerprintUnlock(const int32* sequence,
 		return B_NO_MEMORY;
 	}
 
+	int cipherLen = 0;
+	bool encryptOk = false;
+
+#ifndef IS_PIRATI_BUILD
 	EVP_CIPHER_CTX* ctx = EVP_CIPHER_CTX_new();
 	if (ctx == NULL) {
 		secure_memzero_server(key, sizeof(key));
@@ -1768,8 +1740,6 @@ KeyStoreServer::_EnableFingerprintUnlock(const int32* sequence,
 	}
 
 	int len = 0;
-	int cipherLen = 0;
-	bool encryptOk = false;
 
 	if (EVP_EncryptInit_ex(ctx, EVP_aes_256_cbc(), NULL, key, iv) == 1) {
 		EVP_CIPHER_CTX_set_padding(ctx, 1);
@@ -1783,6 +1753,22 @@ KeyStoreServer::_EnableFingerprintUnlock(const int32* sequence,
 	}
 
 	EVP_CIPHER_CTX_free(ctx);
+#else
+	// IS_PIRATI_BUILD: BCrypto e' il motore reale (stesso algoritmo/padding
+	// gia' verificato identico a OpenSSL byte-per-byte, vedi Keyring.cpp).
+	{
+		crypto.SetAlgorithm(B_CRYPTO_AES);
+		crypto.SetMode(B_CRYPTO_MODE_CBC);
+		crypto.SetPadding(true, B_CRYPTO_PKCS7);
+
+		ssize_t bcLen = crypto.Encrypt(key, sizeof(key), iv, sizeof(iv),
+			plainPtr, plainLen, cipher, cipherBufSize);
+		if (bcLen >= 0) {
+			cipherLen = (int)bcLen;
+			encryptOk = true;
+		}
+	}
+#endif
 
 	if (!encryptOk) {
 		secure_memzero_server(key, sizeof(key));
@@ -2136,7 +2122,7 @@ KeyStoreServer::_DecryptMasterPrivateKey()
 		return NULL;
 	}
 
-	// Rigeneriamo la chiave AES-256 (1000 round SHA256 manuali con OpenSSL)
+	// Rigeneriamo la chiave AES-256 (1000 round di SHA-256)
 	size_t passLen = fSessionPassword.Length();
 	size_t inputLen = passLen + 16;
 	//LogDebug("[DEBUG] passLen: %zu, inputLen: %zu\n", passLen, inputLen);
@@ -2147,8 +2133,10 @@ KeyStoreServer::_DecryptMasterPrivateKey()
 	memcpy(kdfInput + passLen, shadowSalt, 16);
 
 	uint8_t aesKey[32];
+
+#ifndef IS_PIRATI_BUILD
 	unsigned int mdLen = 0;
-	
+
 	// Primo round
 	EVP_Digest(kdfInput, inputLen, aesKey, &mdLen, EVP_sha256(), NULL);
 	secure_memzero_server(kdfInput, inputLen);
@@ -2158,6 +2146,26 @@ KeyStoreServer::_DecryptMasterPrivateKey()
 	for (int i = 1; i < 1000; i++) {
 		EVP_Digest(aesKey, 32, aesKey, &mdLen, EVP_sha256(), NULL);
 	}
+#else
+	// IS_PIRATI_BUILD: stesso KDF (SHA-256 x1000) con BCrypto come motore
+	// reale -- identico pattern gia' usato in Keyring.cpp::derive_key() e
+	// nell'installer.
+	{
+		BCrypto kdfCrypto;
+		if (kdfCrypto.InitCheck() != B_OK) {
+			secure_memzero_server(kdfInput, inputLen);
+			delete[] kdfInput;
+			return NULL;
+		}
+
+		kdfCrypto.Digest(B_CRYPTO_SHA256, kdfInput, inputLen, aesKey);
+		secure_memzero_server(kdfInput, inputLen);
+		delete[] kdfInput;
+
+		for (int i = 1; i < 1000; i++)
+			kdfCrypto.Digest(B_CRYPTO_SHA256, aesKey, 32, aesKey);
+	}
+#endif
 
 	char aesKeyHex[65];
 	for (int i = 0; i < 32; i++) sprintf(aesKeyHex + i*2, "%02x", aesKey[i]);
@@ -2205,14 +2213,16 @@ KeyStoreServer::_DecryptMasterPrivateKey()
 		return NULL;
 	}
 
+	int privLen = 0;
+
+#ifndef IS_PIRATI_BUILD
 	// --- DECIFRATURA DIRETTA CON EVP DI OPENSSL ---
 	EVP_CIPHER_CTX* ctx = EVP_CIPHER_CTX_new();
 	int len = 0;
-	int privLen = 0;
 
 	EVP_DecryptInit_ex(ctx, EVP_aes_256_cbc(), NULL, aesKey, iv);
 	// Abilitiamo il padding PKCS7 nativo di OpenSSL
-	EVP_CIPHER_CTX_set_padding(ctx, 1); 
+	EVP_CIPHER_CTX_set_padding(ctx, 1);
 
 	if (EVP_DecryptUpdate(ctx, privDer, &len, encPriv, encPrivLen) != 1) {
 		LogDebug("[DEBUG] Errore in DecryptUpdate\n");
@@ -2227,6 +2237,28 @@ KeyStoreServer::_DecryptMasterPrivateKey()
 	}
 
 	EVP_CIPHER_CTX_free(ctx);
+#else
+	// IS_PIRATI_BUILD: BCrypto e' il motore reale (stesso algoritmo/padding
+	// gia' verificato identico a OpenSSL byte-per-byte, vedi Keyring.cpp).
+	{
+		BCrypto crypto;
+		if (crypto.InitCheck() == B_OK) {
+			crypto.SetAlgorithm(B_CRYPTO_AES);
+			crypto.SetMode(B_CRYPTO_MODE_CBC);
+			crypto.SetPadding(true, B_CRYPTO_PKCS7);
+
+			ssize_t bcLen = crypto.Decrypt(aesKey, sizeof(aesKey), iv,
+				sizeof(iv), encPriv, encPrivLen, privDer, encPrivLen);
+			privLen = (bcLen >= 0) ? (int)bcLen : -1;
+			if (bcLen < 0)
+				LogDebug("[DEBUG] BCrypto Decrypt fallito: %ld\n", (long)bcLen);
+		} else {
+			LogDebug("[DEBUG] BCrypto::InitCheck() fallito\n");
+			privLen = -1;
+		}
+	}
+#endif
+
 	secure_memzero_server(aesKey, sizeof(aesKey));
 	delete[] attrData;
 

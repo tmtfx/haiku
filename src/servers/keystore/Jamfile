@@ -1,5 +1,8 @@
 SubDir HAIKU_TOP src servers keystore ;
 
+SubDirCcFlags -DIS_PIRATI_BUILD ;
+SubDirC++Flags -DIS_PIRATI_BUILD ;
+
 UsePrivateHeaders app ;
 UsePrivateHeaders shared ;
 UsePublicHeaders crypto support ;

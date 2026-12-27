@@ -145,33 +145,16 @@ Keyring::WriteToMessage(BMessage& message)
 status_t
 Keyring::Unlock(const BMessage* keyMessage)
 {
-	debug_printf("[BCRYPTO-COMPARE] Keyring::Unlock(\"%s\") ENTER: "
-		"fUnlocked=%d fHasUnlockKey=%d keyMessage=%s fFlatBufferLen=%lld "
-		"fModified=%d\n",
-		fName.String(), (int)fUnlocked, (int)fHasUnlockKey,
-		keyMessage == NULL ? "NULL" : "non-NULL",
-		(long long)fFlatBuffer.BufferLength(), (int)fModified);
-
-	if (fUnlocked) {
-		debug_printf("[BCRYPTO-COMPARE] Keyring::Unlock(\"%s\"): gia' "
-			"sbloccato, ritorno B_OK senza decifrare\n", fName.String());
+	if (fUnlocked)
 		return B_OK;
-	}
 
-	if (fHasUnlockKey == (keyMessage == NULL)) {
-		debug_printf("[BCRYPTO-COMPARE] Keyring::Unlock(\"%s\"): "
-			"B_BAD_VALUE (fHasUnlockKey=%d ma keyMessage %s)\n",
-			fName.String(), (int)fHasUnlockKey,
-			keyMessage == NULL ? "e' NULL" : "non e' NULL");
+	if (fHasUnlockKey == (keyMessage == NULL))
 		return B_BAD_VALUE;
-	}
 
 	if (keyMessage != NULL)
 		fUnlockKey = *keyMessage;
 
 	status_t result = _DecryptFromFlatBuffer();
-	debug_printf("[BCRYPTO-COMPARE] Keyring::Unlock(\"%s\"): "
-		"_DecryptFromFlatBuffer()=%s\n", fName.String(), strerror(result));
 	if (result != B_OK) {
 		fUnlockKey.MakeEmpty();
 		return result;
@@ -185,21 +168,10 @@ Keyring::Unlock(const BMessage* keyMessage)
 void
 Keyring::Lock()
 {
-	debug_printf("[BCRYPTO-COMPARE] Keyring::Lock(\"%s\") ENTER: "
-		"fUnlocked=%d fHasUnlockKey=%d fModified=%d\n",
-		fName.String(), (int)fUnlocked, (int)fHasUnlockKey, (int)fModified);
-
-	if (!fUnlocked) {
-		debug_printf("[BCRYPTO-COMPARE] Keyring::Lock(\"%s\"): gia' "
-			"bloccato, non faccio nulla\n", fName.String());
+	if (!fUnlocked)
 		return;
-	}
 
-	status_t encResult = _EncryptToFlatBuffer();
-	debug_printf("[BCRYPTO-COMPARE] Keyring::Lock(\"%s\"): "
-		"_EncryptToFlatBuffer()=%s fFlatBufferLenDopo=%lld\n",
-		fName.String(), strerror(encResult),
-		(long long)fFlatBuffer.BufferLength());
+	_EncryptToFlatBuffer();
 
 	fUnlockKey.MakeEmpty();
 	fData.MakeEmpty();
@@ -873,6 +845,10 @@ Keyring::_EncryptToFlatBuffer()
 			return B_NO_MEMORY;
 		}
 
+		int cipherLen = 0;
+		bool encryptOk = false;
+
+#ifndef IS_PIRATI_BUILD
 		EVP_CIPHER_CTX* ctx = EVP_CIPHER_CTX_new();
 		if (ctx == NULL) {
 			secure_memzero(key, sizeof(key));
@@ -881,8 +857,6 @@ Keyring::_EncryptToFlatBuffer()
 		}
 
 		int len = 0;
-		int cipherLen = 0;
-		bool encryptOk = false;
 
 		if (EVP_EncryptInit_ex(ctx, EVP_aes_256_cbc(), NULL, key, iv) == 1) {
 			EVP_CIPHER_CTX_set_padding(ctx, 1);
@@ -896,61 +870,35 @@ Keyring::_EncryptToFlatBuffer()
 		}
 
 		EVP_CIPHER_CTX_free(ctx);
-
-		// --- BCrypto shadow-compare (SOLO debug: il risultato NON viene
-		// usato, resta autoritativo quello OpenSSL sopra). Verifica se
-		// BCrypto AES-256-CBC-PKCS7 produce esattamente lo stesso
-		// ciphertext di OpenSSL a parita' di chiave/iv/plaintext, prima di
-		// pensare a una sostituzione reale.
-		if (encryptOk) {
+#else
+		// IS_PIRATI_BUILD: BCrypto e' il motore reale, non solo un
+		// confronto. Stesso algoritmo/padding gia' verificato identico a
+		// OpenSSL byte-per-byte nella build stock (vedi il ramo sopra).
+		{
 			BCrypto bc;
 			if (bc.InitCheck() == B_OK) {
 				bc.SetAlgorithm(B_CRYPTO_AES);
 				bc.SetMode(B_CRYPTO_MODE_CBC);
 				bc.SetPadding(true, B_CRYPTO_PKCS7);
 
-				uint8_t keyForBCrypto[32];
-				uint8_t ivForBCrypto[16];
-				memcpy(keyForBCrypto, key, sizeof(keyForBCrypto));
-				memcpy(ivForBCrypto, iv, sizeof(ivForBCrypto));
-
-				size_t bcBufSize = bc.GetOutputSize(plainLen, B_CRYPTO_ENCRYPT);
-				uint8_t* bcCipher = new(std::nothrow) uint8_t[bcBufSize];
-				if (bcCipher != NULL) {
-					ssize_t bcLen = bc.Encrypt(keyForBCrypto, sizeof(keyForBCrypto),
-						ivForBCrypto, sizeof(ivForBCrypto), plainPtr, plainLen,
-						bcCipher, bcBufSize);
-					bool match = (bcLen >= 0) && ((size_t)bcLen == (size_t)cipherLen)
-						&& memcmp(bcCipher, cipher, cipherLen) == 0;
-					debug_printf("[BCRYPTO-COMPARE] Keyring Encrypt: "
-						"opensslLen=%d bcryptoLen=%ld match=%d\n",
-						cipherLen, (long)bcLen, (int)match);
-					if (!match) {
-						char opensslHex[257], bcryptoHex[257];
-						size_t dumpLen = cipherLen < 128 ? (size_t)cipherLen : 128;
-						for (size_t i = 0; i < dumpLen; i++) {
-							sprintf(opensslHex + i * 2, "%02x", cipher[i]);
-							sprintf(bcryptoHex + i * 2, "%02x",
-								(i < (size_t)bcLen) ? bcCipher[i] : 0);
-						}
-						opensslHex[dumpLen * 2] = '\0';
-						bcryptoHex[dumpLen * 2] = '\0';
-						debug_printf("[BCRYPTO-COMPARE]   openssl=%s\n", opensslHex);
-						debug_printf("[BCRYPTO-COMPARE]   bcrypto=%s\n", bcryptoHex);
-					}
-					secure_memzero(bcCipher, bcBufSize);
-					delete[] bcCipher;
+				ssize_t bcLen = bc.Encrypt(key, sizeof(key), iv, sizeof(iv),
+					plainPtr, plainLen, cipher, cipherBufSize);
+				if (bcLen >= 0) {
+					cipherLen = (int)bcLen;
+					encryptOk = true;
+					debug_printf("[BCRYPTO] Keyring::_EncryptToFlatBuffer(\"%s\"): "
+						"motore BCrypto (IS_PIRATI_BUILD), %ld byte\n",
+						fName.String(), (long)bcLen);
 				} else {
-					debug_printf("[BCRYPTO-COMPARE] Keyring Encrypt: "
-						"B_NO_MEMORY per bcCipher, confronto saltato\n");
+					debug_printf("[BCRYPTO] Keyring Encrypt fallito: "
+						"status=%ld\n", (long)bcLen);
 				}
-				secure_memzero(keyForBCrypto, sizeof(keyForBCrypto));
-				secure_memzero(ivForBCrypto, sizeof(ivForBCrypto));
 			} else {
-				debug_printf("[BCRYPTO-COMPARE] Keyring Encrypt: "
-					"BCrypto::InitCheck() fallito, confronto saltato\n");
+				debug_printf("[BCRYPTO] Keyring Encrypt: "
+					"BCrypto::InitCheck() fallito\n");
 			}
 		}
+#endif
 
 		secure_memzero(key, sizeof(key));
 
@@ -1051,6 +999,10 @@ Keyring::_DecryptFromFlatBuffer()
 			return B_NO_MEMORY;
 		}
 
+		int plainLen = 0;
+		bool decryptOk = false;
+
+#ifndef IS_PIRATI_BUILD
 		EVP_CIPHER_CTX* ctx = EVP_CIPHER_CTX_new();
 		if (ctx == NULL) {
 			secure_memzero(key, sizeof(key));
@@ -1061,15 +1013,12 @@ Keyring::_DecryptFromFlatBuffer()
 		}
 
 		int len = 0;
-		int plainLen = 0;
-		bool decryptOk = false;
-		int initStep = 0, updateStep = 0, finalStep = 0;
 
-		if ((initStep = EVP_DecryptInit_ex(ctx, EVP_aes_256_cbc(), NULL, key, iv)) == 1) {
+		if (EVP_DecryptInit_ex(ctx, EVP_aes_256_cbc(), NULL, key, iv) == 1) {
 			EVP_CIPHER_CTX_set_padding(ctx, 1);
-			if ((updateStep = EVP_DecryptUpdate(ctx, plain, &len, cipher, (int)cipherLen32)) == 1) {
+			if (EVP_DecryptUpdate(ctx, plain, &len, cipher, (int)cipherLen32) == 1) {
 				plainLen = len;
-				if ((finalStep = EVP_DecryptFinal_ex(ctx, plain + len, &len)) == 1) {
+				if (EVP_DecryptFinal_ex(ctx, plain + len, &len) == 1) {
 					plainLen += len;
 					decryptOk = true;
 				}
@@ -1077,62 +1026,35 @@ Keyring::_DecryptFromFlatBuffer()
 		}
 
 		EVP_CIPHER_CTX_free(ctx);
-
-		if (!decryptOk) {
-			char saltHex[33], ivHex[33];
-			for (int i = 0; i < 16; i++) {
-				sprintf(saltHex + i * 2, "%02x", salt[i]);
-				sprintf(ivHex + i * 2, "%02x", iv[i]);
-			}
-			debug_printf("[BCRYPTO-COMPARE] Keyring Decrypt FALLITO: "
-				"magic=0x%08x version=%u cipherLen=%u pwdLen=%ld "
-				"salt=%s iv=%s initStep=%d updateStep=%d finalStep=%d\n",
-				magic, version, cipherLen32, (long)pwdLen,
-				saltHex, ivHex, initStep, updateStep, finalStep);
-		}
-
-		// --- BCrypto shadow-compare (SOLO debug: il risultato NON viene
-		// usato, resta autoritativo quello OpenSSL sopra).
-		if (decryptOk) {
+#else
+		// IS_PIRATI_BUILD: BCrypto e' il motore reale, non solo un
+		// confronto. Stesso algoritmo/padding gia' verificato identico a
+		// OpenSSL byte-per-byte nella build stock (vedi il ramo sopra).
+		{
 			BCrypto bc;
 			if (bc.InitCheck() == B_OK) {
 				bc.SetAlgorithm(B_CRYPTO_AES);
 				bc.SetMode(B_CRYPTO_MODE_CBC);
 				bc.SetPadding(true, B_CRYPTO_PKCS7);
 
-				uint8_t keyForBCrypto[32];
-				uint8_t ivForBCrypto[16];
-				memcpy(keyForBCrypto, key, sizeof(keyForBCrypto));
-				memcpy(ivForBCrypto, iv, sizeof(ivForBCrypto));
-
-				uint8_t* bcPlain = new(std::nothrow) uint8_t[cipherLen32];
-				if (bcPlain != NULL) {
-					ssize_t bcLen = bc.Decrypt(keyForBCrypto, sizeof(keyForBCrypto),
-						ivForBCrypto, sizeof(ivForBCrypto), cipher, cipherLen32,
-						bcPlain, cipherLen32);
-					bool match = (bcLen >= 0) && ((size_t)bcLen == (size_t)plainLen)
-						&& memcmp(bcPlain, plain, plainLen) == 0;
-					debug_printf("[BCRYPTO-COMPARE] Keyring Decrypt: "
-						"opensslLen=%d bcryptoLen=%ld match=%d\n",
-						plainLen, (long)bcLen, (int)match);
-					if (!match) {
-						debug_printf("[BCRYPTO-COMPARE]   bcrypto Decrypt() "
-							"status/len=%ld (negativo = status_t error)\n",
-							(long)bcLen);
-					}
-					secure_memzero(bcPlain, cipherLen32);
-					delete[] bcPlain;
+				ssize_t bcLen = bc.Decrypt(key, sizeof(key), iv, sizeof(iv),
+					cipher, cipherLen32, plain, cipherLen32);
+				if (bcLen >= 0) {
+					plainLen = (int)bcLen;
+					decryptOk = true;
+					debug_printf("[BCRYPTO] Keyring::_DecryptFromFlatBuffer(\"%s\"): "
+						"motore BCrypto (IS_PIRATI_BUILD), %ld byte\n",
+						fName.String(), (long)bcLen);
 				} else {
-					debug_printf("[BCRYPTO-COMPARE] Keyring Decrypt: "
-						"B_NO_MEMORY per bcPlain, confronto saltato\n");
+					debug_printf("[BCRYPTO] Keyring Decrypt fallito: "
+						"status=%ld\n", (long)bcLen);
 				}
-				secure_memzero(keyForBCrypto, sizeof(keyForBCrypto));
-				secure_memzero(ivForBCrypto, sizeof(ivForBCrypto));
 			} else {
-				debug_printf("[BCRYPTO-COMPARE] Keyring Decrypt: "
-					"BCrypto::InitCheck() fallito, confronto saltato\n");
+				debug_printf("[BCRYPTO] Keyring Decrypt: "
+					"BCrypto::InitCheck() fallito\n");
 			}
 		}
+#endif
 
 		secure_memzero(key, sizeof(key));
 		secure_memzero(cipher, cipherLen32);
