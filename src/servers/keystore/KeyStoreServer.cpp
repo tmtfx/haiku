@@ -940,8 +940,15 @@ KeyStoreServer::_RemoveKeyring(const BString& name)
 status_t
 KeyStoreServer::_UnlockKeyring(Keyring& keyring)
 {
-	if (!keyring.HasUnlockKey())
-		return keyring.Unlock(NULL);
+	debug_printf("[BCRYPTO-COMPARE] _UnlockKeyring ENTER: keyring=\"%s\" "
+		"hasUnlockKey=%d\n", keyring.Name(), (int)keyring.HasUnlockKey());
+
+	if (!keyring.HasUnlockKey()) {
+		status_t r = keyring.Unlock(NULL);
+		debug_printf("[BCRYPTO-COMPARE] _UnlockKeyring: nessuna unlock-key, "
+			"Unlock(NULL)=%s\n", strerror(r));
+		return r;
+	}
 
 	// If we are accessing a keyring that has been added to master access we
 	// get the key from the master keyring and unlock with that.
@@ -949,18 +956,34 @@ KeyStoreServer::_UnlockKeyring(Keyring& keyring)
 	if (&keyring != fMasterKeyring && fMasterKeyring->IsUnlocked()) {
 		if (fMasterKeyring->FindKey(kKeyringKeysIdentifier, keyring.Name(),
 				false, &keyMessage) == B_OK) {
+			debug_printf("[BCRYPTO-COMPARE] _UnlockKeyring: trovata chiave "
+				"escrow nel Master per \"%s\", provo a sbloccare con quella\n",
+				keyring.Name());
 			// We found a key for this keyring, try to unlock with it.
-			if (keyring.Unlock(&keyMessage) == B_OK)
+			if (keyring.Unlock(&keyMessage) == B_OK) {
+				debug_printf("[BCRYPTO-COMPARE] _UnlockKeyring: sblocco via "
+					"escrow Master riuscito per \"%s\"\n", keyring.Name());
 				return B_OK;
+			}
+			debug_printf("[BCRYPTO-COMPARE] _UnlockKeyring: sblocco via "
+				"escrow Master FALLITO per \"%s\", chiedo all'utente\n",
+				keyring.Name());
 		}
 	}
 
 	// No key, we need to request one from the user.
+	debug_printf("[BCRYPTO-COMPARE] _UnlockKeyring: chiamo _RequestKey per "
+		"\"%s\"\n", keyring.Name());
 	status_t result = _RequestKey(keyring.Name(), keyMessage);
+	debug_printf("[BCRYPTO-COMPARE] _UnlockKeyring: _RequestKey per \"%s\" "
+		"ha restituito %s\n", keyring.Name(), strerror(result));
 	if (result != B_OK)
 		return result;
 
-	return keyring.Unlock(&keyMessage);
+	result = keyring.Unlock(&keyMessage);
+	debug_printf("[BCRYPTO-COMPARE] _UnlockKeyring: keyring.Unlock() per "
+		"\"%s\" ha restituito %s\n", keyring.Name(), strerror(result));
+	return result;
 }
 
 

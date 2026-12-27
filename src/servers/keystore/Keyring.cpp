@@ -145,16 +145,33 @@ Keyring::WriteToMessage(BMessage& message)
 status_t
 Keyring::Unlock(const BMessage* keyMessage)
 {
-	if (fUnlocked)
-		return B_OK;
+	debug_printf("[BCRYPTO-COMPARE] Keyring::Unlock(\"%s\") ENTER: "
+		"fUnlocked=%d fHasUnlockKey=%d keyMessage=%s fFlatBufferLen=%lld "
+		"fModified=%d\n",
+		fName.String(), (int)fUnlocked, (int)fHasUnlockKey,
+		keyMessage == NULL ? "NULL" : "non-NULL",
+		(long long)fFlatBuffer.BufferLength(), (int)fModified);
 
-	if (fHasUnlockKey == (keyMessage == NULL))
+	if (fUnlocked) {
+		debug_printf("[BCRYPTO-COMPARE] Keyring::Unlock(\"%s\"): gia' "
+			"sbloccato, ritorno B_OK senza decifrare\n", fName.String());
+		return B_OK;
+	}
+
+	if (fHasUnlockKey == (keyMessage == NULL)) {
+		debug_printf("[BCRYPTO-COMPARE] Keyring::Unlock(\"%s\"): "
+			"B_BAD_VALUE (fHasUnlockKey=%d ma keyMessage %s)\n",
+			fName.String(), (int)fHasUnlockKey,
+			keyMessage == NULL ? "e' NULL" : "non e' NULL");
 		return B_BAD_VALUE;
+	}
 
 	if (keyMessage != NULL)
 		fUnlockKey = *keyMessage;
 
 	status_t result = _DecryptFromFlatBuffer();
+	debug_printf("[BCRYPTO-COMPARE] Keyring::Unlock(\"%s\"): "
+		"_DecryptFromFlatBuffer()=%s\n", fName.String(), strerror(result));
 	if (result != B_OK) {
 		fUnlockKey.MakeEmpty();
 		return result;
@@ -168,10 +185,21 @@ Keyring::Unlock(const BMessage* keyMessage)
 void
 Keyring::Lock()
 {
-	if (!fUnlocked)
-		return;
+	debug_printf("[BCRYPTO-COMPARE] Keyring::Lock(\"%s\") ENTER: "
+		"fUnlocked=%d fHasUnlockKey=%d fModified=%d\n",
+		fName.String(), (int)fUnlocked, (int)fHasUnlockKey, (int)fModified);
 
-	_EncryptToFlatBuffer();
+	if (!fUnlocked) {
+		debug_printf("[BCRYPTO-COMPARE] Keyring::Lock(\"%s\"): gia' "
+			"bloccato, non faccio nulla\n", fName.String());
+		return;
+	}
+
+	status_t encResult = _EncryptToFlatBuffer();
+	debug_printf("[BCRYPTO-COMPARE] Keyring::Lock(\"%s\"): "
+		"_EncryptToFlatBuffer()=%s fFlatBufferLenDopo=%lld\n",
+		fName.String(), strerror(encResult),
+		(long long)fFlatBuffer.BufferLength());
 
 	fUnlockKey.MakeEmpty();
 	fData.MakeEmpty();
@@ -784,12 +812,28 @@ Keyring::_EncryptToFlatBuffer()
 	if (result != B_OK)
 		return result;
 
-	fFlatBuffer.SetSize(0);
-	fFlatBuffer.Seek(0, SEEK_SET);
-
-	result = container.Flatten(&fFlatBuffer);
+	// Flattiamo in un buffer LOCALE, non in fFlatBuffer: se qualunque passo
+	// della cifratura sotto fallisce, fFlatBuffer deve restare quello che
+	// era prima (l'ultimo blob cifrato valido), non il plaintext appena
+	// prodotto. Scrivere subito in fFlatBuffer (come faceva il codice
+	// originale) lasciava il plaintext li' per sempre in caso di errore a
+	// meta' cifratura -- bug reale, trovato quando "dummy" ha smesso di
+	// sbloccarsi: _DecryptFromFlatBuffer falliva subito sul controllo del
+	// magic number perche' il blob su disco non era affatto cifrato.
+	BMallocIO plainBuffer;
+	result = container.Flatten(&plainBuffer);
 	if (result != B_OK)
 		return result;
+
+	if (!fHasUnlockKey) {
+		// Nessuna protezione richiesta: il blob "cifrato" e' il plaintext
+		// stesso. Commit diretto, nessun rischio di stato intermedio.
+		fFlatBuffer.SetSize(0);
+		fFlatBuffer.Seek(0, SEEK_SET);
+		fFlatBuffer.Write(plainBuffer.Buffer(), plainBuffer.BufferLength());
+		fModified = false;
+		return B_OK;
+	}
 
 	if (fHasUnlockKey) {
 		// Encrypt with OpenSSL: SHA-256 key derivation + AES-256-CBC-PKCS7
@@ -819,8 +863,8 @@ Keyring::_EncryptToFlatBuffer()
 			return result;
 
 		// Encrypt plain data with OpenSSL AES-256-CBC-PKCS7
-		size_t plainLen = (size_t)fFlatBuffer.BufferLength();
-		const uint8_t* plainPtr = (const uint8_t*)fFlatBuffer.Buffer();
+		size_t plainLen = (size_t)plainBuffer.BufferLength();
+		const uint8_t* plainPtr = (const uint8_t*)plainBuffer.Buffer();
 
 		size_t cipherBufSize = plainLen + 16;
 		uint8_t* cipher = new(std::nothrow) uint8_t[cipherBufSize];
@@ -852,6 +896,62 @@ Keyring::_EncryptToFlatBuffer()
 		}
 
 		EVP_CIPHER_CTX_free(ctx);
+
+		// --- BCrypto shadow-compare (SOLO debug: il risultato NON viene
+		// usato, resta autoritativo quello OpenSSL sopra). Verifica se
+		// BCrypto AES-256-CBC-PKCS7 produce esattamente lo stesso
+		// ciphertext di OpenSSL a parita' di chiave/iv/plaintext, prima di
+		// pensare a una sostituzione reale.
+		if (encryptOk) {
+			BCrypto bc;
+			if (bc.InitCheck() == B_OK) {
+				bc.SetAlgorithm(B_CRYPTO_AES);
+				bc.SetMode(B_CRYPTO_MODE_CBC);
+				bc.SetPadding(true, B_CRYPTO_PKCS7);
+
+				uint8_t keyForBCrypto[32];
+				uint8_t ivForBCrypto[16];
+				memcpy(keyForBCrypto, key, sizeof(keyForBCrypto));
+				memcpy(ivForBCrypto, iv, sizeof(ivForBCrypto));
+
+				size_t bcBufSize = bc.GetOutputSize(plainLen, B_CRYPTO_ENCRYPT);
+				uint8_t* bcCipher = new(std::nothrow) uint8_t[bcBufSize];
+				if (bcCipher != NULL) {
+					ssize_t bcLen = bc.Encrypt(keyForBCrypto, sizeof(keyForBCrypto),
+						ivForBCrypto, sizeof(ivForBCrypto), plainPtr, plainLen,
+						bcCipher, bcBufSize);
+					bool match = (bcLen >= 0) && ((size_t)bcLen == (size_t)cipherLen)
+						&& memcmp(bcCipher, cipher, cipherLen) == 0;
+					debug_printf("[BCRYPTO-COMPARE] Keyring Encrypt: "
+						"opensslLen=%d bcryptoLen=%ld match=%d\n",
+						cipherLen, (long)bcLen, (int)match);
+					if (!match) {
+						char opensslHex[257], bcryptoHex[257];
+						size_t dumpLen = cipherLen < 128 ? (size_t)cipherLen : 128;
+						for (size_t i = 0; i < dumpLen; i++) {
+							sprintf(opensslHex + i * 2, "%02x", cipher[i]);
+							sprintf(bcryptoHex + i * 2, "%02x",
+								(i < (size_t)bcLen) ? bcCipher[i] : 0);
+						}
+						opensslHex[dumpLen * 2] = '\0';
+						bcryptoHex[dumpLen * 2] = '\0';
+						debug_printf("[BCRYPTO-COMPARE]   openssl=%s\n", opensslHex);
+						debug_printf("[BCRYPTO-COMPARE]   bcrypto=%s\n", bcryptoHex);
+					}
+					secure_memzero(bcCipher, bcBufSize);
+					delete[] bcCipher;
+				} else {
+					debug_printf("[BCRYPTO-COMPARE] Keyring Encrypt: "
+						"B_NO_MEMORY per bcCipher, confronto saltato\n");
+				}
+				secure_memzero(keyForBCrypto, sizeof(keyForBCrypto));
+				secure_memzero(ivForBCrypto, sizeof(ivForBCrypto));
+			} else {
+				debug_printf("[BCRYPTO-COMPARE] Keyring Encrypt: "
+					"BCrypto::InitCheck() fallito, confronto saltato\n");
+			}
+		}
+
 		secure_memzero(key, sizeof(key));
 
 		if (!encryptOk) {
@@ -963,12 +1063,13 @@ Keyring::_DecryptFromFlatBuffer()
 		int len = 0;
 		int plainLen = 0;
 		bool decryptOk = false;
+		int initStep = 0, updateStep = 0, finalStep = 0;
 
-		if (EVP_DecryptInit_ex(ctx, EVP_aes_256_cbc(), NULL, key, iv) == 1) {
+		if ((initStep = EVP_DecryptInit_ex(ctx, EVP_aes_256_cbc(), NULL, key, iv)) == 1) {
 			EVP_CIPHER_CTX_set_padding(ctx, 1);
-			if (EVP_DecryptUpdate(ctx, plain, &len, cipher, (int)cipherLen32) == 1) {
+			if ((updateStep = EVP_DecryptUpdate(ctx, plain, &len, cipher, (int)cipherLen32)) == 1) {
 				plainLen = len;
-				if (EVP_DecryptFinal_ex(ctx, plain + len, &len) == 1) {
+				if ((finalStep = EVP_DecryptFinal_ex(ctx, plain + len, &len)) == 1) {
 					plainLen += len;
 					decryptOk = true;
 				}
@@ -976,6 +1077,63 @@ Keyring::_DecryptFromFlatBuffer()
 		}
 
 		EVP_CIPHER_CTX_free(ctx);
+
+		if (!decryptOk) {
+			char saltHex[33], ivHex[33];
+			for (int i = 0; i < 16; i++) {
+				sprintf(saltHex + i * 2, "%02x", salt[i]);
+				sprintf(ivHex + i * 2, "%02x", iv[i]);
+			}
+			debug_printf("[BCRYPTO-COMPARE] Keyring Decrypt FALLITO: "
+				"magic=0x%08x version=%u cipherLen=%u pwdLen=%ld "
+				"salt=%s iv=%s initStep=%d updateStep=%d finalStep=%d\n",
+				magic, version, cipherLen32, (long)pwdLen,
+				saltHex, ivHex, initStep, updateStep, finalStep);
+		}
+
+		// --- BCrypto shadow-compare (SOLO debug: il risultato NON viene
+		// usato, resta autoritativo quello OpenSSL sopra).
+		if (decryptOk) {
+			BCrypto bc;
+			if (bc.InitCheck() == B_OK) {
+				bc.SetAlgorithm(B_CRYPTO_AES);
+				bc.SetMode(B_CRYPTO_MODE_CBC);
+				bc.SetPadding(true, B_CRYPTO_PKCS7);
+
+				uint8_t keyForBCrypto[32];
+				uint8_t ivForBCrypto[16];
+				memcpy(keyForBCrypto, key, sizeof(keyForBCrypto));
+				memcpy(ivForBCrypto, iv, sizeof(ivForBCrypto));
+
+				uint8_t* bcPlain = new(std::nothrow) uint8_t[cipherLen32];
+				if (bcPlain != NULL) {
+					ssize_t bcLen = bc.Decrypt(keyForBCrypto, sizeof(keyForBCrypto),
+						ivForBCrypto, sizeof(ivForBCrypto), cipher, cipherLen32,
+						bcPlain, cipherLen32);
+					bool match = (bcLen >= 0) && ((size_t)bcLen == (size_t)plainLen)
+						&& memcmp(bcPlain, plain, plainLen) == 0;
+					debug_printf("[BCRYPTO-COMPARE] Keyring Decrypt: "
+						"opensslLen=%d bcryptoLen=%ld match=%d\n",
+						plainLen, (long)bcLen, (int)match);
+					if (!match) {
+						debug_printf("[BCRYPTO-COMPARE]   bcrypto Decrypt() "
+							"status/len=%ld (negativo = status_t error)\n",
+							(long)bcLen);
+					}
+					secure_memzero(bcPlain, cipherLen32);
+					delete[] bcPlain;
+				} else {
+					debug_printf("[BCRYPTO-COMPARE] Keyring Decrypt: "
+						"B_NO_MEMORY per bcPlain, confronto saltato\n");
+				}
+				secure_memzero(keyForBCrypto, sizeof(keyForBCrypto));
+				secure_memzero(ivForBCrypto, sizeof(ivForBCrypto));
+			} else {
+				debug_printf("[BCRYPTO-COMPARE] Keyring Decrypt: "
+					"BCrypto::InitCheck() fallito, confronto saltato\n");
+			}
+		}
+
 		secure_memzero(key, sizeof(key));
 		secure_memzero(cipher, cipherLen32);
 		delete[] cipher;
@@ -986,13 +1144,44 @@ Keyring::_DecryptFromFlatBuffer()
 			return B_BAD_DATA;
 		}
 
-		// Replace fFlatBuffer with decrypted plaintext for normal unflatten
-		fFlatBuffer.SetSize(0);
-		fFlatBuffer.Seek(0, SEEK_SET);
-		fFlatBuffer.WriteAt(0, plain, plainLen);
+		// Unflatten dal plaintext decifrato usando un buffer LOCALE: NON
+		// scriviamo mai in fFlatBuffer qui. Il codice originale sovrascriveva
+		// fFlatBuffer col plaintext ("Replace fFlatBuffer with decrypted
+		// plaintext for normal unflatten") per comodita' di Unflatten() --
+		// ma questo lasciava fFlatBuffer in chiaro fino al prossimo
+		// _EncryptToFlatBuffer() riuscito. Se nel frattempo un Lock() veniva
+		// chiamato con fModified ancora false (nessuna modifica dopo lo
+		// sblocco), _EncryptToFlatBuffer tornava subito senza ri-cifrare, e
+		// fFlatBuffer restava in chiaro per sempre -- bug reale, stesso
+		// sintomo del lato encrypt: il blocco successivo falliva subito sul
+		// controllo del magic number. fFlatBuffer deve contenere SEMPRE e
+		// SOLO l'ultimo ciphertext valido (o il plaintext per i keyring
+		// senza protezione), mai uno stato intermedio della decifratura.
+		BMallocIO plainBuffer;
+		plainBuffer.WriteAt(0, plain, plainLen);
 
 		secure_memzero(plain, cipherLen32);
 		delete[] plain;
+
+		BMessage container;
+		plainBuffer.Seek(0, SEEK_SET);
+		status_t result = container.Unflatten(&plainBuffer);
+		if (result != B_OK)
+			return result;
+
+		result = container.FindMessage("data", &fData);
+		if (result != B_OK)
+			return result;
+
+		result = container.FindMessage("applications", &fApplications);
+		if (result != B_OK) {
+			fData.MakeEmpty();
+			return result;
+		}
+
+		fModified = false;
+		fUnlocked = true;
+		return B_OK;
 	}
 
 	BMessage container;
