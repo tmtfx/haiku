@@ -293,6 +293,39 @@ test_gcm_mode(const char* engine, size_t keyLen, size_t ptLen, size_t aadLen)
     report(label, tamperResult == B_BAD_DATA);
 }
 
+// Solo cifratura GCM, nessuna chiamata a Decrypt -- usata per isolare se un
+// crash (es. SMAP) capita in cifratura, decifratura, o entrambe.
+static void
+test_gcm_encrypt_only(const char* engine, size_t keyLen, size_t ptLen, size_t aadLen)
+{
+    uint8 key[32], iv[12], pt[1024], aad[256];
+    fill_pattern(key, keyLen, 0x11 + (uint32)(keyLen + ptLen + aadLen));
+    fill_pattern(iv, 12, 0x22 + (uint32)keyLen);
+    fill_pattern(pt, ptLen, 0x33 + (uint32)ptLen);
+    fill_pattern(aad, aadLen, 0x44 + (uint32)aadLen);
+
+    const EVP_CIPHER* cipher = aes_gcm_cipher_for(keyLen);
+
+    uint8 ctOssl[1024], tagOssl[16];
+    uint8 ivOssl[12];
+    memcpy(ivOssl, iv, 12);
+    bool osslOk = openssl_gcm(true, cipher, key, ivOssl, 12, aad, aadLen, pt, ptLen, ctOssl, tagOssl);
+
+    uint8 ctBc[1024], tagBc[16];
+    bool bcOk = bcrypto_gcm(engine, true, key, keyLen, iv, 12, aad, aadLen, pt, ptLen, ctBc, tagBc);
+
+    char label[180];
+    snprintf(label, sizeof(label),
+        "AES-%zu GCM cifratura (pt=%zu aad=%zu) ciphertext == OpenSSL (motore: %s)",
+        keyLen * 8, ptLen, aadLen, engine);
+    report(label, osslOk && bcOk && (ptLen == 0 || memcmp(ctOssl, ctBc, ptLen) == 0));
+
+    snprintf(label, sizeof(label),
+        "AES-%zu GCM cifratura (pt=%zu aad=%zu) tag == OpenSSL (motore: %s)",
+        keyLen * 8, ptLen, aadLen, engine);
+    report(label, osslOk && bcOk && memcmp(tagOssl, tagBc, 16) == 0);
+}
+
 static void
 test_chacha20_case(const char* engine, size_t dataLen)
 {
@@ -338,9 +371,20 @@ run(const char* name)
     else if (!strcmp(name, "verify-aes-ctr-aesni")) { mode = B_CRYPTO_MODE_CTR; modeName = "CTR"; engine = "AES-NI"; }
     else if (!strcmp(name, "verify-aes-gcm-software")) { engine = "Software"; }
     else if (!strcmp(name, "verify-aes-gcm-aesni")) { engine = "AES-NI"; }
+    else if (!strcmp(name, "verify-aes-gcm-aesni-encrypt-only")) { engine = "AES-NI"; }
     else if (!strcmp(name, "verify-chacha20-software")) { engine = "Software"; }
     else {
         printf("Test sconosciuto: %s\n", name);
+        return;
+    }
+
+    if (!strcmp(name, "verify-aes-gcm-aesni-encrypt-only")) {
+        for (size_t keyLen : kAesKeyLens) {
+            for (size_t ptLen : kStreamLens) {
+                for (size_t aadLen : kAadLens)
+                    test_gcm_encrypt_only(engine, keyLen, ptLen, aadLen);
+            }
+        }
         return;
     }
 

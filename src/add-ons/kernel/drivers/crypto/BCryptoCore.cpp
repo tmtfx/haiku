@@ -897,18 +897,42 @@ BSubmitCryptoRequest(BCryptoRequest* request)
             }
 
             size_t lockedCount = 0;
+            bool lockedSrc[32] = { false };
             bool lockedDest[32] = { false };
             for (size_t i = 0; i < request->vectorCount; i++) {
-                // Sorgente: solo lettura -> flag 0.
-                st = lock_memory(request->source[i].iov_base, request->source[i].iov_len, 0);
-                if (st != B_OK) goto rollback;
-        
-                lockedCount = i + 1; // Segnamo che questo indice source è lockato
+                // BCrypto::Encrypt per GCM one-shot usa LO STESSO puntatore
+                // per source[last] e destination[last] (il vettore del tag:
+                // srcVecs[1]={outTag,16}, dstVecs[1]={outTag,16} in
+                // BCrypto.cpp) -- a differenza di Decrypt, che usa un
+                // dummyTag separato. Il vecchio codice, in quel caso, non
+                // lockava MAI la destinazione in scrittura (la condizione
+                // "source != destination" è falsa), lasciando il solo lock
+                // in sola lettura della sorgente -- ma aesni_process_gcm ci
+                // scrive davvero il tag in cifratura, causando un
+                // "PANIC: SMAP violation" dentro la UserAccessExposer più
+                // sotto (scrittura su una pagina utente bloccata solo per
+                // lettura). Se l'indirizzo è lo stesso, basta un UNICO lock
+                // con il flag di scrittura (che copre anche la lettura).
+                bool sameBuffer = request->source[i].iov_base == request->destination[i].iov_base
+                    && request->destination[i].iov_base != NULL;
 
-                if (request->source[i].iov_base != request->destination[i].iov_base && request->destination[i].iov_base != NULL) {
+                if (sameBuffer) {
                     st = lock_memory(request->destination[i].iov_base, request->destination[i].iov_len, B_READ_DEVICE);
                     if (st != B_OK) goto rollback;
                     lockedDest[i] = true;
+                    lockedCount = i + 1;
+                } else {
+                    // Sorgente: solo lettura -> flag 0.
+                    st = lock_memory(request->source[i].iov_base, request->source[i].iov_len, 0);
+                    if (st != B_OK) goto rollback;
+                    lockedSrc[i] = true;
+                    lockedCount = i + 1; // Segnamo che questo indice source è lockato
+
+                    if (request->destination[i].iov_base != NULL) {
+                        st = lock_memory(request->destination[i].iov_base, request->destination[i].iov_len, B_READ_DEVICE);
+                        if (st != B_OK) goto rollback;
+                        lockedDest[i] = true;
+                    }
                 }
             }
 
@@ -919,7 +943,9 @@ BSubmitCryptoRequest(BCryptoRequest* request)
             }
 rollback:
             for (size_t i = 0; i < lockedCount; i++) {
-                unlock_memory(request->source[i].iov_base, request->source[i].iov_len, 0);
+                if (lockedSrc[i]) {
+                    unlock_memory(request->source[i].iov_base, request->source[i].iov_len, 0);
+                }
                 if (lockedDest[i]) {
                     unlock_memory(request->destination[i].iov_base, request->destination[i].iov_len, B_READ_DEVICE);
                 }
