@@ -37,6 +37,7 @@ KernelAddon crypto :
     SoftDigest.cpp
     HybridB2Digest.cpp
     HybridSHADigest.cpp
+    HybridBlake3Digest.cpp
     soft_sha.cpp
     soft_blake.cpp
     soft_md.cpp

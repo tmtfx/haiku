@@ -74,6 +74,12 @@ typedef struct {
 
 // Il contesto deve tracciare lo stato dell'albero
 typedef struct {
+    // Stessa convenzione di SoftBlake2bContext/SoftBlake2sContext: area
+    // XSAVE/FXSAVE per il motore Hybrid (hybrid_blake_opt.cpp) con due
+    // canarini attorno per rilevarne un overflow. Il motore Software (non
+    // tocca mai fpu_save) resta compatibile: li ignora e basta.
+    alignas(64) BCryptoFPUContext fpu_save;
+    uint32 fpu_guard;
     uint32 h[8];
     uint32 t[2];        // Counter (numero di blocchi nel chunk corrente)
     uint32 stack[64][8]; // Per conservare gli hash dei nodi genitori
@@ -85,11 +91,23 @@ typedef struct {
     uint8  buf[BLAKE3_CHUNK_SIZE];
     size_t buflen;
     uint32 flags;
-    
+
     // BUFFER DI LAVORO (Sposta il carico dallo stack allo heap)
-    uint32 v_work[16]; 
+    uint32 v_work[16];
     uint32 m_work[16];
+    uint32 canary;
 } SoftBlake3Context;
+
+// Tabella del message schedule di BLAKE3 (vedi CRYPTO_AUDIT.md bug #2):
+// condivisa (non duplicata) tra il motore Software (soft_blake.cpp) e
+// Hybrid (hybrid_blake_opt.cpp) apposta per non rischiare una seconda
+// trascrizione indipendente sbagliata.
+extern const uint8 blake3_msg_schedule[7][16];
+
+// IV di BLAKE2s, riusata tal quale da BLAKE3 (v[8..11] fisso nella
+// compressione, e come CV iniziale per i nodi PARENT dell'albero di
+// Merkle) -- condivisa con hybrid_blake_opt.cpp per lo stesso motivo.
+extern const uint32 blake2s_iv[8];
 
 
 /* Prototipi BLAKE2b */

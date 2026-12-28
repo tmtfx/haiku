@@ -20,6 +20,7 @@
 #include "x86CPUDigest.h"
 #include "HybridB2Digest.h"
 #include "HybridSHADigest.h"
+#include "HybridBlake3Digest.h"
 
 struct crypto_module_info {
 	module_info info;
@@ -57,6 +58,7 @@ crypto_std_ops(int op, ...)
 			BInitSoftDigest();
 			BInitHybridB2Digest();
 			BInitHybridSHADigest();
+			BInitHybridBlake3Digest();
 			return B_OK;
 		}
 		case B_MODULE_UNINIT:

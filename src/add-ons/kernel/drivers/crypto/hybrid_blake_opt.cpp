@@ -501,3 +501,243 @@ void hybrid_blake2s_finalize(SoftBlake2sContext* ctx, uint8* out) {
         ((uint32*)out)[i] = B_HOST_TO_LENDIAN_INT32(ctx->h[i]);
     }
 }
+
+/* ---------------------------------------------------
+ *       BLAKE3 (SSE4.1) -- riusa la logica dell'albero di Merkle
+ *       gia' verificata in soft_blake.cpp (stessa tabella di permutazione
+ *       e stessa IV, vedi extern in soft_blake.h), vettorizzando solo
+ *       la funzione di compressione a blocco da 64 byte. La G di BLAKE3
+ *       e' strutturalmente identica a quella di BLAKE2s (stesse quattro
+ *       rotazioni 16/12/8/7), quindi riusiamo G_S/ROT_S gia' definite
+ *       sopra per BLAKE2s.
+ * --------------------------------------------------- */
+
+__attribute__((target("sse4.1")))
+static void
+hybrid_blake3_compress_sse(const uint32 cv[8], const uint8 block[64],
+    uint32 t, uint32 flags, uint32 block_len, uint32 out[16])
+{
+    const uint32* m = (const uint32*)block;
+
+    __m128i v0 = _mm_loadu_si128((const __m128i*)&cv[0]);
+    __m128i v1 = _mm_loadu_si128((const __m128i*)&cv[4]);
+    __m128i v2 = _mm_setr_epi32((int32)blake2s_iv[0], (int32)blake2s_iv[1],
+        (int32)blake2s_iv[2], (int32)blake2s_iv[3]);
+    // A differenza di BLAKE2s, qui t/block_len/flags entrano "nudi" (senza
+    // XOR con l'IV) -- vedi soft_blake3_compress in soft_blake.cpp.
+    __m128i v3 = _mm_setr_epi32((int32)t, 0, (int32)block_len, (int32)flags);
+
+    for (int r = 0; r < 7; r++) { // BLAKE3 fa solo 7 round (BLAKE2s ne fa 10)
+        const uint8* sched = blake3_msg_schedule[r];
+
+        __m128i m0 = _mm_setr_epi32(m[sched[0]], m[sched[2]], m[sched[4]], m[sched[6]]);
+        __m128i m1 = _mm_setr_epi32(m[sched[1]], m[sched[3]], m[sched[5]], m[sched[7]]);
+        G_S(v0, v1, v2, v3, m0, m1);
+
+        v1 = _mm_shuffle_epi32(v1, _MM_SHUFFLE(0, 3, 2, 1));
+        v2 = _mm_shuffle_epi32(v2, _MM_SHUFFLE(1, 0, 3, 2));
+        v3 = _mm_shuffle_epi32(v3, _MM_SHUFFLE(2, 1, 0, 3));
+
+        __m128i m2 = _mm_setr_epi32(m[sched[8]], m[sched[10]], m[sched[12]], m[sched[14]]);
+        __m128i m3 = _mm_setr_epi32(m[sched[9]], m[sched[11]], m[sched[13]], m[sched[15]]);
+        G_S(v0, v1, v2, v3, m2, m3);
+
+        v1 = _mm_shuffle_epi32(v1, _MM_SHUFFLE(2, 1, 0, 3));
+        v2 = _mm_shuffle_epi32(v2, _MM_SHUFFLE(1, 0, 3, 2));
+        v3 = _mm_shuffle_epi32(v3, _MM_SHUFFLE(0, 3, 2, 1));
+    }
+
+    // out[i] = v[i] ^ v[i+8]; out[i+8] = v[i+8] ^ cv[i] -- cv e' il
+    // parametro originale (mai mutato sopra), va ricaricato.
+    _mm_storeu_si128((__m128i*)&out[0], _mm_xor_si128(v0, v2));
+    _mm_storeu_si128((__m128i*)&out[4], _mm_xor_si128(v1, v3));
+    _mm_storeu_si128((__m128i*)&out[8],
+        _mm_xor_si128(v2, _mm_loadu_si128((const __m128i*)&cv[0])));
+    _mm_storeu_si128((__m128i*)&out[12],
+        _mm_xor_si128(v3, _mm_loadu_si128((const __m128i*)&cv[4])));
+}
+
+// Porta 1:1 la logica di blake3_compress_chunk (soft_blake.cpp), chiamando
+// pero' la compressione SSE4.1 al posto di quella scalare.
+static void
+hybrid_blake3_compress_chunk(const uint32 cv_in[8], const uint8* chunk,
+    size_t chunk_len, uint32 chunk_counter, uint32 flags, uint32 out_cv[8])
+{
+    uint32 cv[8];
+    memcpy(cv, cv_in, 32);
+    uint32 chunk_flags = flags | BLAKE3_CHUNK_START;
+    size_t bytes_left = chunk_len;
+    const uint8* p = chunk;
+
+    while (bytes_left > 64) {
+        uint32 out16[16];
+        hybrid_blake3_compress_sse(cv, p, chunk_counter, chunk_flags, 64, out16);
+        memcpy(cv, out16, 32);
+        chunk_flags = flags;
+        bytes_left -= 64;
+        p += 64;
+    }
+
+    uint32 final_flags = chunk_flags | BLAKE3_CHUNK_END;
+    uint32 out16[16];
+    uint8 last_block[64];
+    memset(last_block, 0, 64);
+    memcpy(last_block, p, bytes_left);
+    hybrid_blake3_compress_sse(cv, last_block, chunk_counter, final_flags,
+        (uint32)bytes_left, out16);
+    memcpy(out_cv, out16, 32);
+}
+
+// Porta 1:1 blake3_push_stack (soft_blake.cpp).
+static void
+hybrid_blake3_push_stack(SoftBlake3Context* ctx, uint32 cv[8])
+{
+    uint32 i = 0;
+    while (i < 32 && (ctx->stack_depth & (1u << i))) {
+        uint32 parent_out[16];
+        uint8 block[64];
+        memcpy(block, ctx->stack[i], 32);
+        memcpy(block + 32, cv, 32);
+        hybrid_blake3_compress_sse(blake2s_iv, block, 0, BLAKE3_PARENT, 64, parent_out);
+        memcpy(cv, parent_out, 32);
+        i++;
+    }
+    if (i < 32) {
+        memcpy(ctx->stack[i], cv, 32);
+        ctx->stack_depth++;
+    }
+}
+
+// Verifica i due canarini attorno a fpu_save (vedi soft_blake.h/CRYPTO_AUDIT.md).
+static inline void
+_blake3_check_canary(SoftBlake3Context* ctx)
+{
+    if (ctx->fpu_guard != BCRYPTO_FPU_CANARY || ctx->canary != BCRYPTO_FPU_CANARY) {
+        panic("BCRYPTO: SoftBlake3Context overflow (fpu_save?) "
+            "fpu_guard=0x%08x canary=0x%08x ctx=%p",
+            ctx->fpu_guard, ctx->canary, ctx);
+    }
+}
+
+void hybrid_blake3_init(SoftBlake3Context* ctx) {
+    // Stessa inizializzazione IV/flag/canarini del motore Software -- non
+    // c'e' nulla di SIMD-specifico da fare qui.
+    soft_blake3_init(ctx);
+}
+
+void hybrid_blake3_update(SoftBlake3Context* ctx, const uint8* in, size_t inlen) {
+    while (inlen > 0) {
+        if (ctx->buflen == BLAKE3_CHUNK_SIZE) {
+            uint32 chunk_cv[8];
+            cpu_status cpu_state = disable_interrupts();
+            if (bcrypto_save_regs(&ctx->fpu_save)) {
+                // Un solo ciclo XSAVE/XRSTOR per l'intero chunk (fino a 16
+                // compressioni da 64 byte) PIU' l'eventuale merge nello
+                // stack di Merkle -- stessa logica di batching gia' usata
+                // per BLAKE2b/2s Hybrid (vedi SLICE_SIZE sopra).
+                hybrid_blake3_compress_chunk(ctx->h, ctx->buf, BLAKE3_CHUNK_SIZE,
+                    ctx->t[0], ctx->flags, chunk_cv);
+                hybrid_blake3_push_stack(ctx, chunk_cv);
+                bcrypto_restore_regs(&ctx->fpu_save);
+                _blake3_check_canary(ctx);
+            } else {
+                restore_interrupts(cpu_state);
+                dprintf("BCRYPTO: BLAKE3 Hybrid, impossibile salvare i registri FPU, chunk perso");
+                return;
+            }
+            restore_interrupts(cpu_state);
+            ctx->t[0]++;
+            ctx->buflen = 0;
+        }
+
+        size_t want = BLAKE3_CHUNK_SIZE - ctx->buflen;
+        size_t take = (inlen < want) ? inlen : want;
+        memcpy(ctx->buf + ctx->buflen, in, take);
+        ctx->buflen += take;
+        in += take;
+        inlen -= take;
+    }
+}
+
+void hybrid_blake3_finalize(SoftBlake3Context* ctx, uint8* out, size_t outlen) {
+    uint32 current_cv[8];
+    uint32 out16[16];
+    bool isRoot = (ctx->stack_depth == 0);
+
+    cpu_status cpu_state = disable_interrupts();
+    if (!bcrypto_save_regs(&ctx->fpu_save)) {
+        restore_interrupts(cpu_state);
+        dprintf("BCRYPTO: BLAKE3 Hybrid, impossibile salvare i registri FPU in finalize");
+        memset(out, 0, outlen);
+        return;
+    }
+
+    // Stessa logica di soft_blake3_finalize (vedi commenti li' per il
+    // perche' dei bug #1/#3 originali): comprimiamo l'ultimo chunk a
+    // blocchi da 64 byte, poi risaliamo l'albero di Merkle scorrendo tutti
+    // i bit settati di stack_depth dal piu' basso al piu' alto.
+    {
+        const uint8* p = ctx->buf;
+        size_t bytes_left = ctx->buflen;
+        uint32 cv[8];
+        memcpy(cv, ctx->h, 32);
+        uint32 chunk_flags = ctx->flags | BLAKE3_CHUNK_START;
+
+        while (bytes_left > 64) {
+            hybrid_blake3_compress_sse(cv, p, ctx->t[0], chunk_flags, 64, out16);
+            memcpy(cv, out16, 32);
+            chunk_flags = ctx->flags;
+            bytes_left -= 64;
+            p += 64;
+        }
+
+        uint32 final_flags = chunk_flags | BLAKE3_CHUNK_END;
+        if (isRoot) final_flags |= BLAKE3_ROOT;
+
+        uint8 last_block[64];
+        memset(last_block, 0, 64);
+        memcpy(last_block, p, bytes_left);
+        hybrid_blake3_compress_sse(cv, last_block, ctx->t[0], final_flags,
+            (uint32)bytes_left, out16);
+    }
+
+    if (!isRoot) {
+        memcpy(current_cv, out16, 32);
+
+        uint32 highestSetBit = 0;
+        for (uint32 j = 0; j < 32; j++) {
+            if (ctx->stack_depth & (1u << j)) highestSetBit = j;
+        }
+        for (uint32 i = 0; i < 32; i++) {
+            if (!(ctx->stack_depth & (1u << i))) continue;
+            uint8 block[64];
+            memcpy(block, ctx->stack[i], 32);
+            memcpy(block + 32, current_cv, 32);
+
+            uint32 parent_flags = BLAKE3_PARENT;
+            bool isLastMerge = (i == highestSetBit);
+            if (isLastMerge) parent_flags |= BLAKE3_ROOT;
+
+            if (isLastMerge) {
+                hybrid_blake3_compress_sse(blake2s_iv, block, 0, parent_flags, 64, out16);
+            } else {
+                uint32 temp_out[16];
+                hybrid_blake3_compress_sse(blake2s_iv, block, 0, parent_flags, 64, temp_out);
+                memcpy(current_cv, temp_out, 32);
+            }
+        }
+        ctx->stack_depth = 0;
+    }
+
+    bcrypto_restore_regs(&ctx->fpu_save);
+    _blake3_check_canary(ctx);
+    restore_interrupts(cpu_state);
+
+    size_t words_to_copy = outlen / 4;
+    for (size_t i = 0; i < words_to_copy; i++) {
+        out[i * 4 + 0] = (uint8)(out16[i] >> 0);
+        out[i * 4 + 1] = (uint8)(out16[i] >> 8);
+        out[i * 4 + 2] = (uint8)(out16[i] >> 16);
+        out[i * 4 + 3] = (uint8)(out16[i] >> 24);
+    }
+}

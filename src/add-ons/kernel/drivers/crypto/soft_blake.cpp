@@ -140,7 +140,7 @@ void soft_blake2b_finalize(SoftBlake2bContext* ctx, uint8* out)
  * --------------------------------------------------- */
  
 // Costanti IV per BLAKE2s (32-bit)
-static const uint32 blake2s_iv[8] = {
+const uint32 blake2s_iv[8] = {
 	0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
 	0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19
 };
@@ -267,7 +267,7 @@ void soft_blake2s_finalize(SoftBlake2sContext* ctx, uint8* out)
 // permutazione base {2,6,3,10,7,0,4,13,1,11,12,5,9,14,15,8} ripetutamente
 // all'identita' e verificate contro i vettori ufficiali BLAKE3. Vedi
 // CRYPTO_AUDIT.md.
-static const uint8 blake3_msg_schedule[7][16] = {
+const uint8 blake3_msg_schedule[7][16] = {
 	{  0,  1,  2,  3,  4,  5,  6,  7,  8,  9, 10, 11, 12, 13, 14, 15 },
 	{  2,  6,  3, 10,  7,  0,  4, 13,  1, 11, 12,  5,  9, 14, 15,  8 },
 	{  3,  4, 10, 12, 13,  2,  7, 14,  6,  5,  9,  0, 11, 15,  8,  1 },
@@ -405,6 +405,8 @@ void soft_blake3_init(SoftBlake3Context* ctx)
         ctx->h[i] = blake2s_iv[i];
     }
     // I flag iniziali sono 0, verranno impostati durante il processo
+    ctx->fpu_guard = BCRYPTO_FPU_CANARY;
+    ctx->canary = BCRYPTO_FPU_CANARY;
 }
 
 
