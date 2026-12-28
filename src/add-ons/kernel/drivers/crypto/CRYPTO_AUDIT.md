@@ -145,15 +145,17 @@ Metodologia: lettura diretta riga per riga di ogni file del driver/kit/header da
 - **Stato**: **confermato sul driver reale** (2026-12-28, dopo riavvio con questa build). `CryptoInfo` mostra `BLAKE3 (Hybrid/SSE4.1)` registrato e vincente per priorità. Rieseguiti tutti i 16 vettori di confine via `BCrypto::Digest` con `SetForcedEngine("Hybrid")` (path one-shot, ioctl reale) — **16/16 passati**. Rieseguiti anche 3 vettori rappresentativi (1025, 3073, 307200 byte) via `BCrypto::Digest(BDataIO*)`, che usa il path di streaming reale `HASH_INIT`/`HASH_UPDATE` (a blocchi da 64KB)/`HASH_FINAL` invece del `Process()` one-shot — **3/3 passati**. Nessun crash. Il motore Hybrid e' considerato pronto per l'uso.
 - **Benchmark** (driver reale, `BCrypto::Digest` one-shot, 9 ripetizioni per punto, throughput calcolato sul minimo per attenuare gli effetti cache):
 
-  | Dimensione | Software (MB/s) | Hybrid SSE4.1 (MB/s) | @noble/hashes JS, terze parti (MB/s) |
-  |---|---|---|---|
-  | 4 KiB   | 68.5  | 105.6 | 12.0  |
-  | 64 KiB  | 112.6 | 318.9 | 40.0  |
-  | 1 MiB   | 116.4 | 367.5 | 159.6 |
-  | 16 MiB  | 113.8 | 356.0 | 165.0 |
-  | 64 MiB  | 113.9 | 351.1 | 164.6 |
+  | Dimensione | Software (MB/s) | Hybrid SSE4.1 (MB/s) | @noble/hashes JS, terze parti (MB/s) | libblake3 1.4.1 ufficiale, C (MB/s) |
+  |---|---|---|---|---|
+  | 4 KiB   | 68.5  | 105.6 | 12.0  | 781.2 |
+  | 64 KiB  | 112.6 | 318.9 | 40.0  | 735.3 |
+  | 1 MiB   | 116.4 | 367.5 | 159.6 | 734.2 |
+  | 16 MiB  | 113.8 | 356.0 | 165.0 | 748.5 |
+  | 64 MiB  | 113.9 | 351.1 | 164.6 | 742.1 |
 
-  Hybrid ~3.1x più veloce di Software su tutte le dimensioni, in modo stabile (nessun crollo su file grandi). Hybrid batte anche `@noble/hashes` (terze parti, JS puro) di ~2.1-2.2x su file grandi; il motore Software invece è leggermente più lento di `@noble/hashes` a regime su file grandi (113 vs 165 MB/s) pur battendolo nettamente sui file piccoli (overhead di avvio/JIT di Node). Nota: `@noble/hashes` è JS puro, non il riferimento nativo Rust ufficiale (il pacchetto npm nativo `blake3` non si installa su questo sistema, manca il fallback WASM) — è il confronto di terze parti più indipendente disponibile qui. OpenSSL non è utilizzabile come riferimento per BLAKE3: non lo implementa (solo BLAKE2b/BLAKE2s).
+  Hybrid ~3.1x più veloce di Software su tutte le dimensioni, in modo stabile (nessun crollo su file grandi). Hybrid batte anche `@noble/hashes` (terze parti, JS puro) di ~2.1-2.2x su file grandi; il motore Software invece è leggermente più lento di `@noble/hashes` a regime su file grandi (113 vs 165 MB/s) pur battendolo nettamente sui file piccoli (overhead di avvio/JIT di Node). OpenSSL non è utilizzabile come riferimento per BLAKE3: non lo implementa (solo BLAKE2b/BLAKE2s).
+
+  **Riferimento ufficiale C** (`libblake3` 1.4.1, pacchetto Haiku `blake3`/`blake3_devel`, dispatch runtime verso la propria implementazione ottimizzata — non e' detto usi per forza AVX2 su questa CPU, ma e' comunque multi-chunk-parallel): **~735-780 MB/s, stabile su tutte le dimensioni** — circa **2x più veloce del nostro Hybrid** e **~6.5x più veloce del nostro Software**. Questo conferma quanto discusso prima di implementare il motore Hybrid: il vero vantaggio prestazionale di BLAKE3 nel mondo reale viene dal parallelismo SIMD *tra chunk* (piu' chunk indipendenti hashati in corsie SIMD separate), non solo dalla vettorizzazione della singola funzione G di compressione che abbiamo fatto qui — per chiudere il gap residuo servirebbe ristrutturare `hybrid_blake3_update` per bufferizzare ed elaborare piu' chunk in parallelo, lavoro non ancora fatto.
 
 ---
 
