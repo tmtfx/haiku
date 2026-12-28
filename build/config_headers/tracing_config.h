@@ -5,7 +5,7 @@
 
 // enable tracing (0/1)
 #ifndef ENABLE_TRACING
-#	define ENABLE_TRACING 0
+#	define ENABLE_TRACING 1
 #endif
 
 // tracing buffer size (in bytes)
@@ -51,8 +51,8 @@
 #define SIGNAL_TRACING							0
 #define SLAB_MEMORY_MANAGER_TRACING				0
 #define SLAB_MEMORY_MANAGER_TRACING_STACK_TRACE	0	/* stack trace depth */
-#define SLAB_OBJECT_CACHE_TRACING				0
-#define SLAB_OBJECT_CACHE_TRACING_STACK_TRACE	0	/* stack trace depth */
+#define SLAB_OBJECT_CACHE_TRACING				1
+#define SLAB_OBJECT_CACHE_TRACING_STACK_TRACE	1	/* stack trace depth */
 #define SWAP_TRACING							0
 #define SYSCALL_TRACING							0
 #define SYSCALL_TRACING_IGNORE_KTRACE_OUTPUT	1

@@ -58,7 +58,7 @@
 #define KERNEL_HEAP_LEAK_CHECK			0
 
 // Enables the "allocations*" debugger commands for the slab.
-#define SLAB_ALLOCATION_TRACKING		0
+#define SLAB_ALLOCATION_TRACKING		1
 
 
 // interrupts
