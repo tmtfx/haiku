@@ -1328,6 +1328,16 @@ object_cache_alloc(object_cache* cache, uint32 flags)
 
 		ParanoiaChecker _2(source);
 
+		if (source->free.head == NULL) {
+			panic("object_cache_alloc(%p \"%s\"): slab %p has no free objects "
+				"(count %" B_PRIuSIZE ", size %" B_PRIuSIZE ") but was found "
+				"via partial/empty list; cache: used %" B_PRIuSIZE "/%"
+				B_PRIuSIZE ", empty_count %" B_PRIuSIZE ", pressure %"
+				B_PRIuSIZE, cache, cache->name, source, source->count,
+				source->size, cache->used_count, cache->total_objects,
+				cache->empty_count, cache->pressure);
+		}
+
 		slab_queue_link* link = source->free.Pop();
 		source->count--;
 		cache->used_count++;
