@@ -1316,7 +1316,13 @@ object_cache_alloc(object_cache* cache, uint32 flags)
 				break;
 			}
 
-			ASSERT(cache->used_count == cache->total_objects);
+			ASSERT_ALWAYS_PRINT(cache->used_count == cache->total_objects,
+				"cache %p \"%s\": used_count %" B_PRIuSIZE " != "
+				"total_objects %" B_PRIuSIZE " -- catching the upstream-"
+				"acknowledged ReturnSlab() race (see 6547d082a8) at the "
+				"exact moment the invariant breaks, instead of later when "
+				"the corrupted slab metadata gets used", cache, cache->name,
+				cache->used_count, cache->total_objects);
 
 			if (object_cache_reserve_internal(cache, 1, flags) != B_OK) {
 				T(Alloc(cache, flags, NULL));
