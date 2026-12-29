@@ -144,11 +144,19 @@ HashedObjectCache::ReturnSlab(slab* _slab, uint32 flags)
 	hash_table.RemoveUnchecked(slab);
 	UninitSlab(slab);
 
-	Unlock();
+	// Kept locked through the rest of the teardown and the possible hash
+	// table resize below: releasing the lock here (as upstream used to,
+	// and as _ResizeHashTableIfNeeded() still does on its own) lets a
+	// concurrent object_cache_alloc()/ReturnObjectToSlab() on this cache
+	// observe partial/empty/full and the hash table in states that don't
+	// agree with each other yet, which is the inconsistent-cache race
+	// upstream commit 6547d082a8 documented but didn't fully close (its
+	// own ASSERT added there is for catching leftover cases of exactly
+	// this). We trade a little concurrency on this cache during the rare
+	// slab teardown/hash-resize path for not corrupting its bookkeeping.
 	FreeTrackingInfos(slab, flags);
 	MemoryManager::Free(slab->pages, flags);
 	free_slab(slab, flags);
-	Lock();
 
 	_ResizeHashTableIfNeeded(flags);
 }
@@ -176,9 +184,11 @@ HashedObjectCache::_ResizeHashTableIfNeeded(uint32 flags)
 	if (hashSize == 0)
 		return;
 
-	Unlock();
+	// Stays locked through both the allocation and the free below (see the
+	// comment in ReturnSlab()): this used to drop the lock around each one,
+	// which is the same kind of window that lets a concurrent thread see
+	// the hash table and partial/empty/full out of sync with each other.
 	void* buffer = slab_internal_alloc(hashSize, flags);
-	Lock();
 
 	if (buffer == NULL)
 		return;
@@ -189,11 +199,8 @@ HashedObjectCache::_ResizeHashTableIfNeeded(uint32 flags)
 		buffer = oldHash;
 	}
 
-	if (buffer != NULL) {
-		Unlock();
+	if (buffer != NULL)
 		slab_internal_free(buffer, flags);
-		Lock();
-	}
 }
 
 
