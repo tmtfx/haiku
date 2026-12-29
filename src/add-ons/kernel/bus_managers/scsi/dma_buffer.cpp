@@ -482,7 +482,7 @@ scsi_dma_buffer_daemon(void *dev, int counter)
 	buffer = &device->dma_buffer;
 
 	if (!buffer->inuse
-		&& buffer->last_use - system_time() > SCSI_DMA_BUFFER_CLEANUP_DELAY) {
+		&& system_time() - buffer->last_use > SCSI_DMA_BUFFER_CLEANUP_DELAY) {
 		scsi_free_dma_buffer(buffer);
 		scsi_free_dma_buffer_sg_orig(buffer);
 	}
