@@ -144,16 +144,15 @@ HashedObjectCache::ReturnSlab(slab* _slab, uint32 flags)
 	hash_table.RemoveUnchecked(slab);
 	UninitSlab(slab);
 
-	// Kept locked through the rest of the teardown and the possible hash
-	// table resize below: releasing the lock here (as upstream used to,
-	// and as _ResizeHashTableIfNeeded() still does on its own) lets a
-	// concurrent object_cache_alloc()/ReturnObjectToSlab() on this cache
-	// observe partial/empty/full and the hash table in states that don't
-	// agree with each other yet, which is the inconsistent-cache race
+	// Kept locked through the actual teardown (unlike upstream, which
+	// released it here): that release is the inconsistent-cache race
 	// upstream commit 6547d082a8 documented but didn't fully close (its
 	// own ASSERT added there is for catching leftover cases of exactly
-	// this). We trade a little concurrency on this cache during the rare
-	// slab teardown/hash-resize path for not corrupting its bookkeeping.
+	// this) -- a concurrent object_cache_alloc()/ReturnObjectToSlab() on
+	// this cache could observe partial/empty/full and the hash table in
+	// states that don't agree with each other yet. _ResizeHashTableIfNeeded()
+	// below still drops the lock around its own allocation, on purpose:
+	// see the comment there for why holding it through that part isn't safe.
 	FreeTrackingInfos(slab, flags);
 	MemoryManager::Free(slab->pages, flags);
 	free_slab(slab, flags);
@@ -184,11 +183,17 @@ HashedObjectCache::_ResizeHashTableIfNeeded(uint32 flags)
 	if (hashSize == 0)
 		return;
 
-	// Stays locked through both the allocation and the free below (see the
-	// comment in ReturnSlab()): this used to drop the lock around each one,
-	// which is the same kind of window that lets a concurrent thread see
-	// the hash table and partial/empty/full out of sync with each other.
+	// Unlike ReturnSlab()'s window, this one can't just be held through:
+	// slab_internal_alloc() ends up back in object_cache_alloc() for
+	// whatever generic cache backs this buffer's size, and this cache's
+	// own lock may already be held by a caller higher up (CreateSlab() is
+	// called with it locked) -- keeping it locked here risks that nested
+	// allocation looping back into *this* same cache and double-locking
+	// it (confirmed on real hardware: "_mutex_lock(): double lock" with
+	// this exact call chain). So this window stays open, same as upstream.
+	Unlock();
 	void* buffer = slab_internal_alloc(hashSize, flags);
+	Lock();
 
 	if (buffer == NULL)
 		return;
@@ -199,8 +204,11 @@ HashedObjectCache::_ResizeHashTableIfNeeded(uint32 flags)
 		buffer = oldHash;
 	}
 
-	if (buffer != NULL)
+	if (buffer != NULL) {
+		Unlock();
 		slab_internal_free(buffer, flags);
+		Lock();
+	}
 }
 
 
