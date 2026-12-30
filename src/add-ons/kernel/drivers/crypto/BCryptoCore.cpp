@@ -716,7 +716,17 @@ BSubmitCryptoRequest(BCryptoRequest* request)
     	/*  HARD WAY */
         status_t st = B_OK;
         size_t lockedSrcCount = 0;
-        size_t lockedDstCount = 0;
+
+        // Il lock della destinazione è condizionale (saltato quando
+        // source[i] e destination[i] coincidono, vedi sotto), quindi un
+        // semplice contatore non basta a ricostruire *quali* indici sono
+        // stati davvero lockati -- se un vettore in mezzo ha lo stesso
+        // buffer e un altro no, lo sblocco finale finiva per sbloccare
+        // l'indice sbagliato (stesso tipo di bug già trovato e corretto
+        // nel ramo GCM qui sotto, vedi quel commento).
+        bool* lockedDst = new(std::nothrow) bool[request->vectorCount]();
+        if (lockedDst == NULL)
+            return B_NO_MEMORY;
 
         // Lock sorgenti
         // 1. LOCK: Proteggiamo i buffer
@@ -730,7 +740,7 @@ BSubmitCryptoRequest(BCryptoRequest* request)
                 // Destinazione: il driver ci scrive -> serve B_READ_DEVICE.
                 st = lock_memory(request->destination[i].iov_base, request->destination[i].iov_len, B_READ_DEVICE);
                 if (st != B_OK) break;
-                lockedDstCount++;
+                lockedDst[i] = true;
             }
         }
 
@@ -742,9 +752,12 @@ BSubmitCryptoRequest(BCryptoRequest* request)
 
         for (size_t i = 0; i < lockedSrcCount; i++)
              unlock_memory(request->source[i].iov_base, request->source[i].iov_len, 0);
-        for (size_t i = 0; i < lockedDstCount; i++)
-             unlock_memory(request->destination[i].iov_base, request->destination[i].iov_len, B_READ_DEVICE);
-            
+        for (size_t i = 0; i < request->vectorCount; i++) {
+            if (lockedDst[i])
+                unlock_memory(request->destination[i].iov_base, request->destination[i].iov_len, B_READ_DEVICE);
+        }
+        delete[] lockedDst;
+
         return _FinalizeRequest(request, st);
         /* DEBUG WAY 
         status_t st = B_OK;
