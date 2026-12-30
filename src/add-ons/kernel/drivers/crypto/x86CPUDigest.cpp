@@ -374,9 +374,20 @@ status_t x86_sha256_final_bridge(void* ctx_void, uint8* out) {
 
 
 status_t x86_sha256_process(BCryptoRequest* request) {
+    // _final_bridge() scrive 32 byte in destination[0] senza ulteriori
+    // controlli (non riceve una lunghezza: vedi la sua firma, condivisa
+    // con HashFinal di tutti gli altri motori). Qui invece la lunghezza
+    // reale del buffer del chiamante è disponibile -- verifichiamola prima
+    // di procedere, o una destinazione più piccola del dovuto farebbe
+    // scrivere oltre i suoi bordi in memoria adiacente.
+    if (request->destination[0].iov_len < 32)
+        return B_BAD_VALUE;
+
     void* ctx;
     size_t size;
-    x86_sha256_init_bridge(&ctx, &size);
+    status_t status = x86_sha256_init_bridge(&ctx, &size);
+    if (status != B_OK)
+        return status;
     x86_sha256_update_bridge(ctx, request->source, request->vectorCount);
     return x86_sha256_final_bridge(ctx, (uint8*)request->destination[0].iov_base);
 }
@@ -673,9 +684,16 @@ status_t x86_sha1_final_bridge(void* ctx_void, uint8* out) {
 }
 
 status_t x86_sha1_process(BCryptoRequest* request) {
+    // Stessa verifica di x86_sha256_process: _final_bridge() scrive 20
+    // byte senza conoscere la dimensione reale del buffer del chiamante.
+    if (request->destination[0].iov_len < 20)
+        return B_BAD_VALUE;
+
     void* ctx;
     size_t size;
-    x86_sha1_init_bridge(&ctx, &size);
+    status_t status = x86_sha1_init_bridge(&ctx, &size);
+    if (status != B_OK)
+        return status;
     x86_sha1_update_bridge(ctx, request->source, request->vectorCount);
     return x86_sha1_final_bridge(ctx, (uint8*)request->destination[0].iov_base);
 }
