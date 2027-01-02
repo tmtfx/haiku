@@ -181,6 +181,7 @@ static mutex gDeviceOpenLock = MUTEX_INITIALIZER("xgi device open/close");
 static xgi_settings gSettings = {
 	XGI_ACCELERANT_NAME,
 	true,
+	false,
 	false
 };
 
@@ -228,6 +229,8 @@ load_settings(void)
 			handle, "hardcursor", gSettings.hardcursor, gSettings.hardcursor);
 		gSettings.turboqueue = get_driver_boolean_parameter(
 			handle, "turboqueue", gSettings.turboqueue, gSettings.turboqueue);
+		gSettings.acceleration = get_driver_boolean_parameter(
+			handle, "acceleration", gSettings.acceleration, gSettings.acceleration);
 
 		const char* accelerant = get_driver_parameter(
 			handle, "accelerant", gSettings.accelerant, gSettings.accelerant);

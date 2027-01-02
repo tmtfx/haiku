@@ -236,6 +236,19 @@ struct AccelerantInfo {
 
 extern AccelerantInfo gInfo;
 
+/* Whether BAR1-backed hardware cursor, 2D acceleration and overlay are
+ * both possible (regsResponsive - see get_accelerant_hook()'s mmioOk)
+ * and requested (settings.acceleration, off by default - see
+ * xgi_settings in DriverInterface.h for why). Used consistently
+ * wherever those features get turned on, so a mode/hook can't end up
+ * advertising one of them while the other gate would have refused it. */
+static inline bool
+xgi_acceleration_enabled(void)
+{
+	return gInfo.sharedInfo != NULL && gInfo.sharedInfo->regsResponsive
+		&& gInfo.sharedInfo->settings.acceleration;
+}
+
 /* Register access helpers */
 static inline uint32
 read32(uint32 offset)

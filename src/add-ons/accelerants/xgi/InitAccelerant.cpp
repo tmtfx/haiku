@@ -241,7 +241,7 @@ xgi_init_accelerant(int fd)
 		targetMode.h_display_start = 0;
 		targetMode.v_display_start = 0;
 		targetMode.flags = 0;
-		if (gInfo.sharedInfo->settings.hardcursor)
+		if (gInfo.sharedInfo->settings.hardcursor && xgi_acceleration_enabled())
 			targetMode.flags |= B_HARDWARE_CURSOR;
 	} else if (gInfo.modeCount > 0) {
 		targetMode = gInfo.modeList[0];
@@ -349,12 +349,15 @@ get_accelerant_hook(uint32 feature, void* data)
 	/* On some boards BAR1 (the MMIO aperture behind hardware cursor, the
 	 * 2D engine and overlay) is enumerated correctly but never actually
 	 * responds - see the SharedInfo::regsResponsive comment in
-	 * DriverInterface.h. When that happens these hooks are left
-	 * unimplemented (NULL) rather than handed out broken, so app_server
-	 * falls back to its generic software cursor/blit paths instead of
-	 * silently doing nothing. Modesetting is unaffected: it goes through
-	 * BAR2 I/O ports, not this aperture. */
-	bool mmioOk = gInfo.sharedInfo != NULL && gInfo.sharedInfo->regsResponsive;
+	 * DriverInterface.h. These hooks are also opt-in (settings.acceleration,
+	 * off by default - see xgi_settings). Either way, when mmioOk is
+	 * false these hooks are left unimplemented (NULL) rather than handed
+	 * out broken/untested, so app_server falls back to its generic
+	 * software cursor/blit paths instead of silently doing nothing (dead
+	 * BAR1) or using an unverified path (acceleration off). Modesetting
+	 * is unaffected either way: it goes through BAR2 I/O ports, not this
+	 * aperture. */
+	bool mmioOk = xgi_acceleration_enabled();
 
 	switch (feature) {
 		/* Accelerant Initialization */

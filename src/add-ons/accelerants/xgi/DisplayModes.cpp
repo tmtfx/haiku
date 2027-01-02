@@ -476,7 +476,7 @@ xgi_create_mode_list(void)
 		m.h_display_start = 0;
 		m.v_display_start = 0;
 		m.flags = 0;
-		if (gInfo.sharedInfo->settings.hardcursor)
+		if (gInfo.sharedInfo->settings.hardcursor && xgi_acceleration_enabled())
 			m.flags |= B_HARDWARE_CURSOR;
 	}
 
@@ -543,7 +543,7 @@ xgi_propose_display_mode(display_mode* target, const display_mode* low,
 	if (target->virtual_height < target->timing.v_display)
 		target->virtual_height = target->timing.v_display;
 
-	if (gInfo.sharedInfo->settings.hardcursor)
+	if (gInfo.sharedInfo->settings.hardcursor && xgi_acceleration_enabled())
 		target->flags |= B_HARDWARE_CURSOR;
 
 	return B_OK;
@@ -589,8 +589,13 @@ xgi_set_display_mode(display_mode* modeToSet)
 	 * instead of staying on the bootloader's VESA mode. */
 	xgi_program_crt1(proposed, pitch);
 
-	/* Re-initialize 2D engine parameters for new mode */
-	xgi_init_2d_engine(&proposed);
+	/* Re-initialize 2D engine parameters for new mode - skipped when
+	 * acceleration is off (see xgi_acceleration_enabled()): the engine
+	 * hooks are already NULL from get_accelerant_hook() in that case, so
+	 * nothing would ever use these parameters, and this also goes
+	 * through the same BAR1 MMIO aperture the hooks are gated on. */
+	if (xgi_acceleration_enabled())
+		xgi_init_2d_engine(&proposed);
 
 	/* Set CRTC start address to top-left (0, 0) */
 	xgi_move_display_area(0, 0);

@@ -158,6 +158,12 @@ typedef struct {
 	char	accelerant[B_FILE_NAME_LENGTH];
 	bool	hardcursor;
 	bool	turboqueue;
+	/* Hardware cursor, 2D acceleration and overlay all go through the
+	 * BAR1 MMIO aperture - opt-in, off by default, so someone with
+	 * working hardware can turn it on and test it without needing to
+	 * comment code back in. See SharedInfo::regsResponsive and
+	 * get_accelerant_hook()'s mmioOk. */
+	bool	acceleration;
 } xgi_settings;
 
 #ifdef __cplusplus

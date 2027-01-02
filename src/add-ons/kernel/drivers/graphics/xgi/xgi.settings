@@ -3,6 +3,11 @@
 # Hardware cursor: true / false
 hardcursor true
 
+# Hardware cursor, 2D acceleration and overlay all go through the BAR1
+# MMIO aperture. Off by default - set to true to enable on hardware
+# known to work.
+acceleration false
+
 # Accelerant module to load
 accelerant xgi.accelerant
 
