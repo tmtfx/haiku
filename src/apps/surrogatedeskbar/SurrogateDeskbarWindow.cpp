@@ -15,6 +15,7 @@
 #include <AppFileInfo.h>
 #include <Bitmap.h>
 #include <Button.h>
+#include <ControlLook.h>
 #include <File.h>
 #include <FindDirectory.h>
 #include <Font.h>
@@ -29,7 +30,6 @@
 #include <Rect.h>
 #include <Roster.h>
 #include <Screen.h>
-#include <ScrollView.h>
 #include <StringItem.h>
 #include <StringView.h>
 #include <String.h>
@@ -155,6 +155,228 @@ private:
 	int32 fToken;
 	team_id fTeam;
 	BBitmap* fIcon;
+};
+
+
+class WindowListScroller;
+
+
+// Multi-GPU: up/down "pressable zones" inside the beveled scroller frame,
+// standing in for a BScrollBar -- same visual language as the real
+// Deskbar's own scroll arrows (InlineScrollView.cpp's
+// UpScrollArrow/DownScrollArrow), minus the menu-tracking plumbing those
+// have no use for here.
+class ScrollArrow : public BView {
+public:
+	ScrollArrow(BRect frame, bool pointsUp)
+		:
+		BView(frame, pointsUp ? "up arrow" : "down arrow",
+			B_FOLLOW_LEFT_RIGHT | (pointsUp ? B_FOLLOW_TOP : B_FOLLOW_BOTTOM),
+			B_WILL_DRAW),
+		fPointsUp(pointsUp),
+		fEnabled(false)
+	{
+		SetViewUIColor(B_MENU_BACKGROUND_COLOR);
+	}
+
+	void SetEnabled(bool enabled)
+	{
+		if (fEnabled == enabled)
+			return;
+		fEnabled = enabled;
+		Invalidate();
+	}
+
+	virtual void Draw(BRect updateRect)
+	{
+		rgb_color base = ui_color(B_MENU_BACKGROUND_COLOR);
+		SetLowColor(tint_color(base, B_DARKEN_1_TINT));
+		SetHighColor(fEnabled ? ui_color(B_MENU_ITEM_TEXT_COLOR)
+			: tint_color(base, B_DARKEN_2_TINT));
+		FillRect(Bounds(), B_SOLID_LOW);
+
+		float middleX = Bounds().Width() / 2;
+		float middleY = Bounds().Height() / 2;
+		if (fPointsUp) {
+			FillTriangle(BPoint(middleX, middleY - 3),
+				BPoint(middleX + 5, middleY + 2),
+				BPoint(middleX - 5, middleY + 2));
+		} else {
+			FillTriangle(BPoint(middleX, middleY + 3),
+				BPoint(middleX + 5, middleY - 2),
+				BPoint(middleX - 5, middleY - 2));
+		}
+	}
+
+	virtual void MouseDown(BPoint where);
+
+private:
+	bool fPointsUp;
+	bool fEnabled;
+};
+
+
+// Multi-GPU: replaces the plain BScrollView this list used to sit in -- a
+// sunken B_FANCY_BORDER with a white B_LIST_BACKGROUND_COLOR interior and
+// a side BScrollBar read as "a generic file-panel list", not "part of a
+// Deskbar". This draws the same raised/beveled frame and grey
+// B_MENU_BACKGROUND_COLOR the real Deskbar's own app list uses
+// (InlineScrollView.cpp's be_control_look->DrawButtonBackground()), with
+// its own top/bottom arrow strips standing in for the BScrollBar -- the
+// list itself scrolls via plain BView::ScrollTo(), exactly how the real
+// Deskbar's own ExpandoMenuBar (a BView with no attached BScrollBar
+// either) does it.
+class WindowListScroller : public BView {
+public:
+	WindowListScroller(BRect frame, BListView* target)
+		:
+		BView(frame, "windows_scroll", B_FOLLOW_ALL, B_WILL_DRAW),
+		fTarget(target),
+		fUpArrow(NULL),
+		fDownArrow(NULL)
+	{
+		SetViewUIColor(B_MENU_BACKGROUND_COLOR);
+	}
+
+	virtual void AttachedToWindow()
+	{
+		BView::AttachedToWindow();
+
+		const float kBorder = 2;
+		const float kArrow = 14;
+		BRect bounds = Bounds();
+
+		fUpArrow = new ScrollArrow(BRect(kBorder, kBorder,
+			bounds.right - kBorder, kBorder + kArrow - 1), true);
+		AddChild(fUpArrow);
+
+		fDownArrow = new ScrollArrow(BRect(kBorder,
+			bounds.bottom - kBorder - kArrow + 1, bounds.right - kBorder,
+			bounds.bottom - kBorder), false);
+		AddChild(fDownArrow);
+
+		fTarget->MoveTo(kBorder, kBorder + kArrow);
+		fTarget->ResizeTo(bounds.Width() - 2 * kBorder,
+			bounds.Height() - 2 * kBorder - 2 * kArrow);
+		AddChild(fTarget);
+
+		UpdateArrows();
+	}
+
+	virtual void Draw(BRect updateRect)
+	{
+		BRect bounds = Bounds();
+		be_control_look->DrawButtonBackground(this, bounds, updateRect,
+			ui_color(B_MENU_BACKGROUND_COLOR));
+	}
+
+	// Called by ScrollArrow::MouseDown() and by WindowListView's own
+	// B_MOUSE_WHEEL_CHANGED handler -- positive scrolls down, negative up.
+	void ScrollBy(float step)
+	{
+		float limit = _ScrollLimit();
+		float current = fTarget->Bounds().top;
+		float next = current + step;
+		if (next < 0)
+			next = 0;
+		else if (next > limit)
+			next = limit;
+
+		if (next != current)
+			fTarget->ScrollTo(0, next);
+
+		_UpdateArrowsFor(next, limit);
+	}
+
+	// Called after every _RefreshWindowList() -- the item count (and so
+	// the scroll limit) changes every kRefreshInterval, not just once.
+	void UpdateArrows()
+	{
+		float limit = _ScrollLimit();
+		float current = fTarget->Bounds().top;
+		if (current > limit) {
+			fTarget->ScrollTo(0, limit);
+			current = limit;
+		}
+
+		_UpdateArrowsFor(current, limit);
+	}
+
+private:
+	float _ScrollLimit() const
+	{
+		int32 count = fTarget->CountItems();
+		if (count == 0)
+			return 0;
+
+		float contentHeight = fTarget->ItemFrame(count - 1).bottom + 1;
+		float visibleHeight = fTarget->Frame().Height();
+		float limit = contentHeight - visibleHeight;
+		return limit > 0 ? limit : 0;
+	}
+
+	void _UpdateArrowsFor(float offset, float limit)
+	{
+		if (fUpArrow != NULL)
+			fUpArrow->SetEnabled(offset > 0);
+		if (fDownArrow != NULL)
+			fDownArrow->SetEnabled(offset < limit);
+	}
+
+	BListView* fTarget;
+	ScrollArrow* fUpArrow;
+	ScrollArrow* fDownArrow;
+};
+
+
+void
+ScrollArrow::MouseDown(BPoint where)
+{
+	if (!fEnabled)
+		return;
+
+	WindowListScroller* scroller = static_cast<WindowListScroller*>(Parent());
+	if (scroller == NULL)
+		return;
+
+	// Multi-GPU: same "hold Shift for a bigger jump" idiom the real
+	// Deskbar's own ScrollArrow::MouseDown() uses.
+	bool fast = (modifiers() & B_SHIFT_KEY) != 0;
+	scroller->ScrollBy((fPointsUp ? -1 : 1) * (fast ? 60.0f : 20.0f));
+}
+
+
+// Multi-GPU: catches the mouse wheel the same way the real Deskbar's own
+// TExpandoMenuBar::MessageReceived() does for B_MOUSE_WHEEL_CHANGED --
+// needed because a plain BListView with no BScrollBar target otherwise
+// ignores the wheel entirely.
+class WindowListView : public BListView {
+public:
+	WindowListView(BRect frame, const char* name, list_view_type type,
+		uint32 resizingMode)
+		:
+		BListView(frame, name, type, resizingMode)
+	{
+	}
+
+	virtual void MessageReceived(BMessage* message)
+	{
+		if (message->what == B_MOUSE_WHEEL_CHANGED) {
+			float deltaY = 0;
+			message->FindFloat("be:wheel_delta_y", &deltaY);
+			if (deltaY != 0) {
+				WindowListScroller* scroller
+					= static_cast<WindowListScroller*>(Parent());
+				if (scroller != NULL) {
+					bool fast = (modifiers() & B_SHIFT_KEY) != 0;
+					scroller->ScrollBy(deltaY * (fast ? 60.0f : 20.0f));
+				}
+			}
+			return;
+		}
+
+		BListView::MessageReceived(message);
+	}
 };
 
 
@@ -381,14 +603,14 @@ SurrogateDeskbarWindow::SurrogateDeskbarWindow(int32 screenIndex)
 	fLauncherButton->SetBehavior(BButton::B_TOGGLE_BEHAVIOR);
 	topView->AddChild(fLauncherButton);
 
-	fWindowList = new BListView(BRect(5, 60, bounds.right - 5 - B_V_SCROLL_BAR_WIDTH,
-		bounds.bottom - 5), "windows", B_SINGLE_SELECTION_LIST,
-		B_FOLLOW_ALL);
+	fWindowList = new WindowListView(BRect(0, 0, 0, 0), "windows",
+		B_SINGLE_SELECTION_LIST, B_FOLLOW_ALL);
 	fWindowList->SetInvocationMessage(new BMessage(kMsgActivateWindow));
+	fWindowList->SetViewUIColor(B_MENU_BACKGROUND_COLOR);
 
-	BScrollView* scrollView = new BScrollView("windows_scroll", fWindowList,
-		B_FOLLOW_ALL, 0, false, true);
-	topView->AddChild(scrollView);
+	WindowListScroller* scroller = new WindowListScroller(
+		BRect(5, 60, bounds.right - 5, bounds.bottom - 5), fWindowList);
+	topView->AddChild(scroller);
 
 	fLauncherButton->SetTarget(this);
 	fWindowList->SetTarget(this);
@@ -631,6 +853,15 @@ SurrogateDeskbarWindow::_RefreshWindowList()
 	}
 
 	free(tokens);
+
+	// Multi-GPU: the item count (and so the scroll limit/arrow states)
+	// just changed -- re-evaluate the up/down "pressable zones" the same
+	// way the real Deskbar's own CheckForScrolling() does after adding or
+	// removing a team.
+	WindowListScroller* scroller
+		= static_cast<WindowListScroller*>(fWindowList->Parent());
+	if (scroller != NULL)
+		scroller->UpdateArrows();
 }
 
 

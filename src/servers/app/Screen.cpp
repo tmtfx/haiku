@@ -21,6 +21,7 @@
 
 #include <stdlib.h>
 #include <stdio.h>
+#include <syslog.h>
 
 
 static float
@@ -125,7 +126,27 @@ Screen::SetMode(const display_mode& mode)
 {
 	display_mode current;
 	GetMode(current);
-	if (display_mode_equals_for_set(mode, current))
+
+	// Multi-GPU: temporary unconditional diagnostic for the "secondary
+	// GPU blanks/mode-sets on every workspace switch even when the
+	// resolution never changes" investigation -- confirms whether this
+	// dedup actually fires, and dumps the exact fields being compared
+	// when it doesn't, instead of guessing blind. Remove once the real
+	// mismatch (if any) is found.
+	bool equal = display_mode_equals_for_set(mode, current);
+	syslog(LOG_INFO, "Multi-GPU: Screen::SetMode() screen=%" B_PRId32
+		" equal=%s requested={%ux%u space=0x%" B_PRIx32 " pclk=%" B_PRIu32
+		" flags=0x%" B_PRIx32 " start=%u,%u} current={%ux%u space=0x%"
+		B_PRIx32 " pclk=%" B_PRIu32 " flags=0x%" B_PRIx32 " start=%u,%u}",
+		fID, equal ? "yes" : "no",
+		mode.virtual_width, mode.virtual_height, mode.space,
+		mode.timing.pixel_clock, mode.flags, mode.h_display_start,
+		mode.v_display_start,
+		current.virtual_width, current.virtual_height, current.space,
+		current.timing.pixel_clock, current.flags, current.h_display_start,
+		current.v_display_start);
+
+	if (equal)
 		return B_OK;
 
 	gBitmapManager->SuspendOverlays();
