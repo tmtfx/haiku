@@ -71,6 +71,11 @@ private:
 			// the caller's globally-focused workspace" (ScreenMode's own
 			// default).
 			int32			_DisplayedWorkspace() const;
+			// Every workspace index belonging to this screen's own row,
+			// as a bitmask (Desktop::WorkspacesForScreen(), via the
+			// 'wkfs' message) -- what "All workspaces" loops over, never
+			// another GPU's workspaces.
+			uint32			_WorkspacesForThisScreen() const;
 
 			BWindow*		fWindow;
 			int32			fScreenIndex;
@@ -107,8 +112,14 @@ private:
 			bool			fHasCursorAnimationCapability;
 
 			BBox*			fScreenBox;
+			BBox*			fControlsBox;
 			BStringView*	fDeviceInfo;
 			MonitorView*	fMonitorView;
+
+			// "All workspaces" vs "Current workspace" for this screen's
+			// own row -- same BBox-label idiom as the primary's own tab
+			// (ScreenWindow.cpp's fAllWorkspacesItem).
+			BMenuItem*		fAllWorkspacesItem;
 
 			BPopUpMenu*		fResolutionMenu;
 			BMenuField*		fResolutionField;

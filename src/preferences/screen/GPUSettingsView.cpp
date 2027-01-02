@@ -302,6 +302,23 @@ GPUSettingsView::GPUSettingsView(const char* name, BWindow* window,
 		new BMessage(BUTTON_APPLY_MSG));
 	fApplyButton->SetEnabled(false);
 
+	// Same "first = All workspaces" BBox-label idiom as the primary's own
+	// controlsBox (ScreenWindow.cpp) -- a resolution change here can apply
+	// to just this screen's own currently-displayed workspace, or to every
+	// workspace in this GPU's row (never another GPU's, see _Apply()).
+	BPopUpMenu* workspacePopUpMenu = new BPopUpMenu(
+		B_TRANSLATE("Current workspace"), true, true);
+	fAllWorkspacesItem = new BMenuItem(B_TRANSLATE("All workspaces"),
+		new BMessage(WORKSPACE_CHECK_MSG));
+	workspacePopUpMenu->AddItem(fAllWorkspacesItem);
+	workspacePopUpMenu->AddItem(new BMenuItem(
+		B_TRANSLATE("Current workspace"), new BMessage(WORKSPACE_CHECK_MSG)));
+	fAllWorkspacesItem->SetMarked(true);
+
+	BMenuField* workspaceMenuField = new BMenuField("WorkspaceMenu", NULL,
+		workspacePopUpMenu);
+	workspaceMenuField->ResizeToPreferred();
+
 	fScreenBox = new BBox("screen box");
 	BGroupView* screenGroup = new BGroupView(B_VERTICAL, B_USE_SMALL_SPACING);
 	fScreenBox->AddChild(screenGroup);
@@ -317,34 +334,50 @@ GPUSettingsView::GPUSettingsView(const char* name, BWindow* window,
 		.View());
 	screenGroup->AddChild(fBrightnessSlider);
 
+	fControlsBox = new BBox("controls box");
+	fControlsBox->SetLabel(workspaceMenuField);
+	BGroupView* outerControlsView = new BGroupView(B_VERTICAL);
+	outerControlsView->GroupLayout()->SetInsets(B_USE_DEFAULT_SPACING,
+		B_USE_DEFAULT_SPACING, B_USE_DEFAULT_SPACING, B_USE_DEFAULT_SPACING);
+	fControlsBox->AddChild(outerControlsView);
+
+	BLayoutBuilder::Group<>(outerControlsView)
+		.AddGrid(B_USE_DEFAULT_SPACING, B_USE_SMALL_SPACING)
+			.Add(fResolutionField->CreateLabelLayoutItem(), 0, 0)
+			.Add(fResolutionField->CreateMenuBarLayoutItem(), 1, 0)
+			.Add(fColorsField->CreateLabelLayoutItem(), 0, 1)
+			.Add(fColorsField->CreateMenuBarLayoutItem(), 1, 1)
+			.Add(fRefreshField->CreateLabelLayoutItem(), 0, 2)
+			.Add(fRefreshField->CreateMenuBarLayoutItem(), 1, 2)
+			.End()
+		.Add(fHardwareCursorCheckbox)
+		.Add(fCursorAnimationCheckbox)
+		.Add(fCursorAnimationSpeedSlider)
+		.Add(fCursorAnimationIdleSlider)
+		.AddGroup(B_HORIZONTAL, B_USE_DEFAULT_SPACING)
+			.Add(f2DAccelerationCheckbox)
+			.Add(f2DDebugCheckbox)
+			.AddGlue()
+			.End()
+		.AddGlue()
+		.AddGroup(B_HORIZONTAL)
+			.AddGlue()
+			.Add(fApplyButton)
+			.End();
+
+	// Same two-column layout (fScreenBox + fControlsBox) as the primary's
+	// own tab (ScreenWindow.cpp's screenPage), including the strut that
+	// aligns the two boxes' top edges despite their differently-sized
+	// labels (a plain BStringView label here, a BMenuField label there).
 	BLayoutBuilder::Group<>(this, B_HORIZONTAL, B_USE_DEFAULT_SPACING)
 		.AddGroup(B_VERTICAL, 0, 1)
+			.AddStrut(floorf(fControlsBox->TopBorderOffset()
+				- fScreenBox->TopBorderOffset()))
 			.Add(fScreenBox)
 			.AddGlue()
 			.End()
-		.AddGroup(B_VERTICAL, B_USE_DEFAULT_SPACING, 1)
-			.AddGrid(B_USE_DEFAULT_SPACING, B_USE_SMALL_SPACING)
-				.Add(fResolutionField->CreateLabelLayoutItem(), 0, 0)
-				.Add(fResolutionField->CreateMenuBarLayoutItem(), 1, 0)
-				.Add(fColorsField->CreateLabelLayoutItem(), 0, 1)
-				.Add(fColorsField->CreateMenuBarLayoutItem(), 1, 1)
-				.Add(fRefreshField->CreateLabelLayoutItem(), 0, 2)
-				.Add(fRefreshField->CreateMenuBarLayoutItem(), 1, 2)
-				.End()
-			.Add(fHardwareCursorCheckbox)
-			.Add(fCursorAnimationCheckbox)
-			.Add(fCursorAnimationSpeedSlider)
-			.Add(fCursorAnimationIdleSlider)
-			.AddGroup(B_HORIZONTAL, B_USE_DEFAULT_SPACING)
-				.Add(f2DAccelerationCheckbox)
-				.Add(f2DDebugCheckbox)
-				.AddGlue()
-				.End()
-			.AddGlue()
-			.AddGroup(B_HORIZONTAL)
-				.AddGlue()
-				.Add(fApplyButton)
-				.End()
+		.AddGroup(B_VERTICAL, 0, 1)
+			.Add(fControlsBox, 2)
 			.End()
 		.SetInsets(B_USE_WINDOW_SPACING);
 
@@ -372,6 +405,25 @@ GPUSettingsView::_DisplayedWorkspace() const
 	if (msgr.IsValid() && msgr.SendMessage(&request, &reply, 200000) == B_OK)
 		reply.FindInt32("workspace", &workspace);
 	return workspace;
+}
+
+
+/*!	Every workspace index belonging to this screen's own row, as a bitmask
+	-- see AppServer.cpp's 'wkfs' handler (Desktop::WorkspacesForScreen()).
+	"All workspaces" below loops over exactly this set, never another
+	GPU's workspaces.
+*/
+uint32
+GPUSettingsView::_WorkspacesForThisScreen() const
+{
+	BMessenger msgr("application/x-vnd.haiku-app_server");
+	BMessage request('wkfs');
+	request.AddInt32("screen", fScreenIndex);
+	BMessage reply;
+	uint32 workspaces = 0;
+	if (msgr.IsValid() && msgr.SendMessage(&request, &reply, 200000) == B_OK)
+		reply.FindUInt32("workspaces", &workspaces);
+	return workspaces;
 }
 
 
@@ -734,7 +786,27 @@ GPUSettingsView::_UpdateControls()
 void
 GPUSettingsView::_CheckApplyEnabled()
 {
-	fApplyButton->SetEnabled(fSelected != fActive);
+	bool applyEnabled = fSelected != fActive;
+
+	// Same "All workspaces" re-check as the primary's own tab
+	// (ScreenWindow.cpp's _CheckApplyEnabled()) -- even with nothing
+	// staged for the displayed workspace, some other workspace in this
+	// screen's own row may still be on a different mode.
+	if (!applyEnabled && fAllWorkspacesItem->IsMarked()) {
+		uint32 workspaces = _WorkspacesForThisScreen();
+		for (int32 i = 0; workspaces != 0; i++, workspaces >>= 1) {
+			if ((workspaces & 1) == 0)
+				continue;
+
+			screen_mode mode;
+			if (fScreenMode.Get(mode, i) == B_OK && mode != fSelected) {
+				applyEnabled = true;
+				break;
+			}
+		}
+	}
+
+	fApplyButton->SetEnabled(applyEnabled);
 }
 
 
@@ -750,6 +822,23 @@ GPUSettingsView::_Apply()
 	if (status == B_OK) {
 		fActive = fSelected;
 		fMonitorView->SetResolution(fActive.width, fActive.height);
+
+		if (fAllWorkspacesItem->IsMarked()) {
+			// Multi-GPU: loop over this screen's OWN row only ('wkfs',
+			// never a raw 0..count_workspaces() scan) -- applying a
+			// secondary's resolution to a workspace that actually
+			// belongs to another GPU would be wrong, unlike the
+			// primary's own tab, which has always owned every workspace
+			// in single-GPU Haiku and still scans all of them today.
+			int32 appliedWorkspace = effectiveWorkspace == ~0
+				? current_workspace() : effectiveWorkspace;
+			uint32 workspaces = _WorkspacesForThisScreen();
+			for (int32 i = 0; workspaces != 0; i++, workspaces >>= 1) {
+				if ((workspaces & 1) != 0 && i != appliedWorkspace)
+					fScreenMode.Set(fSelected, i);
+			}
+		}
+
 		_CheckApplyEnabled();
 
 		// Same confirm-or-revert countdown as the primary's own tab --
@@ -780,6 +869,15 @@ GPUSettingsView::AttachedToWindow()
 	f2DDebugCheckbox->SetTarget(this);
 	fApplyButton->SetTarget(this);
 
+	// A BMenuItem with no explicit target defaults to this tab's own
+	// BWindow (the single ScreenWindow shared by every GPU's tab), not
+	// this specific GPUSettingsView -- unlike the primary's own
+	// workspace menu, which lives directly in that BWindow and so never
+	// needs this.
+	BMenu* workspaceMenu = fAllWorkspacesItem->Menu();
+	for (int32 i = 0; i < workspaceMenu->CountItems(); i++)
+		workspaceMenu->ItemAt(i)->SetTarget(this);
+
 	for (int32 i = 0; i < fResolutionMenu->CountItems(); i++)
 		fResolutionMenu->ItemAt(i)->SetTarget(this);
 	for (int32 i = 0; i < fColorsMenu->CountItems(); i++)
@@ -793,6 +891,10 @@ void
 GPUSettingsView::MessageReceived(BMessage* message)
 {
 	switch (message->what) {
+		case WORKSPACE_CHECK_MSG:
+			_CheckApplyEnabled();
+			break;
+
 		case POP_RESOLUTION_MSG:
 		{
 			message->FindInt32("width", &fSelected.width);
