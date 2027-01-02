@@ -21,7 +21,6 @@
 
 #include <stdlib.h>
 #include <stdio.h>
-#include <syslog.h>
 
 
 static float
@@ -56,8 +55,17 @@ display_timing_equals(const display_timing& lhs, const display_timing& rhs)
 static bool
 display_mode_equals_for_set(display_mode lhs, display_mode rhs)
 {
-	lhs.flags &= ~B_PARALLEL_ACCESS;
-	rhs.flags &= ~B_PARALLEL_ACCESS;
+	// Multi-GPU: B_8_BIT_DAC, like B_PARALLEL_ACCESS above, is a hardware
+	// capability descriptor, not a requested setting -- it must not gate
+	// whether a real mode-set is needed. Confirmed on real hardware: a
+	// screen's per-workspace stored configuration can carry this bit from
+	// whichever GPU previously occupied that screen slot (e.g. one with a
+	// real 8-bit DAC), while the GPU now there (e.g. Kyro, which never
+	// sets it) reports it unset -- otherwise a permanent, spurious
+	// mismatch on every single switch to that screen, even though the
+	// actual resolution/timing never changed.
+	lhs.flags &= ~(B_PARALLEL_ACCESS | B_8_BIT_DAC);
+	rhs.flags &= ~(B_PARALLEL_ACCESS | B_8_BIT_DAC);
 
 	return display_timing_equals(lhs.timing, rhs.timing)
 		&& lhs.space == rhs.space
@@ -126,27 +134,7 @@ Screen::SetMode(const display_mode& mode)
 {
 	display_mode current;
 	GetMode(current);
-
-	// Multi-GPU: temporary unconditional diagnostic for the "secondary
-	// GPU blanks/mode-sets on every workspace switch even when the
-	// resolution never changes" investigation -- confirms whether this
-	// dedup actually fires, and dumps the exact fields being compared
-	// when it doesn't, instead of guessing blind. Remove once the real
-	// mismatch (if any) is found.
-	bool equal = display_mode_equals_for_set(mode, current);
-	syslog(LOG_INFO, "Multi-GPU: Screen::SetMode() screen=%" B_PRId32
-		" equal=%s requested={%ux%u space=0x%" B_PRIx32 " pclk=%" B_PRIu32
-		" flags=0x%" B_PRIx32 " start=%u,%u} current={%ux%u space=0x%"
-		B_PRIx32 " pclk=%" B_PRIu32 " flags=0x%" B_PRIx32 " start=%u,%u}",
-		fID, equal ? "yes" : "no",
-		mode.virtual_width, mode.virtual_height, mode.space,
-		mode.timing.pixel_clock, mode.flags, mode.h_display_start,
-		mode.v_display_start,
-		current.virtual_width, current.virtual_height, current.space,
-		current.timing.pixel_clock, current.flags, current.h_display_start,
-		current.v_display_start);
-
-	if (equal)
+	if (display_mode_equals_for_set(mode, current))
 		return B_OK;
 
 	gBitmapManager->SuspendOverlays();

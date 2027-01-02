@@ -13,7 +13,6 @@
 #include "Desktop.h"
 
 #include <new>
-#include <syslog.h>
 
 
 VirtualScreen::VirtualScreen()
@@ -145,18 +144,7 @@ VirtualScreen::AddScreen(Screen* screen, const ScreenConfigurations& configurati
 		screen->GetMode(mode);
 	} else {
 		status_t status = B_ERROR;
-		bool hadStoredConfig = _GetMode(screen, configurations, mode) == B_OK;
-
-		// Multi-GPU: temporary unconditional diagnostic, same investigation
-		// as the one in Screen::SetMode() -- tells us whether this screen's
-		// current workspace even has a per-workspace stored configuration
-		// to compare against, or always falls through to the preferred/
-		// best-mode fallback below. Remove together with that one.
-		syslog(LOG_INFO, "Multi-GPU: VirtualScreen::AddScreen() screen=%"
-			B_PRId32 " hadStoredConfig=%s", screen->ID(),
-			hadStoredConfig ? "yes" : "no");
-
-		if (hadStoredConfig) {
+		if (_GetMode(screen, configurations, mode) == B_OK) {
 			// we found settings for this screen, and try to apply them now
 			status = screen->SetMode(mode);
 		}
