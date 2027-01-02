@@ -63,7 +63,6 @@ private:
 	static		bool				_IsKeyDown(int32 key);
 
 			uint32				_WorkspaceMask() const;
-			void				_UpdateClock();
 			void				_RefreshWindowList();
 			void				_ActivateSelectedWindow();
 			void				_LaunchSpielBarLite();
@@ -82,7 +81,6 @@ private:
 			BStringView*		fClockView;
 			BButton*			fLauncherButton;
 			BListView*			fWindowList;
-			BMessageRunner*		fClockRunner;
 			BMessageRunner*		fRefreshRunner;
 			SurrogateToaster*	fToaster;
 			DeskbarRaiseMode	fMode;

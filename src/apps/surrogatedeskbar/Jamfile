@@ -2,10 +2,20 @@ SubDir HAIKU_TOP src apps surrogatedeskbar ;
 
 UsePrivateHeaders interface shared ;
 
+# Reuses the real Deskbar's own CalendarMenuWindow verbatim (standalone --
+# only public headers plus interface/shared, already covered above) instead
+# of reimplementing a calendar popup, so the surrogate clock's "Show
+# calendar" behaves identically.
+SubDirHdrs [ FDirName $(HAIKU_TOP) src apps deskbar ] ;
+
 Application SurrogateDeskbar :
 	SurrogateDeskbarApp.cpp
 	SurrogateDeskbarWindow.cpp
 	SurrogateToaster.cpp
-	: be [ TargetLibsupc++ ]
+	CalendarMenuWindow.cpp
+	: be shared [ TargetLibsupc++ ]
 	: SurrogateDeskbar.rdef
 	;
+
+SEARCH on <src!apps!surrogatedeskbar>CalendarMenuWindow.cpp = [
+	FDirName $(HAIKU_TOP) src apps deskbar ] ;

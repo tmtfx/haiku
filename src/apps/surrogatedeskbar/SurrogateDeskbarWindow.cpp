@@ -10,6 +10,8 @@
 #include "SurrogateDeskbarWindow.h"
 #include "SurrogateToaster.h"
 
+#include "CalendarMenuWindow.h"
+
 #include <new>
 
 #include <AppFileInfo.h>
@@ -22,10 +24,12 @@
 #include <InterfaceDefs.h>
 #include <LayoutBuilder.h>
 #include <ListView.h>
+#include <MenuItem.h>
 #include <Message.h>
 #include <MessageRunner.h>
 #include <Messenger.h>
 #include <Path.h>
+#include <PopUpMenu.h>
 #include <RadioButton.h>
 #include <Rect.h>
 #include <Roster.h>
@@ -46,14 +50,22 @@
 
 static const uint32 kMsgLaunchSpielBarLite = 'lsbl';
 static const uint32 kMsgRefreshWindowList = 'rfwl';
-static const uint32 kMsgUpdateClock = 'updc';
 static const uint32 kMsgActivateWindow = 'actw';
 static const uint32 kMsgModeBackground = 'MdBg';
 static const uint32 kMsgModeAutoRaise = 'MdAr';
 static const uint32 kMsgConfigClosed = 'CfgC';
+static const uint32 kMsgClockShowCalendar = 'ClCl';
+static const uint32 kMsgClockTimePrefs = 'ClTp';
 
 static const bigtime_t kRefreshInterval = 1500000;	// 1.5s
-static const bigtime_t kClockInterval = 30000000;	// 30s
+
+// Multi-GPU: same pulse rate the real Deskbar's own clock runs at
+// (StatusView.cpp's Window()->SetPulseRate()) -- cheap (a time() call plus
+// a string compare, no redraw unless the displayed minute actually
+// changes), and this is what makes the surrogate clock track the real one
+// instead of lagging up to 30s behind it the way the old fixed-interval
+// BMessageRunner did.
+static const bigtime_t kClockPulseRate = 250000;	// 250ms
 
 
 namespace {
@@ -423,6 +435,131 @@ private:
 };
 
 
+// Multi-GPU: mirrors the real Deskbar's own TTimeView (TimeView.cpp) as
+// closely as this panel's simpler, non-replicant-tray design allows --
+// left click shows the calendar, right click shows a context menu with
+// "Time preferences..." and "Show calendar...", and the display itself is
+// kept current via B_PULSE_NEEDED (same mechanism and rate as the real
+// one) instead of a coarse fixed-interval BMessageRunner.
+class SurrogateClockView : public BStringView {
+public:
+	SurrogateClockView(BRect frame, SurrogateDeskbarWindow* owner)
+		:
+		BStringView(frame, "clock", "--:--",
+			B_FOLLOW_LEFT_RIGHT | B_FOLLOW_TOP,
+			B_WILL_DRAW | B_PULSE_NEEDED | B_FRAME_EVENTS),
+		fOwner(owner),
+		fLastMinute(-1),
+		fCalendarWindow(NULL)
+	{
+		SetAlignment(B_ALIGN_CENTER);
+		_Refresh();
+	}
+
+	virtual void Pulse()
+	{
+		_Refresh();
+	}
+
+	virtual void MouseDown(BPoint point)
+	{
+		// Multi-GPU: the clock sits on top of TopView at this exact rect,
+		// so TopView::MouseDown() never sees clicks here -- forward
+		// explicitly, same "bring to front in background mode" behavior
+		// every other part of this panel already has.
+		fOwner->HandleMouseDown();
+
+		uint32 buttons = 0;
+		BMessage* currentMessage = Window()->CurrentMessage();
+		if (currentMessage != NULL)
+			currentMessage->FindInt32("buttons", (int32*)&buttons);
+
+		if (buttons == B_SECONDARY_MOUSE_BUTTON) {
+			_ShowTimeOptions(ConvertToScreen(point));
+			return;
+		}
+
+		_ShowCalendar(point);
+	}
+
+	virtual void MessageReceived(BMessage* message)
+	{
+		switch (message->what) {
+			case kMsgClockTimePrefs:
+				be_roster->Launch("application/x-vnd.Haiku-Time");
+				break;
+
+			case kMsgClockShowCalendar:
+			{
+				BRect bounds(Bounds());
+				_ShowCalendar(bounds.LeftTop()
+					+ BPoint(bounds.Width() / 2, bounds.Height() / 2));
+				break;
+			}
+
+			default:
+				BStringView::MessageReceived(message);
+				break;
+		}
+	}
+
+private:
+	void _Refresh()
+	{
+		time_t now = time(NULL);
+		struct tm localTime;
+		localtime_r(&now, &localTime);
+
+		if (localTime.tm_min == fLastMinute)
+			return;
+		fLastMinute = localTime.tm_min;
+
+		char text[16];
+		snprintf(text, sizeof(text), "%02d:%02d", localTime.tm_hour,
+			localTime.tm_min);
+		SetText(text);
+	}
+
+	void _ShowCalendar(BPoint where)
+	{
+		if (fCalendarWindowMessenger.IsValid()) {
+			BMessage activate(B_SET_PROPERTY);
+			activate.AddSpecifier("Active");
+			activate.AddBool("data", true);
+			if (fCalendarWindowMessenger.SendMessage(&activate) == B_OK)
+				return;
+		}
+
+		where.y = Bounds().bottom + 4.0;
+		ConvertToScreen(&where);
+		if (where.y >= BScreen().Frame().bottom)
+			where.y -= (Bounds().Height() + 4.0);
+
+		fCalendarWindow = new CalendarMenuWindow(where);
+		fCalendarWindowMessenger = BMessenger(fCalendarWindow);
+		fCalendarWindow->Show();
+	}
+
+	void _ShowTimeOptions(BPoint point)
+	{
+		BPopUpMenu* menu = new BPopUpMenu("", false, false);
+		menu->SetFont(be_plain_font);
+		menu->AddItem(new BMenuItem("Time preferences" B_UTF8_ELLIPSIS,
+			new BMessage(kMsgClockTimePrefs)));
+		menu->AddItem(new BMenuItem("Show calendar" B_UTF8_ELLIPSIS,
+			new BMessage(kMsgClockShowCalendar)));
+		menu->SetTargetForItems(this);
+		menu->Go(point, true, true,
+			BRect(point.x - 4, point.y - 4, point.x + 4, point.y + 4), true);
+	}
+
+	SurrogateDeskbarWindow* fOwner;
+	int					fLastMinute;
+	BWindow*			fCalendarWindow;
+	BMessenger			fCalendarWindowMessenger;
+};
+
+
 // Multi-GPU: the config popup SpielBarLite's new settings button asks
 // this screen's own SurrogateDeskbar to show (see kMsgShowDeskbarConfig)
 // -- just the background/auto-raise choice, applied immediately on
@@ -572,7 +709,6 @@ SurrogateDeskbarWindow::SurrogateDeskbarWindow(int32 screenIndex)
 	fClockView(NULL),
 	fLauncherButton(NULL),
 	fWindowList(NULL),
-	fClockRunner(NULL),
 	fRefreshRunner(NULL),
 	fToaster(NULL),
 	fMode(kDeskbarModeBackground),
@@ -586,10 +722,10 @@ SurrogateDeskbarWindow::SurrogateDeskbarWindow(int32 screenIndex)
 
 	BRect bounds = topView->Bounds();
 
-	fClockView = new BStringView(BRect(5, 5, bounds.right - 5, 22), "clock",
-		"--:--", B_FOLLOW_LEFT_RIGHT | B_FOLLOW_TOP);
-	fClockView->SetAlignment(B_ALIGN_CENTER);
+	fClockView = new SurrogateClockView(BRect(5, 5, bounds.right - 5, 22),
+		this);
 	topView->AddChild(fClockView);
+	SetPulseRate(kClockPulseRate);
 
 	fLauncherButton = new BButton(BRect(5, 28, bounds.right - 5, 52),
 		"launcher", "Launch" B_UTF8_ELLIPSIS,
@@ -619,11 +755,8 @@ SurrogateDeskbarWindow::SurrogateDeskbarWindow(int32 screenIndex)
 	if (fMode == kDeskbarModeAutoRaise)
 		fTopView->SetEventMask(B_POINTER_EVENTS, B_NO_POINTER_HISTORY);
 
-	_UpdateClock();
 	_RefreshWindowList();
 
-	fClockRunner = new(std::nothrow) BMessageRunner(BMessenger(this),
-		new BMessage(kMsgUpdateClock), kClockInterval);
 	fRefreshRunner = new(std::nothrow) BMessageRunner(BMessenger(this),
 		new BMessage(kMsgRefreshWindowList), kRefreshInterval);
 }
@@ -631,7 +764,6 @@ SurrogateDeskbarWindow::SurrogateDeskbarWindow(int32 screenIndex)
 
 SurrogateDeskbarWindow::~SurrogateDeskbarWindow()
 {
-	delete fClockRunner;
 	delete fRefreshRunner;
 
 	if (fToaster != NULL)
@@ -646,10 +778,6 @@ void
 SurrogateDeskbarWindow::MessageReceived(BMessage* message)
 {
 	switch (message->what) {
-		case kMsgUpdateClock:
-			_UpdateClock();
-			break;
-
 		case kMsgRefreshWindowList:
 			_RefreshWindowList();
 			break;
@@ -741,29 +869,6 @@ SurrogateDeskbarWindow::_WorkspaceMask() const
 		reply.FindUInt32("workspaces", &workspaces);
 
 	return workspaces;
-}
-
-
-void
-SurrogateDeskbarWindow::_UpdateClock()
-{
-	if (fClockView == NULL)
-		return;
-
-	// Multi-GPU: BDateTime::SetTime_t() breaks a time_t down as literal
-	// UTC with no timezone conversion at all (confirmed by reading its
-	// own implementation) -- the real Deskbar's own clock (TimeView.cpp)
-	// uses localtime() instead, which is what actually applies the
-	// system's configured timezone. Matching that here instead of
-	// BDateTime is what fixes the surrogate clock reading GMT.
-	time_t now = time(NULL);
-	struct tm localTime;
-	localtime_r(&now, &localTime);
-
-	char text[16];
-	snprintf(text, sizeof(text), "%02d:%02d", localTime.tm_hour,
-		localTime.tm_min);
-	fClockView->SetText(text);
 }
 
 
