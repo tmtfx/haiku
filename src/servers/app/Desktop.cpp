@@ -4744,8 +4744,26 @@ Desktop::_SetCurrentWorkspaceConfiguration()
 		fWorkspaces[fCurrentWorkspace].CurrentScreenConfiguration(),
 		&changedScreens, targetScreen);
 
+	// Multi-GPU: this tests the bit that's actually at position 0 of the
+	// already-shifted changedScreens, not (1 << i) against it -- after i
+	// shifts, bit 0 of the shifted value IS original bit i. The previous
+	// "& (1 << i)" tested bit i of an i-times-shifted value, i.e.
+	// original bit 2*i, and on top of that passed the wrong index (i, not
+	// 2*i) to ScreenAt() whenever it did happen to match -- for any
+	// screen index >= 1 whose bit wasn't exactly reproduced by that
+	// coincidence, _ScreenChanged() was silently never called at all.
+	// Confirmed on real hardware: switching to a secondary GPU's
+	// workspace with a different stored resolution visibly changed the
+	// mode but left every window's clipping/backing store and any
+	// B_SCREEN_CHANGED-dependent window position (e.g. the surrogate
+	// Deskbar) completely stale -- striped/torn redraws of already-open
+	// windows, and the surrogate Deskbar staying wherever the last
+	// *explicit* Screen-preflet Apply (Desktop::SetScreenMode(), which
+	// calls _ScreenChanged() directly and was never affected by this)
+	// had left it, ignoring every resolution change actually triggered
+	// by a workspace switch instead.
 	for (int32 i = 0; changedScreens != 0; i++, changedScreens /= 2) {
-		if ((changedScreens & (1 << i)) != 0)
+		if ((changedScreens & 1) != 0)
 			_ScreenChanged(fVirtualScreen.ScreenAt(i));
 	}
 }
@@ -5334,6 +5352,22 @@ Desktop::_SetWorkspace(int32 index, bool moveFocusWindow)
 
 	// Change the display modes, if needed
 	_SetCurrentWorkspaceConfiguration();
+
+	// Multi-GPU: input_server's cursor-clamp bounds must track whichever
+	// screen now has focus on every single workspace switch, not just
+	// ones where _SetCurrentWorkspaceConfiguration() above actually
+	// detected a real mode change (it only calls _ScreenChanged(), the
+	// ONLY other place this gets asserted, when a screen's mode
+	// genuinely differs from what it was already showing). Switching
+	// focus to a screen whose own stored mode hasn't changed -- by far
+	// the common case -- left the bounds stuck at whatever the
+	// previously-focused screen's resolution was. Confirmed on real
+	// hardware: after changing a secondary GPU's workspace to a smaller
+	// resolution, then switching back to the (unchanged) primary, the
+	// cursor stayed clamped to the secondary's smaller bounds. Harmless
+	// to call unconditionally -- same value as before when the screen
+	// or its mode didn't actually change.
+	gInputManager->UpdateScreenBounds(targetScreen->Frame());
 
 	// Show windows, and include them in the changed region - but only
 	// those that were not visible before (or whose position changed)
