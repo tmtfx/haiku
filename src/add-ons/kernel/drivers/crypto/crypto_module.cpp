@@ -54,7 +54,7 @@ crypto_std_ops(int op, ...)
 			// driver random di Haiku), causando un page fault quasi-null
 			// dentro yarrow_enqueue_randomness() -- PANIC al boot. Viene
 			// avviata invece al primo open() del device, vedi CryptoDevice.cpp.
-			//BInitx86CPUDigest(); // disabilitato per isolare SHA-NI (sospetto corruzione)
+			BInitx86CPUDigest(); // disabilitato per isolare SHA-NI (sospetto corruzione)
 			BInitSoftDigest();
 			BInitHybridB2Digest();
 			BInitHybridSHADigest();
